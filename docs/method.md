@@ -1,0 +1,136 @@
+# Method
+
+This page describes each stage, its thresholds (all are named defaults you can change, see
+[config.md](config.md)) and why they are what they are.
+
+## 1. Catalogue input (`catalog`)
+
+NSC DR2 (Nidever et al. 2021) merges the measurements of every public DECam, Mosaic3 and 90Prime
+exposure up to late 2019 into objects. A Solar System object far beyond Neptune moves a few arcsec per
+hour, so on one night its measurements merge into one object and on the next night it is elsewhere: it
+shows up as *single-night* objects (`deltamjd < 0.6` d), one per night.
+
+Per tile (a 1x1 degree cell queried with a 0.15 degree margin) orbitsift downloads:
+
+- the single-night objects, with their Gaia DR3 and Legacy Survey DR10 crossmatch (1.5") from the
+  Data Lab crossmatch tables;
+- the DECam exposures within 1.6 degrees (time, centre, filter, exposure time, 95% completeness depth,
+  seeing).
+
+Cuts before linking: FWHM 0.7-3" and SExtractor flags < 4 (real TNO detections have FWHM 1.2-2.2",
+flags 0-3); objects with a Gaia or Legacy Survey counterpart are static and dropped. Magnitudes are
+converted to V for a solar-coloured object (Willmer 2018 solar colours) so that detections in different
+filters can be compared (links require magnitudes within 1 mag).
+
+## 2. Linking (`link`)
+
+Model (Bernstein & Khushalani 2000): in the tangent plane of the field centre, a distant object at
+inverse distance gamma = 1/d with a slow transverse velocity and a small radial velocity (gdot term,
+prior N(0, gamma x escape speed / 2)) appears at
+
+    theta = (alpha (1 - c) + adot t - gamma x_E) / (1 + gdot t - c - gamma z_E),   c = GM gamma^3 t^2 / 2
+
+where x_E, z_E is the observer (geocentre + the observatory's offset) in that frame. For a fixed gamma
+the quantity u = theta + gamma (E_xy - theta E_z) moves on a straight line. So:
+
+1. For each gamma on a grid (step 2e-4 / AU across the search range) build a k-d tree of u per night.
+2. Seeds: pairs of nights A, B at most `dtmax` = 40 days apart with at least one night in between; pairs
+   of detections closer than the escape speed allows.
+3. Every detection of an in-between night near the interpolated line: gamma for the triple is solved in
+   closed form (u is linear in gamma), and the triple is kept if its residual is below 3.5 sigma.
+4. Seed sets with >= 3 nights get a 6-parameter fit with a prior on gamma; if one point spoils the fit it
+   is dropped and the set refit.
+5. Extension: for each remaining night, nearest first in time, the 10 detections nearest to the
+   predicted position (within 600") are tried; the first that keeps rms <= 2.5 sigma joins the link.
+6. Links with >= `nmin` = 4 nights are kept, longest and tightest first, dropping any that shares two
+   detections with a kept one. A link belongs to the tile whose cell holds its mean position.
+
+Defaults: 30-150 AU, astrometric sigma 0.2", magnitude agreement 1 mag. For distant planets use
+`--dist 300 1500` (the seeds' gamma tolerance then dominates and fewer chance links appear).
+
+## 3. Vetting (`vet`)
+
+Four-night links in real catalogue data are mostly chance alignments of noise, cosmic rays, asteroid
+pieces and variable stars. The vetoes, in order:
+
+| Veto | Rule | Default |
+|---|---|---|
+| missing nights | refit the link; for every exposure in its time span (+-5 d) that reaches V + 0.3 mag and where the prediction is good to < 5" (1 sigma), a single-night object must be within 3 sigma + 2" on >= `min_found_frac` of those nights, or on all but one | 0.7 |
+| cosmic ray | detection FWHM < `cr_fwhm_ratio` x the exposure's FWHM | 0.8 |
+| trail | >= `trail_min` other single-night objects of the same exposure within 5' on a line through the detection (perpendicular distance < 1.5") | 5 |
+| (cr + trail) | vetoed if fewer than 4 nights remain without such detections | |
+| intra-night | a detection whose night has another deep exposure covering it must be confirmed there (NSC object with >= 2 measurements, or another single-night object at the predicted position within 2"); vetoed if none is confirmed and there are >= 2 such nights (or 1 and rms >= 0.15") | |
+| static | per detection, another NSC object within `static_radius` arcsec seen on a different night (TAP query); vetoed if >= 2 detections have one | 1.0" |
+| Kepler | the best bound barycentric two-body orbit (see below), started from the link distance, must fit all detections within `kepler_rms_max` | 0.2" |
+
+The linking model is simplified (uniform shrink for the Sun's pull, small radial velocity); the Kepler
+test removes the chance links that only that model, or only a hyperbolic orbit, can fit.
+
+`--ident` queries JPL `sb_ident` (0.5 degree box) for survivors and lists the known objects nearby.
+
+## 4. Orbits (`orbit`)
+
+- Two-body motion about the Solar System barycentre with GM = GM_sun x (1 + planet masses), universal
+  variables (any eccentricity). A heliocentric two-body orbit would be off by tens of arcsec over years
+  for a TNO because the Sun itself moves around the barycentre.
+- Observer: geocentre from astropy's built-in ephemeris plus the observatory offset from the MPC
+  parallax constants (any MPC code; W84 = DECam built in, others downloaded once). Light time included.
+- Parameterisation: offsets on the sky from a reference observation, barycentric distance, velocity.
+- Fit: grid over distance (2% steps, 15-200 AU by default) x radial velocity, keeping bound nodes; the
+  best node is polished by a free 6-parameter Levenberg-Marquardt fit. Covariance from the Jacobian,
+  scaled by chi2/dof if > 1.
+- Samples: arcs over 300 days use Gaussian draws from the covariance. Shorter arcs use statistical
+  ranging: a distance x radial-velocity grid around the best fit (shrunk three times to the
+  dchi2 < 16 region), node weights exp(-dchi2/2/s), and a Gaussian draw of the other four parameters
+  per node; unbound samples are dropped.
+- Elements: osculating ecliptic J2000, barycentric and heliocentric (the latter compare with JPL/MPC).
+
+## 5. Precovery (`precovery`)
+
+1. Box around the best orbit's track over the NSC DR2 era; DECam exposures in it.
+2. For each exposure: P_in = fraction of samples inside the 1 degree field; P_det = 0.9 / (1 +
+   exp((m - depth95) / 0.2)) for the expected magnitude in that filter (observed medians, else typical
+   TNO colours). Exposures with P_in x P_det > `min_p` (0.02), outside the arc's own nights, are searched.
+3. Catalogue tiles touched by the cloud are downloaded (largest expected yield first, `--max-tiles`).
+4. Candidates: single-night objects of a searched exposure within `radius` (5") of a sample, or twice
+   the local sample spacing + 2", and within 1 mag of the expected magnitude.
+5. Each candidate is refit with the arc (kept if bound and rms < `rms_max` = 0.2") and grown greedily:
+   the refit orbit predicts the other searched exposures and the nearest object within `link_radius` (4")
+   is added while the fit stays good. Candidates with companions on other nights are the strong ones.
+
+## 6. Archival images (`images`)
+
+- **Targets.** Days (default 2012-09-01 to today) when the cloud's 95% extent is < 2 x `max_ext` (13");
+  the archive's HDU search (every >= 6 days along the track, 0.6 degree radius) gives the CCDs whose
+  footprint contains the best prediction (+-0.152 x 0.077 degree from the CCD centre). Only CCDs past
+  their proprietary period; the reprocessed (ls9) version is preferred.
+- **Download.** One CCD per exposure (`/api/retrieve/<md5>/?hdus=0,<hdu_idx+1>`: the archive's
+  `hdu_idx` does not count the primary HDU).
+- **WCS.** The Community Pipeline TPV polynomial is evaluated directly.
+- **Calibration.** Gaia DR3 stars (G 17-20.3, unsaturated) on the CCD, propagated with proper motion:
+  median WCS offset (applied), PSF sigma, aperture correction.
+- **Measurement.** Forced PSF flux at the prediction; then a free Gaussian fit started at the
+  matched-filter peak inside the 3-sigma ellipse of (prediction covariance + PSF). Exposures that hold
+  one of the input detections are measured at the reported position instead: they validate the
+  astrometry (printed rms).
+- **Acceptance** (a suggestion; look at the stamps): S/N >= 5, inside the 3-sigma ellipse, PSF width
+  0.6-1.6 x the stars', >= 3 calibration stars, and no source at the same sky position (S/N > 5) on >= 2
+  other-night CCDs already downloaded.
+- **ADES export:** rms = max(0.10", sqrt(sigma_fit^2 + 0.05^2)); magnitudes from the CP zero point
+  (rms includes 0.10 mag); observers from the FITS `OBSERVER` keyword, one obsBlock per observer group.
+
+## 7. Dynamics (`dynamics`)
+
+Sun (with the inner planets' mass) + Jupiter, Saturn, Uranus, Neptune from astropy's built-in ephemeris
+at the epoch, test particles = orbit samples (or clones of given elements), DOP853 with rtol 1e-10,
+output every 20 years. lambda_rel = mean longitude - Neptune's, from heliocentric osculating elements.
+
+| Class | Rule |
+|---|---|
+| L4 | lambda_rel stays within 20-120 degrees for the whole run |
+| L5 | lambda_rel stays within 240-340 degrees |
+| escaped | |a - a_Neptune| > 1.5 AU at any output (left the 1:1 resonance) |
+| other | anything else (horseshoe, circulating, large-amplitude tadpole) |
+
+A Trojan claim needs most clones of a well-constrained (multi-opposition) orbit to librate; the libration
+period is ~10 kyr, so integrate >= 100 kyr.
