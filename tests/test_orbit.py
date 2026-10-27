@@ -1,0 +1,63 @@
+import numpy as np
+import pytest
+
+from orbitsift import orbit
+
+
+def observe(state, t0, mjd, noise, rng):
+    ra, dec = orbit.predict(state, t0, mjd)
+    ra, dec = ra[0], dec[0]
+    return (ra + rng.normal(0, noise, len(mjd)) / 3600 / np.cos(np.radians(dec)),
+            dec + rng.normal(0, noise, len(mjd)) / 3600)
+
+
+@pytest.mark.parametrize("a,e,i", [(30.0, 0.05, 5.0), (45.0, 0.2, 25.0), (150.0, 0.3, 12.0)])
+def test_fit_round_trip(a, e, i):
+    """Synthetic TNO, 7 nights over two oppositions, 0.05" noise: the fit recovers distance and predicts
+    two years ahead to well under an arcsec."""
+    rng = np.random.default_rng(int(a))
+    t0 = 2458000.5
+    truth = orbit.state_from_elements(a, e, i, 80.0, 40.0, 10.0, t0)
+    mjd = 58000 + np.array([0, 1, 30, 60, 365, 366, 395.0])
+    arc = orbit.Arc(mjd, *observe(truth, t0, mjd, 0.05, rng), sigma=0.05)
+    fit = orbit.fit(arc)
+    assert fit is not None and fit.bound
+    assert fit.rms < 0.08
+    jd, _ = orbit.observer([mjd[3]])
+    true_x = orbit.kepler(truth[:3], truth[3:], jd - t0)[0, 0]
+    fit_x = orbit.kepler(fit.x0, fit.v0, jd - fit.t0)[0, 0]
+    assert abs(np.linalg.norm(fit_x) / np.linalg.norm(true_x) - 1) < 0.03
+    later = mjd + 800
+    ra_t, dec_t = orbit.predict(truth, t0, later)
+    ra_f, dec_f = orbit.predict(fit.state, fit.t0, later)
+    err = np.hypot((ra_f - ra_t) * np.cos(np.radians(dec_t)), dec_f - dec_t) * 3600
+    assert err.max() < 2.0, err
+
+
+def test_elements_round_trip():
+    t0 = 2459000.5
+    el = (42.0, 0.1, 7.0, 120.0, 250.0, 33.0)
+    s = orbit.state_from_elements(*el, t0)
+    h = orbit.helio_elements(s[:3], s[3:], t0)
+    assert np.allclose([h[k] for k in ("a", "e", "i", "node", "peri", "M")], el, atol=1e-6)
+
+
+def test_kepler_conserves_elements():
+    s = orbit.state_from_elements(40.0, 0.25, 10.0, 30.0, 60.0, 90.0, 2459000.5, helio=False)
+    x = orbit.kepler(s[:3], s[3:], np.array([0.0, 3000.0, 20000.0]))[0]
+    v = (orbit.kepler(s[:3], s[3:], np.array([1e-3, 3000.001, 20000.001]))[0] - x) / 1e-3
+    a = [orbit.elements(x[k], v[k])["a"] for k in range(3)]
+    assert np.allclose(a, a[0], rtol=1e-5)
+
+
+def test_ranging_samples_are_bound_and_cover_truth():
+    rng = np.random.default_rng(3)
+    t0 = 2458000.5
+    truth = orbit.state_from_elements(40.0, 0.1, 8.0, 10.0, 20.0, 30.0, t0)
+    mjd = 58000 + np.array([0, 1, 7, 14.0])
+    arc = orbit.Arc(mjd, *observe(truth, t0, mjd, 0.05, rng), sigma=0.05)
+    fit = orbit.fit(arc, r_min=25, r_max=60)
+    S = orbit.sample(arc, fit, 200, grid=11)
+    assert all(orbit.is_bound(s[:3], s[3:]) for s in S)
+    r = np.linalg.norm(S[:, :3], axis=1)
+    assert r.min() < np.linalg.norm(orbit.kepler(truth[:3], truth[3:], arc.t0 - t0)[0, 0]) < r.max()

@@ -1,0 +1,63 @@
+import numpy as np
+
+from orbitsift import link, orbit
+
+RA0, DEC0 = 20.0, -10.0
+MJD = 57000 + np.array([0, 2, 30, 60, 365, 367, 395, 425.0])
+
+
+def synthetic_field(rng, n_movers=3, n_background=400, noise=0.1):
+    """Random single-night detections in ~1 deg^2 on 8 nights over two seasons, plus injected movers.
+    Returns the detection table (as catalog.detections makes it) and the true mover label (-1 = noise)."""
+    t, E, movers = link.synthetic_movers(rng, n_movers, RA0, DEC0, MJD, dist=(30, 150))
+    th, mjd, lab = [], [], []
+    for k, m in enumerate(MJD):
+        th.append(rng.uniform(-0.009, 0.009, (n_background, 2)))
+        th.append(np.array([mv[1][k] + rng.normal(0, noise * link.AS, 2) for mv in movers]))
+        mjd += [m] * (n_background + n_movers)
+        lab += [-1] * n_background + list(range(n_movers))
+    ra, dec = link.from_plane(np.vstack(th), RA0, DEC0)
+    mjd = np.array(mjd)
+    d = dict(ra=ra, dec=dec, mjd=mjd, V=np.full(len(mjd), 22.0), night=np.floor(mjd - 0.5).astype(int),
+             id=np.array([f"obj{k}" for k in range(len(mjd))]))
+    return d, np.array(lab), movers
+
+
+def test_finds_injected_tnos():
+    rng = np.random.default_rng(1)
+    d, lab, movers = synthetic_field(rng)
+    links = link.link_detections(d, RA0, DEC0, sig=0.15, dtmax=40)
+    idx = {i: k for k, i in enumerate(d["id"])}
+    found = {}
+    for l in links:
+        labs = lab[[idx[i] for i in l["ids"]]]
+        if l["nights"] == 8 and len(set(labs)) == 1 and labs[0] >= 0:
+            found[int(labs[0])] = l
+    assert sorted(found) == list(range(len(movers)))
+    for k, l in found.items():
+        assert abs(l["dist_au"] * movers[k][0][4] - 1) < 0.02      # distance from the link fit
+        assert l["rms"] < 0.25
+
+
+def test_plane_round_trip():
+    ra, dec = np.array([19.5, 20.3]), np.array([-10.4, -9.6])
+    th, _ = link.to_plane(ra, dec, np.array([57000.0, 57000.0]), RA0, DEC0)
+    r2, d2 = link.from_plane(th, RA0, DEC0)
+    assert np.allclose(r2, ra) and np.allclose(d2, dec)
+
+
+def test_kepler_test_rejects_chance_links():
+    """A real mover passes; chimeras of two movers and a parallax-free straight line do not."""
+    t0 = 2457000.5
+    a = orbit.state_from_elements(40.0, 0.1, 5.0, 30.0, 60.0, 200.0, t0)
+    b = orbit.state_from_elements(44.0, 0.05, 3.0, 25.0, 70.0, 200.3, t0)
+    mjd = 57000 + np.array([0, 2, 30, 365, 367, 395.0])
+    ra_a, dec_a = orbit.predict(a, t0, mjd)
+    ra_b, dec_b = orbit.predict(b, t0, mjd)
+    real = orbit.Arc(mjd, ra_a[0], dec_a[0])
+    assert orbit.kepler_test(real)["passed"]
+    chimera = orbit.Arc(mjd, np.r_[ra_a[0, :3], ra_b[0, 3:]], np.r_[dec_a[0, :3], dec_b[0, 3:]])
+    assert not orbit.kepler_test(chimera)["passed"]
+    line_ra = ra_a[0, 0] + (mjd - mjd[0]) * 0.002
+    line_dec = dec_a[0, 0] + (mjd - mjd[0]) * 0.0007
+    assert not orbit.kepler_test(orbit.Arc(mjd, line_ra, line_dec))["passed"]
