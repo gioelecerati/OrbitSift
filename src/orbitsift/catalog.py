@@ -1,0 +1,150 @@
+"""NOIRLab Source Catalog DR2 (NSC DR2) through the Astro Data Lab TAP service (anonymous access).
+
+NSC DR2 merges every public DECam (and Mosaic3 / 90Prime) exposure up to late 2019 into objects. A
+slow mover leaves one *single-night* object per night (all its measurements within ``maxdt`` days);
+those "orphans" are the input of the linker. Queries are cached on disk as gzipped CSV, so a tile is
+downloaded once.
+"""
+import csv
+import gzip
+import io
+import os
+import urllib.parse
+
+import numpy as np
+
+from . import config, net
+
+TAP_URL = "https://datalab.noirlab.edu/tap/sync"
+# V minus band for a solar-colour reflector (Willmer 2018 solar colours, Jester+2005 V transformation)
+VCOL = {"g": -0.27, "r": 0.17, "i": 0.28, "z": 0.31, "Y": 0.31, "VR": 0.1, "u": -1.2}
+MAG_COLUMNS = {"g": "gmag", "r": "rmag", "i": "imag", "z": "zmag", "Y": "ymag", "VR": "vrmag"}
+STATIONS = {"c4d": "W84", "k4m": "695", "ksb": "V00"}    # NSC instruments: DECam, Mosaic3, 90Prime
+
+
+def night(mjd):
+    """Integer night label (CTIO nights run ~23-10 UT)."""
+    return np.floor(np.asarray(mjd) - 0.5).astype(int)
+
+
+def tap(query, timeout=None):
+    """Run an ADQL query, return rows as dicts of strings."""
+    data = urllib.parse.urlencode({"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": query}).encode()
+    txt = net.fetch(TAP_URL, data, timeout=timeout).decode()
+    if txt.lstrip().startswith("<"):
+        raise RuntimeError("TAP error: " + txt[:600])
+    return list(csv.DictReader(io.StringIO(txt)))
+
+
+def cached(name, query):
+    """``tap(query)`` cached as <cache>/nsc/<name>.csv.gz (written atomically)."""
+    path = config.cache_dir() / "nsc" / f"{name}.csv.gz"
+    if path.exists():
+        with gzip.open(path, "rt") as f:
+            return list(csv.DictReader(f))
+    rows = tap(query)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    with gzip.open(tmp, "wt", newline="") as f:
+        w = csv.DictWriter(f, list(rows[0].keys()) if rows else ["id"])
+        w.writeheader()
+        w.writerows(rows)
+    os.replace(tmp, path)
+    return rows
+
+
+def _box_where(ra0, ra1, dec0, dec1, prefix=""):
+    """WHERE clause for an RA/Dec box; RA may run below 0 or above 360 (wrap)."""
+    c = f"{prefix}ra"
+    if ra0 < 0:
+        r = f"({c} >= {ra0 + 360} OR {c} <= {ra1})"
+    elif ra1 > 360:
+        r = f"({c} >= {ra0} OR {c} <= {ra1 - 360})"
+    else:
+        r = f"{c} BETWEEN {ra0} AND {ra1}"
+    return f"{r} AND {prefix}dec BETWEEN {dec0} AND {dec1}"
+
+
+def _tag(box):
+    return "_".join(f"{x:.3f}" for x in box)
+
+
+def orphans(box, maxdt=0.6):
+    """NSC DR2 objects in box (ra0, ra1, dec0, dec1) seen on one night only (deltamjd < maxdt), with
+    Gaia DR3 and Legacy Survey DR10 counterpart ids (1.5" crossmatch) for the static-source veto."""
+    q = ("SELECT o.id, o.ra, o.dec, o.mjd, o.deltamjd, o.ndet, o.gmag, o.rmag, o.imag, o.zmag, o.ymag, o.vrmag, "
+         "o.class_star, o.fwhm, o.flags, g.id2 AS gaia, l.id2 AS ls FROM nsc_dr2.object AS o "
+         "LEFT JOIN nsc_dr2.x1p5__object__gaia_dr3__gaia_source AS g ON o.id = g.id1 "
+         "LEFT JOIN nsc_dr2.x1p5__object__ls_dr10__tractor AS l ON o.id = l.id1 "
+         f"WHERE {_box_where(*box, 'o.')} AND o.deltamjd < {maxdt}")
+    return cached(f"orphans_{_tag(box)}_{maxdt:g}", q)
+
+
+def exposures(box, margin=1.6):
+    """NSC DR2 DECam exposures whose centre lies within ``margin`` deg of box -> dict of arrays
+    (name, mjd = start UTC, ra, dec, filt, exptime, depth = 95% completeness mag, fwhm ["], nmeas)."""
+    ra0, ra1, dec0, dec1 = box
+    dm = margin / np.cos(np.radians(min(89.0, max(abs(dec0), abs(dec1)) + margin)))
+    b = (ra0 - dm, ra1 + dm, max(-90.0, dec0 - margin), min(90.0, dec1 + margin))
+    if b[1] - b[0] >= 360:
+        b = (0.0, 360.0, b[2], b[3])
+    q = ("SELECT exposure, mjd, ra, dec, filter, exptime, depth95, fwhm, nmeas FROM nsc_dr2.exposure "
+         f"WHERE instrument = 'c4d' AND {_box_where(*b)}")
+    rows = cached(f"exposures_{_tag(b)}", q)
+    g = lambda k: np.array([float(r[k]) if r[k] not in ("", None) else np.nan for r in rows])
+    return dict(name=np.array([r["exposure"] for r in rows]), mjd=g("mjd"), ra=g("ra"), dec=g("dec"),
+                filt=np.array([r["filter"] for r in rows]), exptime=g("exptime"), depth=g("depth95"),
+                fwhm=g("fwhm"), nmeas=g("nmeas"))
+
+
+def vlimit(ex):
+    """Per-exposure limiting magnitude converted to V for a solar-colour object."""
+    return ex["depth"] + np.array([VCOL.get(f, 0.0) for f in ex["filt"]])
+
+
+def clean(rows, fwhm_range=(0.7, 3.0), max_flags=4):
+    """Shape/flag cut against cosmic rays, trails and blends (real TNO detections: fwhm 1.2-2.2", flags 0-3)."""
+    f = lambda r, k: float(r[k]) if r[k] else np.nan
+    return [r for r in rows if fwhm_range[0] <= f(r, "fwhm") <= fwhm_range[1] and f(r, "flags") < max_flags]
+
+
+def detections(rows, veto=True):
+    """Orphan rows -> dict of arrays ra, dec, mjd, V (brightest band converted to V), night, id, after
+    ``clean`` and (veto=True) dropping objects with a Gaia or Legacy Survey counterpart (static sources)."""
+    keep = [r for r in clean(rows) if not veto or not (r["gaia"] or r["ls"])]
+    cols = list(MAG_COLUMNS.values())
+    m = np.array([[float(r[k]) if r[k] and float(r[k]) < 50 else np.nan for k in cols] for r in keep]).reshape(-1, len(cols))
+    off = np.array([VCOL[b] for b in MAG_COLUMNS])
+    with np.errstate(all="ignore"):
+        V = np.nanmin(m + off, axis=1) if len(m) else np.zeros(0)
+    g = lambda k: np.array([float(r[k]) for r in keep])
+    return dict(ra=g("ra"), dec=g("dec"), mjd=g("mjd"), V=V, night=night(g("mjd")), id=np.array([r["id"] for r in keep]))
+
+
+def measurements(object_ids):
+    """All nsc_dr2.meas rows (single-exposure measurements) of the given object ids."""
+    ids = sorted(set(object_ids))
+    rows = []
+    for k in range(0, len(ids), 200):
+        part = ",".join(f"'{i}'" for i in ids[k:k + 200])
+        rows += tap("SELECT objectid, exposure, ccdnum, mjd, ra, dec, raerr, decerr, mag_auto, magerr_auto, filter, "
+                    f"fwhm, flags FROM nsc_dr2.meas WHERE objectid IN ({part})")
+    return rows
+
+
+def exptimes(names):
+    """Exposure time [s] of NSC DR2 exposures by name (any instrument)."""
+    names = sorted(set(names))
+    out = {}
+    for k in range(0, len(names), 200):
+        part = ",".join(f"'{n}'" for n in names[k:k + 200])
+        out.update({r["exposure"]: float(r["exptime"]) for r in tap(f"SELECT exposure, exptime FROM nsc_dr2.exposure WHERE exposure IN ({part})")})
+    return out
+
+
+def objects_near(ra, dec, radius=1.0):
+    """All NSC DR2 objects within ``radius`` arcsec (box query) of (ra, dec)."""
+    r = radius / 3600
+    c = np.cos(np.radians(dec))
+    return tap(f"SELECT id, ra, dec, mjd, deltamjd, ndet FROM nsc_dr2.object WHERE "
+               f"ra BETWEEN {ra - r / c} AND {ra + r / c} AND dec BETWEEN {dec - r} AND {dec + r}")

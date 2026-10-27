@@ -1,0 +1,186 @@
+"""Vetoes that separate real movers from chance links of single-night catalogue objects.
+
+Measured on NSC DR2 tiles: known TNOs pass, nearly all unmatched links fail. In order:
+
+  miss    nights inside the link's span (+-5 d) whose exposures reach V + 0.3 and where the link's
+          orbit predicts the position to < 5" (1 sigma): a real mover must have a single-night object
+          within 3 sigma + 2" on >= min_found_frac of them (or on all but one).
+  cr      detection FWHM < cr_fwhm_ratio x the exposure FWHM: cosmic ray or hot pixel.
+  trail   >= trail_min other single-night objects of the same exposure within 5' lie on one line
+          through the detection (perpendicular distance < 1.5"): satellite trail.
+  intra   detections whose night has another deep exposure covering them must be confirmed there
+          (the NSC object has ndet >= 2, or another single-night object sits at the predicted
+          position). Veto if none is confirmed and (>= 2 such nights, or one and rms >= 0.15").
+  static  another NSC object within static_radius arcsec, seen on another night (TAP query per
+          detection): a star or galaxy that the Gaia / Legacy Survey veto missed. Veto if >= 2.
+  kepler  no bound barycentric two-body orbit fits the detections within kepler_rms_max arcsec rms.
+
+A link is vetoed by miss, intra, static, kepler, or if fewer than 4 nights remain after dropping cr
+and trail detections.
+"""
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+
+from . import catalog, known, orbit
+from .link import AS, fit, from_plane, jacobian, predict, to_plane
+from .orbit import unit
+
+
+def mid_times(det, ex):
+    """Mid-exposure UTC MJD and filter of each detection [[ra, dec, mjd, V], ...]: the NSC exposure
+    starting within 45 s of the object's mjd (else the object mjd and '?')."""
+    o = np.argsort(ex["mjd"])
+    ms = ex["mjd"][o]
+    out = []
+    for _, _, mjd, _ in det:
+        i = int(np.clip(np.searchsorted(ms, mjd), 1, len(ms) - 1)) if len(ms) > 1 else 0
+        if len(ms) > 1 and abs(ms[i - 1] - mjd) < abs(ms[i] - mjd):
+            i -= 1
+        if len(ms) and abs(ms[i] - mjd) < 5e-4:
+            j = o[i]
+            out.append((mjd + ex["exptime"][j] / 2 / 86400, str(ex["filt"][j]), str(ex["name"][j])))
+        else:
+            out.append((mjd, "?", None))
+    return out
+
+
+def miss_test(link, orph, ex, vlim, ndet, site="W84", dist_range=(30.0, 150.0)):
+    """Missing-night and intra-night confirmation counts for one link (see module docstring)."""
+    det = np.array(link["det"])
+    ra0, dec0, tm = det[:, 0].mean(), det[:, 1].mean(), det[:, 2].mean()
+    th, E = to_plane(det[:, 0], det[:, 1], det[:, 2], ra0, dec0, site)
+    gsig = (1 / dist_range[0] - 1 / dist_range[1]) / 2
+    p, rms, H = fit(th, det[:, 2] - tm, E, 1 / link["dist_au"], gsig, 0.2)
+    H = H * (0.2 * AS) ** 2
+    t0, t1 = det[:, 2].min() - 5, det[:, 2].max() + 5
+    close = unit(ex["ra"], ex["dec"]) @ unit(ra0, dec0) > np.cos(np.radians(1.5))
+    deep = np.flatnonzero(close & (ex["mjd"] > t0) & (ex["mjd"] < t1) & (vlim > link["V"] + 0.3))
+    ora, odec, omjd = orph
+    ok_n = {}
+    for e in deep:                                    # prediction on each deep exposure, if good to < 5"
+        m = ex["mjd"][e]
+        _, En = to_plane(np.array([ra0]), np.array([dec0]), np.array([m]), ra0, dec0, site)
+        J = jacobian(p, np.array([m - tm]), En)
+        s1 = np.sqrt(max(np.linalg.eigvalsh(J @ H @ J.T).max(), 0)) / AS
+        pra, pdec = from_plane(predict(p, np.array([m - tm]), En), ra0, dec0)
+        if s1 > 5 or unit(pra, pdec)[0] @ unit(ex["ra"][e], ex["dec"][e]) < np.cos(np.radians(0.95)):
+            continue
+        n = int(np.floor(m - 0.5))
+        k = np.flatnonzero((np.abs(omjd - m) < 0.4) & (np.abs(ora - pra[0]) * np.cos(np.radians(pdec[0])) < 0.02)
+                           & (np.abs(odec - pdec[0]) < 0.02))
+        hit = False
+        if len(k):                                    # prediction at each candidate's own mjd
+            _, Ek = to_plane(ora[k], odec[k], omjd[k], ra0, dec0, site)
+            qa, qd = from_plane(predict(p, omjd[k] - tm, Ek), ra0, dec0)
+            hit = bool((np.hypot((ora[k] - qa) * np.cos(np.radians(qd)), odec[k] - qd) * 3600 < 3 * s1 + 2).any())
+        ok_n[n] = ok_n.get(n, False) or hit
+    intra_n = intra_c = 0
+    for (ra, dec, mjd, _), oid in zip(det, link["ids"]):
+        dm = np.abs(ex["mjd"][deep] - mjd)
+        oth = deep[(dm < 0.4) & (dm > 2e-4) & (unit(ex["ra"][deep], ex["dec"][deep]) @ unit(ra, dec) > np.cos(np.radians(0.95)))]
+        if ndet.get(oid, 1) >= 2:
+            intra_n += 1
+            intra_c += 1
+            continue
+        if not len(oth):
+            continue
+        intra_n += 1
+        k = np.flatnonzero((np.abs(omjd - mjd) < 0.4) & (np.abs(omjd - mjd) > 2e-4) & (np.abs(odec - dec) < 0.01)
+                           & (np.abs(ora - ra) * np.cos(np.radians(dec)) < 0.01))
+        if len(k):
+            _, Ek = to_plane(ora[k], odec[k], omjd[k], ra0, dec0, site)
+            qa, qd = from_plane(predict(p, omjd[k] - tm, Ek), ra0, dec0)
+            intra_c += bool((np.hypot((ora[k] - qa) * np.cos(np.radians(qd)), odec[k] - qd) * 3600 < 2.0).any())
+    found = sum(ok_n.values())
+    return dict(rms_refit=rms, exp_nights=len(ok_n), found_nights=found, frac=found / len(ok_n) if ok_n else None,
+                intra_nights=intra_n, intra_conf=intra_c)
+
+
+def trail_test(d, orph, trail_min=5):
+    """True if >= trail_min single-night objects of the same exposure line up with the detection."""
+    ora, odec, omjd = orph
+    ra, dec, mjd = d[:3]
+    k = np.flatnonzero(np.abs(omjd - mjd) < 2e-4)
+    x = (ora[k] - ra) * np.cos(np.radians(dec)) * 3600
+    y = (odec[k] - dec) * 3600
+    r = np.hypot(x, y)
+    x, y = x[(r > 1) & (r < 300)], y[(r > 1) & (r < 300)]
+    for phi in np.radians(np.arange(0, 180, 1.0)):
+        if (np.abs(-np.sin(phi) * x + np.cos(phi) * y) < 1.5).sum() >= trail_min:
+            return True
+    return False
+
+
+def cr_test(d, fwhm_obj, ex, cr_fwhm_ratio=0.8):
+    """True if the detection is much sharper than the exposure's seeing."""
+    ra, dec, mjd = d[:3]
+    j = np.flatnonzero(np.abs(ex["mjd"] - mjd) < 2e-5)
+    if not len(j):
+        j = np.flatnonzero((np.abs(ex["mjd"] - mjd) < 0.4) & (unit(ex["ra"], ex["dec"]) @ unit(ra, dec) > np.cos(np.radians(1.1))))
+    e = np.nanmedian(ex["fwhm"][j]) if len(j) else np.nan
+    return bool(fwhm_obj < cr_fwhm_ratio * e)
+
+
+def static_test(link, static_radius=1.0):
+    """Per detection: another NSC object within static_radius ", seen on another night? None if the
+    TAP service fails."""
+    out = []
+    try:
+        for (ra, dec, mjd, _), oid in zip(link["det"], link["ids"]):
+            c = np.cos(np.radians(dec))
+            objs = catalog.objects_near(ra, dec, static_radius)
+            out.append(any(o["id"] != oid and np.hypot((float(o["ra"]) - ra) * c, float(o["dec"]) - dec) * 3600 < static_radius
+                           and (float(o["deltamjd"]) > 0.6 or abs(float(o["mjd"]) - mjd) > 0.6) for o in objs))
+    except Exception:
+        return None
+    return out
+
+
+def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0.7, cr_fwhm_ratio=0.8,
+        trail_min=5, static_radius=1.0, kepler_rms_max=0.2, workers=2):
+    """Apply all vetoes to the links of a ``link`` output document (in place) and return it.
+
+    Each link gets a ``vet`` dict with the test results, the veto flags and ``survives``; with
+    ident=True survivors are also matched against JPL sb_ident (``known``: list of nearby objects)."""
+    box = doc["box"]
+    dr = (doc["params"]["dist_min"], doc["params"]["dist_max"])
+    rows = catalog.orphans(box)
+    ex = catalog.exposures(box)
+    vl = catalog.vlimit(ex)
+    orph = tuple(np.array([float(r[k]) for r in rows]) for k in ("ra", "dec", "mjd"))
+    fwo = {r["id"]: float(r["fwhm"]) for r in rows}
+    ndet = {r["id"]: int(float(r["ndet"])) for r in rows}
+    for l in doc["links"]:
+        v = l["vet"] = dict(miss=miss_test(l, orph, ex, vl, ndet, site, dr))
+        v["trail"] = [trail_test(d, orph, trail_min) for d in l["det"]]
+        v["cr"] = [cr_test(d, fwo.get(i, np.nan), ex, cr_fwhm_ratio) for d, i in zip(l["det"], l["ids"])]
+        mi = v["miss"]
+        v["veto_miss"] = bool(mi["frac"] is not None and mi["frac"] < min_found_frac and mi["found_nights"] < mi["exp_nights"] - 1)
+        bad = [c or t for c, t in zip(v["cr"], v["trail"])]
+        v["veto_crtrail"] = len({int(np.floor(d[2] - 0.5)) for d, b in zip(l["det"], bad) if not b}) < 4
+        # one unconfirmed night is tolerated for a tight fit
+        v["veto_intra"] = bool(mi["intra_conf"] == 0 and (mi["intra_nights"] >= 2 or (mi["intra_nights"] == 1 and l["rms"] >= 0.15)))
+        v["pass_local"] = not (v["veto_miss"] or v["veto_crtrail"] or v["veto_intra"])
+        v["times"] = mid_times(l["det"], ex)
+    todo = [l for l in doc["links"] if l["vet"]["pass_local"]]
+    if static:
+        with ThreadPoolExecutor(workers) as P:
+            for l, st in zip(todo, P.map(lambda l: static_test(l, static_radius), todo)):
+                l["vet"]["static"] = st
+                l["vet"]["veto_static"] = None if st is None else sum(st) >= 2
+        todo = [l for l in todo if l["vet"]["veto_static"] is False]
+    for l in todo:
+        if kepler:
+            t = l["vet"]["times"]
+            arc = orbit.Arc([x[0] for x in t], [d[0] for d in l["det"]], [d[1] for d in l["det"]], 0.15, site)
+            k = l["vet"]["kepler"] = orbit.kepler_test(arc, kepler_rms_max, r_guess=l["dist_au"])
+            l["vet"]["veto_kepler"] = not k["passed"]
+        l["vet"]["survives"] = not l["vet"].get("veto_kepler", False)
+    for l in doc["links"]:
+        l["vet"].setdefault("survives", False)
+        if ident and l["vet"]["survives"]:
+            k = len(l["det"]) // 2
+            l["vet"]["known"] = known.identify(l["det"][k][0], l["det"][k][1], l["det"][k][2], site, half_width=0.5, max_dist=1800)
+    doc["vetted"] = dict(static=static, kepler=kepler, ident=ident, survivors=sum(l["vet"]["survives"] for l in doc["links"]))
+    return doc
