@@ -80,7 +80,8 @@ cd orbitsift
 python -m venv .venv && . .venv/bin/activate
 pip install -e .                 # core: numpy, scipy, astropy
 pip install -e ".[plots]"        # + matplotlib, for stamp montages and libration plots
-pip install ./native             # optional compiled kernels (needs Rust), same results, faster
+pip install ./native             # optional compiled kernels (needs Rust), same results, faster;
+                                 # or a prebuilt wheel from the 'native wheels' workflow: pip install orbitsift_native-*.whl
 pip install -e ".[mcp]"          # optional MCP server for agents: orbitsift-mcp
 ```
 
