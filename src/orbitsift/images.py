@@ -35,14 +35,22 @@ def mjd_of(iso):
 def archive_hdus(ra, dec, size=0.001):
     """Public and proprietary DECam instcal CCDs (HDUs) whose footprint touches a circle of radius
     ``size`` deg around (ra, dec): list of archive records (archive_filename, hdu_idx, md5sum,
-    file_dateobs, ra_center, dec_center, filter, exposure, proposal, file_release_date, ...). Cached."""
-    path = config.cache_dir() / "archive" / f"vohdu_{ra:.5f}_{dec:.5f}_{size:g}.json"
+    file_dateobs, ra_center, dec_center, filter, exposure, proposal, file_release_date, ...). Cached.
+
+    The SIA service stops at ``limit`` rows and flags it (RESULTS.MORE); the query is then repeated with
+    a 20x higher limit until it is complete (dense fields hold well over 5000 HDUs within 0.6 deg)."""
+    path = config.cache_dir() / "archive" / f"vohdu2_{ra:.5f}_{dec:.5f}_{size:g}.json"   # vohdu_: maybe truncated
     if path.exists():
         return json.loads(path.read_text())
-    q = urllib.parse.urlencode(dict(POS=f"{ra:.5f},{dec:.5f}", SIZE=size, VERB=3, format="json", limit=5000,
-                                    proc_type="instcal", prod_type="image"))
-    rows = json.loads(net.fetch(f"{ARCHIVE}/api/sia/vohdu?{q}", timeout=300))[1:]
-    rows = [r for r in rows if r.get("instrument", "decam") == "decam"]
+    limit = 5000
+    while True:
+        q = urllib.parse.urlencode(dict(POS=f"{ra:.5f},{dec:.5f}", SIZE=size, VERB=3, format="json", limit=limit,
+                                        proc_type="instcal", prod_type="image"))
+        res = json.loads(net.fetch(f"{ARCHIVE}/api/sia/vohdu?{q}", timeout=300))
+        if not (res and isinstance(res[0], dict) and res[0].get("RESULTS", {}).get("MORE")):
+            break
+        limit *= 20
+    rows = [r for r in res[1:] if r.get("instrument", "decam") == "decam"]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(rows))
     return rows

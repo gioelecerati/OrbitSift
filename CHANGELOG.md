@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- `images.archive_hdus`: the archive SIA service returns at most `limit` (5000) HDUs and flags the cut
+  with RESULTS.MORE, which was ignored, so dense fields lost CCDs (in one test 20 of 55 queries were cut,
+  106,742 HDUs instead of 150,717). The query is now repeated with a higher limit until complete; the
+  cache file name changed (`vohdu2_`), so possibly truncated cached answers are fetched again.
+
 ### Performance
 
 - `benchmarks/run.py`: offline benchmark on cached NSC DR2 data (quickstart tile, 2014 QX441) that also
