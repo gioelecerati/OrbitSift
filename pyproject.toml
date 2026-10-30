@@ -28,9 +28,11 @@ classifiers = [
 plots = ["matplotlib>=3.5"]
 test = ["pytest>=7"]
 native = ["orbitsift-native"]   # compiled kernels, same results (build: pip install ./native)
+mcp = ["mcp>=1.2"]              # orbitsift-mcp: the commands as MCP tools
 
 [project.scripts]
 orbitsift = "orbitsift.cli:main"
+orbitsift-mcp = "orbitsift.mcp_server:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

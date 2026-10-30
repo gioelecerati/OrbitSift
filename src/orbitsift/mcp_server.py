@@ -1,0 +1,109 @@
+"""Optional MCP server: the main OrbitSift commands as tools, JSON in and out.
+
+    pip install "orbitsift[mcp]"
+    orbitsift-mcp                       # stdio transport; register it in your MCP client
+
+Each tool runs ``orbitsift <command> ... --json`` in a subprocess (so a long job or a crash never takes
+the server down, and the results are exactly the CLI's, see docs/cli.md) and returns its JSON document.
+Files are read and written relative to the server's working directory. Nothing is ever submitted to
+the MPC: ``export_ades`` only writes a file for a human to review and submit.
+"""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SRC = str(Path(__file__).resolve().parent.parent)
+
+
+def _cli(*args, dry_run=False):
+    argv = [str(x) for x in args if x is not None] + ["--json"] + (["--dry-run"] if dry_run else [])
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [SRC, os.environ.get("PYTHONPATH")])))
+    p = subprocess.run([sys.executable, "-m", "orbitsift.cli", *argv], capture_output=True, text=True, env=env)
+    try:
+        return json.loads(p.stdout)
+    except ValueError:                              # argparse errors (exit 2) print usage only
+        return dict(schema="orbitsift/1", ok=False, exit_code=p.returncode,
+                    error=dict(kind="bad_input" if p.returncode == 2 else "internal", message=p.stderr.strip()[-2000:]))
+
+
+def _flag(on, name):
+    return name if on else None
+
+
+def survey_tile(ra: float, dec: float, outdir: str = ".", ident: bool = False, static: bool = True,
+                dist_min: float = 30.0, dist_max: float = 150.0, dry_run: bool = False, force: bool = False) -> dict:
+    """Fetch, link and vet the 1x1 deg NSC DR2 tile containing (ra, dec) [deg]. Each link gets a verdict:
+    survives, known:<designation>, vetoed:<reasons> or unchecked:<why>. Re-runs with the same inputs are
+    skipped; dry_run reports the queries, MB and time first. Writes <tile>_links.json, <tile>_vet.json."""
+    return _cli("run", "--tile", ra, dec, "--outdir", outdir, "--dist", dist_min, dist_max, _flag(ident, "--ident"),
+                _flag(not static, "--no-static"), _flag(force, "--force"), dry_run=dry_run)
+
+
+def fit_orbit(obs_psv: str, trk: str | None = None, samples: int = 0) -> dict:
+    """Barycentric orbit of the observations in an ADES PSV file (elements, rms, short-arc warning; with
+    samples > 0 the 5/50/95% ranges of a, e, i)."""
+    return _cli("fit", obs_psv, *(["--trk", trk] if trk else []), "--samples", samples)
+
+
+def precover(obs_psv: str, trk: str | None = None, max_tiles: int = 40, dry_run: bool = False) -> dict:
+    """Search NSC DR2 for other nights of the object. Each candidate has a verdict confirmed /
+    not_confirmed:<rules> (>= 2 new nights, rms <= 0.12", magnitudes consistent)."""
+    return _cli("precover", obs_psv, *(["--trk", trk] if trk else []), "--max-tiles", max_tiles, dry_run=dry_run)
+
+
+def forced_photometry(obs_psv: str, trk: str | None = None, start: str | None = None, end: str | None = None,
+                      dry_run: bool = False) -> dict:
+    """Forced PSF measurements on public archival DECam CCDs at the predicted positions (downloads one CCD
+    per exposure, ~32 MB each: use dry_run first). Verdict confirmed / not_confirmed:<rules>."""
+    return _cli("forced", obs_psv, *(["--trk", trk] if trk else []), *(["--start", start] if start else []),
+                *(["--end", end] if end else []), dry_run=dry_run)
+
+
+def libration(obs_psv: str, trk: str | None = None, kyr: float = 100.0, clones: int = 20) -> dict:
+    """N-body Neptune-Trojan test of the orbit clones; verdict = the most common class (L4, L5, escaped, other)."""
+    return _cli("libration", obs_psv, *(["--trk", trk] if trk else []), "--kyr", kyr, "--clones", clones)
+
+
+def export_ades(input_json: str, output_psv: str, submitter: str, observers: str, links: str | None = None) -> dict:
+    """Write the surviving links of a vet output, or the accepted measurements of a forced output, as an
+    ADES PSV file, with warnings (singleton nights, astCat). It never submits: a human reviews and
+    submits the file."""
+    return _cli("export-ades", input_json, "-o", output_psv, "--submitter", submitter, "--observers", observers,
+                *(["--links", links] if links else []))
+
+
+def list_plugins() -> dict:
+    """Installed OrbitSift plugins (sources, vetters, commands, exporters) and whether they load."""
+    return _cli("plugins")
+
+
+TOOLS = (survey_tile, fit_orbit, precover, forced_photometry, libration, export_ades, list_plugins)
+
+
+def build():
+    try:
+        from mcp.server.mcpserver import MCPServer as Server        # mcp >= 2
+    except ImportError:
+        from mcp.server.fastmcp import FastMCP as Server            # mcp 1.x
+    server = Server("orbitsift", instructions="Find TNOs, Neptune Trojans and Centaurs in public archival data. Read "
+                     "AGENTS.md: use dry_run before large fetches, never claim an object without the confirmation "
+                     "rules and a known-object check, never submit to the MPC.")
+    for f in TOOLS:
+        server.tool()(f)
+    return server
+
+
+def main():
+    try:
+        server = build()
+    except ImportError:
+        print("orbitsift-mcp needs the MCP SDK: pip install 'orbitsift[mcp]'", file=sys.stderr)
+        return 2
+    server.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
