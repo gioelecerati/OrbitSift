@@ -296,11 +296,139 @@ fn py_csv_columns<'py>(
     )))
 }
 
+#[inline]
+fn np_maximum(x: f64, y: f64) -> f64 {
+    if x.is_nan() || x >= y { x } else { y } // np.maximum: NaN propagates
+}
+
+/// The mid-night test of link.link for one night pair (A, B): pairs (i, j), for every night C between
+/// them (its mean time and detection indices), the detections k of C within tol of the u-line point
+/// (dx^2 + dy^2 <= tol^2), then the closed-form gamma and the residual test. Returns npass (per pair,
+/// nights with a good hit), the good (pair, k) hits, as the numpy code computes them, and whether some
+/// distance came within 1e-9 (relative) of tol: scipy's kd-tree can include or drop such a point through
+/// its node bounds, so the caller then reruns the pair with the kd-tree.
+#[pyfunction(name = "seed_hits")]
+#[allow(clippy::too_many_arguments)]
+fn py_seed_hits<'py>(
+    py: Python<'py>,
+    theta: PyReadonlyArray2<'py, f64>,
+    w: PyReadonlyArray2<'py, f64>,
+    u: PyReadonlyArray2<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    mag: Option<PyReadonlyArray1<'py, f64>>,
+    i: PyReadonlyArray1<'py, i64>,
+    j: PyReadonlyArray1<'py, i64>,
+    mids: Vec<(f64, PyReadonlyArray1<'py, i64>)>,
+    tol: f64,
+    cell: f64,
+    thr0: f64,
+    glo: f64,
+    ghi: f64,
+    dmag: f64,
+) -> PyResult<(Bound<'py, numpy::PyArray1<i64>>, Bound<'py, numpy::PyArray1<i64>>, Bound<'py, numpy::PyArray1<i64>>, bool)> {
+    let (th, w, u, t) = (theta.as_slice()?, w.as_slice()?, u.as_slice()?, t.as_slice()?);
+    let mag = match &mag { Some(m) => Some(m.as_slice()?), None => None };
+    let (i, j) = (i.as_slice()?, j.as_slice()?);
+    let tol2 = tol * tol;
+    let mut npass = vec![0i64; i.len()];
+    let (mut hs, mut hk) = (Vec::new(), Vec::new());
+    let mut seen = vec![false; i.len()];
+    let mut ambiguous = false;
+    for (tc, idx) in &mids {
+        let idx = idx.as_slice()?;
+        if idx.is_empty() {
+            continue;
+        }
+        let (mut o0, mut o1) = (f64::INFINITY, f64::INFINITY);
+        for &k in idx {
+            o0 = o0.min(u[2 * k as usize]);
+            o1 = o1.min(u[2 * k as usize + 1]);
+        }
+        // detections of C binned on a grid of cells >= tol (counting sort); a u-line point looks at the
+        // 3 x 3 cells around its own, which hold every detection within tol
+        let (mut m0, mut m1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for &k in idx {
+            m0 = m0.max(u[2 * k as usize]);
+            m1 = m1.max(u[2 * k as usize + 1]);
+        }
+        let cl = cell.max((m0 - o0).max(m1 - o1) / 256.0);
+        let (nx, ny) = (((m0 - o0) / cl).floor() as i64 + 1, ((m1 - o1) / cl).floor() as i64 + 1);
+        let cid = |k: usize| (((u[2 * k] - o0) / cl).floor() as i64 * ny + ((u[2 * k + 1] - o1) / cl).floor() as i64) as usize;
+        let mut start = vec![0usize; (nx * ny) as usize + 1];
+        for &k in idx {
+            start[cid(k as usize) + 1] += 1;
+        }
+        for c in 0..(nx * ny) as usize {
+            start[c + 1] += start[c];
+        }
+        let mut fill = start.clone();
+        let mut pts = vec![0usize; idx.len()];
+        for &k in idx {
+            let c = cid(k as usize);
+            pts[fill[c]] = k as usize;
+            fill[c] += 1;
+        }
+        seen.iter_mut().for_each(|x| *x = false);
+        for s in 0..i.len() {
+            let (a, b) = (i[s] as usize, j[s] as usize);
+            let f = (tc - t[a]) / (t[b] - t[a]);
+            let q0 = u[2 * a] + f * (u[2 * b] - u[2 * a]);
+            let q1 = u[2 * a + 1] + f * (u[2 * b + 1] - u[2 * a + 1]);
+            let (c0, c1) = (((q0 - o0) / cl).floor(), ((q1 - o1) / cl).floor());
+            if !(c0 >= -1.0 && c0 <= nx as f64 && c1 >= -1.0 && c1 <= ny as f64) {
+                continue; // also NaN
+            }
+            let (c0, c1) = (c0 as i64, c1 as i64);
+            for x in (c0 - 1).max(0)..=(c0 + 1).min(nx - 1) {
+                let (y0, y1) = ((c1 - 1).max(0), (c1 + 1).min(ny - 1));
+                if y0 > y1 {
+                    continue;
+                }
+                for &k in &pts[start[(x * ny + y0) as usize]..start[(x * ny + y1) as usize + 1]] {
+                    let (dx, dy) = (q0 - u[2 * k], q1 - u[2 * k + 1]);
+                    let d2 = dx * dx + dy * dy;
+                    if (d2 - tol2).abs() <= 1e-9 * tol2 {
+                        ambiguous = true; // the kd-tree may decide either way this close to tol: caller redoes the pair
+                    }
+                    if !(d2 <= tol2) {
+                        continue;
+                    }
+                    let r0 = [(th[2 * k] - th[2 * a]) - f * (th[2 * b] - th[2 * a]),
+                              (th[2 * k + 1] - th[2 * a + 1]) - f * (th[2 * b + 1] - th[2 * a + 1])];
+                    let r1 = [(w[2 * k] - w[2 * a]) - f * (w[2 * b] - w[2 * a]),
+                              (w[2 * k + 1] - w[2 * a + 1]) - f * (w[2 * b + 1] - w[2 * a + 1])];
+                    let mut gs = -(r0[0] * r1[0] + r0[1] * r1[1]) / np_maximum(r1[0] * r1[0] + r1[1] * r1[1], 1e-30);
+                    if !gs.is_nan() {
+                        gs = np_maximum(gs, glo);
+                        gs = if gs <= ghi { gs } else { ghi };
+                    }
+                    let (e0, e1) = (r0[0] + gs * r1[0], r0[1] + gs * r1[1]);
+                    let res = (e0 * e0 + e1 * e1).sqrt();
+                    let mut good = res < thr0 * ((1.0 + f * f) + (1.0 - f) * (1.0 - f)).sqrt();
+                    if let Some(m) = mag {
+                        good &= (m[k] - m[a]).abs() < dmag;
+                    }
+                    if good {
+                        hs.push(s as i64);
+                        hk.push(k as i64);
+                        if !seen[s] {
+                            seen[s] = true;
+                            npass[s] += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok((numpy::PyArray1::from_vec(py, npass), numpy::PyArray1::from_vec(py, hs), numpy::PyArray1::from_vec(py, hk), ambiguous))
+}
+
 #[pymodule]
 fn orbitsift_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_kepler, m)?)?;
     m.add_function(wrap_pyfunction!(py_radec, m)?)?;
     m.add_function(wrap_pyfunction!(py_arc_state, m)?)?;
     m.add_function(wrap_pyfunction!(py_csv_columns, m)?)?;
+    m.add_function(wrap_pyfunction!(py_seed_hits, m)?)?;
     Ok(())
 }

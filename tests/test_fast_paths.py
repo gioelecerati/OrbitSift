@@ -110,3 +110,41 @@ def test_native_kernels_match_numpy():
     _native.lib = lib
     a, b = (np.concatenate([np.ravel(v) for v in out[k]]) for k in ("numpy", "native"))
     assert np.array_equal(a, b) if same_libm else np.allclose(a, b, rtol=1e-12, atol=1e-9)
+
+
+def test_native_link_matches_numpy():
+    """link() with the Rust mid-night search gives the same links, bit for bit, as the numpy search."""
+    import pytest
+
+    from orbitsift import _native
+    from test_link import DEC0, RA0, synthetic_field
+    lib = _native.lib
+    if lib is None:
+        pytest.skip("orbitsift-native not installed")
+    d, _, _ = synthetic_field(np.random.default_rng(11), n_movers=4, n_background=600)
+    try:
+        _native.lib = None
+        a = link.link_detections(d, RA0, DEC0, sig=0.15, dtmax=40)
+    finally:
+        _native.lib = lib
+    b = link.link_detections(d, RA0, DEC0, sig=0.15, dtmax=40)
+    assert len(a) >= 4 and a == b
+
+
+def test_kdtree_ball_rule():
+    """The native mid-night search counts a detection when dx^2 + dy^2 <= tol^2. scipy's kd-tree agrees
+    except within ~1e-15 (relative) of tol, where its node bounds decide; the native code hands any
+    distance within 1e-9 of tol back to the kd-tree."""
+    from scipy.spatial import cKDTree
+    rng = np.random.default_rng(12)
+    tol = 2.04e-4
+    Q = rng.uniform(-0.01, 0.01, (4000, 2))
+    a = rng.uniform(0, 2 * np.pi, 4000)
+    P = Q + tol * np.c_[np.cos(a), np.sin(a)] * (1 + rng.integers(-4, 5, 4000)[:, None] * 2.2e-16)
+    P = np.r_[P, Q + tol * np.c_[np.cos(a), np.sin(a)] * rng.uniform(0.9, 1.1, (4000, 1))]
+    tr = cKDTree(P)
+    for n, got in enumerate(tr.query_ball_point(Q, tol)):
+        d = Q[n] - P
+        d2 = d[:, 0] * d[:, 0] + d[:, 1] * d[:, 1]
+        clear = np.abs(d2 - tol * tol) > 1e-9 * tol * tol
+        assert set(got) & set(np.flatnonzero(clear)) == set(np.flatnonzero(clear & (d2 <= tol * tol)))

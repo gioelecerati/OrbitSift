@@ -15,6 +15,7 @@ tolerance, not the precision.
 import numpy as np
 from scipy.spatial import cKDTree
 
+from . import _native
 from .orbit import GM_SUN, observer, unit
 
 AS = np.pi / 180 / 3600              # one arcsec in radians
@@ -260,11 +261,14 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
                 pos, off, budget = z, o, budget * 4
         return tuple(sorted(ss)), p
 
+    nat = _native.lib
+    theta, w, t = (np.ascontiguousarray(x, float) for x in (theta, w, t))
+    mag = None if mag is None else np.ascontiguousarray(mag, float)
     found, tried = {}, set()
     for g in np.arange(gmin + dgam / 2, gmax + dgam / 2, dgam):
         u = theta + g * w
         trees = {n: cKDTree(u[by[n]]) for n in nights}
-        grids = {n: _occupancy(u[by[n]], cell) for n in nights}
+        grids = {}
         gh = min(g + dgam / 2, gmax)
         vmax = gh * np.sqrt(2 * GM_SUN * gh)            # escape speed / distance [rad/day]
         for ia, A in enumerate(nights):
@@ -279,9 +283,17 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
                 if mag is not None:
                     keep = np.abs(mag[i] - mag[j]) < dmag
                     i, j = i[keep], j[keep]
-                npass = np.zeros(len(i), int)
+                exact = nat is not None
+                if exact:                                   # same hits; near-tol distances go to the kd-tree
+                    npass, S, Kk, amb = nat.seed_hits(theta, w, u, t, mag, i, j, [(tn[C], by[C]) for C in mids], tol, cell,
+                                                      3.5 * sig * AS, gmin * 0.9, gmax * 1.1, dmag)
+                    exact = not amb
                 hits = []
-                for C in mids:
+                if not exact:
+                    npass = np.zeros(len(i), int)
+                for C in mids if not exact else []:
+                    if C not in grids:
+                        grids[C] = _occupancy(u[by[C]], cell)
                     f = (tn[C] - t[i]) / (t[j] - t[i])
                     Q = u[i] + f[:, None] * (u[j] - u[i])
                     cnt = np.zeros(len(Q), int)
@@ -306,8 +318,9 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
                 cand = np.flatnonzero(npass >= nseed - 2)
                 if not len(cand):
                     continue
-                S = np.concatenate([h[0] for h in hits])
-                Kk = np.concatenate([h[1] for h in hits])
+                if not exact:
+                    S = np.concatenate([h[0] for h in hits])
+                    Kk = np.concatenate([h[1] for h in hits])
                 seeds = []
                 for q in cand:
                     sset = tuple(sorted({i[q], j[q], *Kk[S == q]}))
