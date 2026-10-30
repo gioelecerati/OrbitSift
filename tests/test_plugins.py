@@ -1,10 +1,11 @@
 """Plugin discovery through entry points, with the example plugin (examples/plugin) and two bad ones."""
 import json
+import shutil
 from pathlib import Path
 
 import pytest
 
-from orbitsift import plugins, vet
+from orbitsift import cli, plugins, vet
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "plugin"
 
@@ -57,3 +58,28 @@ def test_vetters_only_add():
     assert v[1]["veto_plugins"] == ["veto"] and "veto_plugins" not in v[0] and v[2]["veto_kepler"]
     assert v[0]["plugins"]["crash"]["error"] == "RuntimeError: bug"
 
+
+def test_cli_plugins_and_export(installed, tmp_path, capsys):
+    assert cli.main(["plugins", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)["result"]
+    assert out["api_version"] == plugins.API_VERSION and {"csv", "old", "broken", "four_nights"} <= {p["name"] for p in out["plugins"]}
+    doc = dict(links=[dict(nights=4, ids=["a", "b"], det=[[1.0, 2.0, 58000.1, 21.0], [1.1, 2.1, 58001.1, 21.1]],
+                           vet=dict(survives=True))])
+    (tmp_path / "v.json").write_text(json.dumps(doc))
+    assert cli.main(["export", str(tmp_path / "v.json"), "-o", str(tmp_path / "v.csv"), "--format", "csv", "--json"]) == 0
+    res = json.loads(capsys.readouterr().out)["result"]
+    assert res["rows"] == 2 and res["submitted"] is False
+    assert (tmp_path / "v.csv").read_text().splitlines()[1].startswith("0,1.0000000,2.0000000,58000.100000,21.00,a")
+
+
+FIX = Path(__file__).resolve().parent.parent / "benchmarks" / "fixtures" / "cache"
+
+
+@pytest.mark.skipif(not FIX.exists(), reason="benchmark fixtures not present")
+def test_run_applies_vetters(installed, tmp_path, monkeypatch, capsys):
+    shutil.copytree(FIX, tmp_path / "cache")
+    monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path / "cache"))
+    assert cli.main(["run", "--tile", "18.5", "-7.5", "--no-static", "--outdir", str(tmp_path), "--json"]) == 0
+    links = json.loads(capsys.readouterr().out)["result"]["links"]
+    assert [l["verdict"] for l in links] == ["survives", "vetoed:miss,crtrail"]          # core verdicts unchanged
+    assert [l["plugins"]["four_nights"]["flags"] for l in links] == [[], ["four_nights"]]

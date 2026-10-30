@@ -1,0 +1,127 @@
+"""Machine interface of the CLI: --json results, exit codes, up-to-date skipping, --dry-run, ADES warnings.
+Offline: the cached NSC DR2 data of the benchmark (quickstart tile, 2014 QX441)."""
+import json
+import shutil
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+from orbitsift import ades, cli, net, precovery
+
+FIX = Path(__file__).resolve().parent.parent / "benchmarks" / "fixtures"
+pytestmark = pytest.mark.skipif(not (FIX / "cache").exists(), reason="benchmark fixtures not present")
+
+
+@pytest.fixture(scope="module")
+def cache(tmp_path_factory):
+    d = tmp_path_factory.mktemp("cache")
+    shutil.copytree(FIX / "cache", d, dirs_exist_ok=True)
+    return d
+
+
+@pytest.fixture
+def env(cache, tmp_path, monkeypatch):
+    monkeypatch.setenv("ORBITSIFT_CACHE", str(cache))
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def run(capsys, *argv):
+    code = cli.main([*argv, "--json"])
+    out = capsys.readouterr().out
+    doc = json.loads(out)                       # stdout holds exactly one JSON document
+    assert doc["schema"] == "orbitsift/1" and doc["exit_code"] == code and doc["ok"] == (code == 0)
+    return code, doc
+
+
+def qx441_psv(path):
+    a = json.loads((FIX / "qx441_arc.json").read_text())
+    rows = [ades.row("OS0001", m, r, d, 0.1, 0.1, 21.3, 0.1, "r") for m, r, d in zip(a["mjd"], a["ra"], a["dec"])]
+    ades.write(path, [(ades.header("J. Smith", ["A. Observer"]), rows)])
+    return path
+
+
+def test_run_json_verdicts_and_skip(env, capsys):
+    code, doc = run(capsys, "run", "--tile", "18.5", "-7.5", "--no-static", "--outdir", "q")
+    r = doc["result"]
+    assert code == 0 and not doc["skipped"] and r["verdict"] == "candidates" and r["survivors"] == 1
+    assert [l["verdict"] for l in r["links"]] == ["survives", "vetoed:miss,crtrail"]
+    assert r["links"][1]["vetoes"] == ["miss", "crtrail"] and r["links"][0]["kepler"]["passed"]
+    assert json.loads((env / doc["output"]).read_text())["summary"] == r
+    code, again = run(capsys, "run", "--tile", "18.5", "-7.5", "--no-static", "--outdir", "q")
+    assert again["skipped"] and again["result"] == r
+    _, forced = run(capsys, "run", "--tile", "18.5", "-7.5", "--no-static", "--outdir", "q", "--force")
+    assert not forced["skipped"] and forced["result"] == r
+
+
+def test_human_output_unchanged(env, capsys):
+    assert cli.main(["run", "--tile", "18.5", "-7.5", "--no-static", "--outdir", "h"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("018-08: 7324 detections, 41 nights -> 2 links (>= 5 nights: 1) in ")
+    assert out[2:] == [' #  nights  dist   rms"   V     RA        Dec      result',
+                       " 0      5     37  0.015  21.2    18.5131  -7.5864  SURVIVES",
+                       " 1      4     37  0.514  20.5    18.4982  -7.9930  veto miss,crtrail",
+                       "1 of 2 links survive", "wrote h/018-08_vet.json"]
+
+
+def test_dry_run_writes_nothing(env, capsys):
+    code, doc = run(capsys, "run", "--tile", "18.5", "-7.5", "--dry-run", "--outdir", "d")
+    assert code == 0 and doc["result"]["verdict"] == "dry_run" and doc["result"]["queries"] == 0
+    assert all(i["cached"] for i in doc["result"]["fetch"][:2]) and not (env / "d").exists()
+    code, doc = run(capsys, "fetch", "--tile", "100.5", "-7.5", "--dry-run")
+    assert doc["result"]["queries"] == 2 and doc["result"]["download_mb"] > 0 and doc["result"]["est_seconds"][1] > 0
+
+
+def offline(*a, **k):
+    raise AssertionError("network used")
+
+
+def test_fit_precover_json(env, capsys, monkeypatch):
+    psv = qx441_psv(env / "qx.psv")
+    monkeypatch.setattr(net, "fetch", offline)
+    # the PSV rounds times to 1 ms, which moves the track box: use the cached box of the exact arc
+    monkeypatch.setattr(precovery, "track_box", lambda *a, **k: (5.573084075959993, 24.149983361742695,
+                                                                 -18.720243143521483, -2.1239753067908063))
+    code, doc = run(capsys, "fit", str(psv))
+    r = doc["result"]
+    assert code == 0 and r["verdict"] == "fitted" and r["n_obs"] == 5 and r["rms_arcsec"] < 0.05 and r["short_arc"]
+    code, doc = run(capsys, "precover", str(psv), "--max-tiles", "8", "--dry-run")
+    assert doc["result"]["verdict"] == "dry_run" and doc["result"]["tiles_in_cloud"] > 0
+    code, doc = run(capsys, "precover", str(psv), "--max-tiles", "8")
+    r = doc["result"]
+    assert r["n_candidates"] > 0 and r["verdict"] in ("confirmed", "not_confirmed")
+    assert code == (0 if r["verdict"] == "confirmed" else 1)
+    best = r["candidates"][0]
+    assert best["checks"]["known_checked"] is False and set(best["checks"]) >= {"new_nights", "rms_ok", "mag_ok"}
+
+
+def test_exit_codes(env, capsys, monkeypatch):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["fit", "--json", "--no-such-option"])
+    assert e.value.code == 2 and json.loads(capsys.readouterr().out)["error"]["kind"] == "bad_input"
+    code, doc = run(capsys, "fit", "missing.psv")
+    assert code == 2 and doc["error"]["kind"] == "bad_input"
+    fast = env / "fast.psv"                    # 1 deg/day for 3 days: no bound orbit beyond 15 AU
+    ades.write(fast, [(ades.header("J. Smith", ["A. Observer"]),
+                       [ades.row("OS0002", 58000 + k, 10 + k, 0.0, 0.1, 0.1, 21, 0.1, "r") for k in range(3)])])
+    code, doc = run(capsys, "fit", str(fast))
+    assert code == 1 and doc["result"]["verdict"] == "no_bound_orbit"
+
+    def down(*a, **k):
+        raise urllib.error.URLError("service down")
+    monkeypatch.setattr(net, "fetch", down)
+    code, doc = run(capsys, "fetch", "--tile", "200.5", "10.5")
+    assert code == 3 and doc["error"]["kind"] == "network"
+
+
+def test_export_forced_warns(env, capsys):
+    m = dict(accepted=True, mid=58363.39, ra=18.6, dec=-7.5, sx=0.05, sy=0.05, mag=21.3, magerr=0.1, filt="r",
+             observer="Ann Observer", propid="2018B-0001")
+    doc = dict(trk="OS0001", measurements=[m, dict(m, mid=58365.39), dict(m, mid=58365.40)])
+    (env / "f.json").write_text(json.dumps(doc))
+    code, doc = run(capsys, "export-ades", "f.json", "-o", "f.psv", "--submitter", "J. Smith")
+    r = doc["result"]
+    assert code == 0 and r["submitted"] is False and r["astcat"] == "Gaia3" and r["observations"] == 3
+    assert [w["code"] for w in r["warnings"]] == ["singleton_night"] and r["warnings"][0]["night"] == "2018-09-01"
+    assert ades.lint(env / "f.psv", "Gaia2")[-1]["code"] == "astcat_mismatch"

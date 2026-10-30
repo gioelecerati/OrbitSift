@@ -1,20 +1,66 @@
-"""Command-line interface: ``orbitsift <command> --help`` for each command."""
+"""Command-line interface: ``orbitsift <command> --help`` for each command.
+
+Every command also takes ``--json`` (one JSON document on stdout, the human text goes to stderr),
+``--dry-run`` (report what would be fetched or computed, do nothing) and ``--force`` (recompute an output
+that is up to date). Exit codes are in ``EXIT``; the JSON schemas in docs/cli.md.
+"""
 import argparse
+import contextlib
+import hashlib
+import http.client
 import json
+import math
 import sys
 import time
+import traceback
+import urllib.error
 from pathlib import Path
 
 import numpy as np
 
-from . import __version__, ades, catalog, config, tiles
+from . import __version__, ades, catalog, config, net, plugins, tiles
+
+SCHEMA = "orbitsift/1"
+EXIT = {"ok": 0, "no_result": 1, "bad_input": 2, "network": 3, "internal": 4, "interrupted": 130}
+KNOWN_MATCH_ARCSEC = 120.0          # verdict known:<name> when a known object is predicted this close
+CONFIRM = {"nights": 2, "rms_arcsec": 0.12, "dmag": 0.5}   # >= 2 new nights, fit rms, |median mag offset|
+NET_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, net.ServiceError)
 
 
-def _dump(obj, path):
+class BadInput(Exception):
+    """Wrong arguments or input files (exit 2)."""
+
+
+class NoResult(Exception):
+    """The command ran but found nothing (exit 1); ``verdict`` says what."""
+
+    def __init__(self, verdict, message):
+        super().__init__(message)
+        self.verdict = verdict
+
+
+def _dump(obj, path, a=None):
+    if a is not None and getattr(a, "key", None):
+        obj["inputs"] = dict(key=a.key, orbitsift=__version__)
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         json.dump(obj, f, indent=1, default=lambda x: x.tolist() if hasattr(x, "tolist") else str(x))
     print(f"wrote {path}")
+
+
+def _clean(x):
+    """JSON-safe copy: numpy to Python, non-finite floats to None."""
+    if isinstance(x, dict):
+        return {str(k): _clean(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_clean(v) for v in x]
+    if hasattr(x, "tolist"):
+        return _clean(x.tolist())
+    if isinstance(x, float) and not math.isfinite(x):
+        return None
+    if isinstance(x, (str, int, float, bool)) or x is None:
+        return x
+    return str(x)
 
 
 def _region(a):
@@ -22,20 +68,20 @@ def _region(a):
     if a.tile:
         t = tiles.tile(*a.tile)
         return t["box"], t, t["id"]
-    if a.box:
+    if getattr(a, "box", None):
         ra0, ra1, dec0, dec1 = a.box
         return [ra0, ra1, dec0, dec1], None, f"box_{ra0:g}_{ra1:g}_{dec0:g}_{dec1:g}"
-    raise SystemExit("give --tile RA DEC or --box RA0 RA1 DEC0 DEC1")
+    raise BadInput("give --tile RA DEC or --box RA0 RA1 DEC0 DEC1")
 
 
 def _obs(path, trk):
     obs = ades.read(path)
     if trk is None:
         if len(obs) != 1:
-            raise SystemExit(f"{path} holds {len(obs)} tracks ({', '.join(obs)}): choose one with --trk")
+            raise BadInput(f"{path} holds {len(obs)} tracks ({', '.join(obs)}): choose one with --trk")
         trk = next(iter(obs))
     if trk not in obs:
-        raise SystemExit(f"track {trk} not in {path}")
+        raise BadInput(f"track {trk} not in {path}")
     return trk, obs[trk]
 
 
@@ -50,7 +96,7 @@ def _fit(arc, cfg, quiet=False):
     t = time.time()
     o = orbit.fit(arc, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"])
     if o is None:
-        raise SystemExit("no bound orbit fits these observations")
+        raise NoResult("no_bound_orbit", "no bound orbit fits these observations")
     if not quiet:
         e, h = o.elements(), orbit.helio_elements(o.x0, o.v0, o.t0)
         print(f"{len(arc)} obs, arc {arc.days:.0f} d, rms {o.rms:.3f}\", r {o.r:.2f} AU ({time.time() - t:.0f} s)")
@@ -69,6 +115,63 @@ def _mags(obs):
     return {b: float(np.median(m)) for b, m in by.items()}
 
 
+def _confirm(arc, points, mags, rms, bound=True):
+    """The confirmation rules on new detections of a tracked object: points [(mjd, mag, band)], rms ["] and
+    boundness of the orbit fitted to arc + points. -> (verdict, checks). The known-object check is not part
+    of it (do it on the full arc: vet --ident, or a wide sb_ident / MPC search)."""
+    from .precovery import mag_in
+    arc_nights = set(catalog.night(arc.mjd).tolist())
+    nights = sorted({int(catalog.night(m)) for m, _, _ in points} - arc_nights)
+    dm = [m - mag_in(mags, b) for _, m, b in points if m is not None]
+    dmag = float(np.median(dm)) if dm else None
+    checks = dict(new_nights=len(nights), nights_ok=len(nights) >= CONFIRM["nights"], rms_arcsec=rms,
+                  rms_ok=bool(bound and rms is not None and rms <= CONFIRM["rms_arcsec"]), bound=bool(bound),
+                  dmag=dmag, mag_ok=dmag is None or abs(dmag) <= CONFIRM["dmag"], known_checked=False)
+    bad = [k for k in ("nights", "rms", "mag") if not checks[f"{k}_ok"]]
+    return ("confirmed" if not bad else "not_confirmed:" + ",".join(bad)), checks
+
+
+# ---- results (also stored in each output file as "summary", so an up-to-date re-run returns it) ----
+
+def _link_rows(doc):
+    return [dict(index=k, nights=l["nights"], n=l["n"], dist_au=l["dist_au"], rms_arcsec=l["rms"], V=l["V"], ra=l["ra"],
+                 dec=l["dec"]) for k, l in enumerate(doc["links"])]
+
+
+def _link_summary(doc, tag):
+    return dict(verdict="linked" if doc["links"] else "no_links", region=tag, source=doc.get("source", "nsc_dr2"),
+                detections=doc["n_detections"], nights=doc["nights"], n_links=len(doc["links"]),
+                edge_links_dropped=doc["edge_links_dropped"], links=_link_rows(doc))
+
+
+def _link_verdict(v):
+    vetoes = [w for w in ("miss", "crtrail", "intra", "static", "kepler") if v.get(f"veto_{w}")]
+    vetoes += [f"plugin_{n}" for n in v.get("veto_plugins", [])]
+    if v["survives"]:
+        k = v.get("known") or []
+        return (f"known:{k[0][0]}" if k and k[0][1] <= KNOWN_MATCH_ARCSEC else "survives"), vetoes
+    return ("vetoed:" + ",".join(vetoes) if vetoes else "unchecked:static_query_failed"), vetoes
+
+
+def _vet_summary(doc):
+    rows = _link_rows(doc)
+    for r, l in zip(rows, doc["links"]):
+        v = l["vet"]
+        r["verdict"], r["vetoes"] = _link_verdict(v)
+        r["known_checked"] = "known" in v
+        r["known"] = [dict(name=n, dist_arcsec=d, V=m) for n, d, m in v.get("known", [])]
+        r["kepler"] = v.get("kepler")
+        r["plugins"] = v.get("plugins", {})
+    verdicts = [r["verdict"] for r in rows]
+    top = ("candidates" if "survives" in verdicts else "known_only" if any(x.startswith("known:") for x in verdicts)
+           else "no_survivors")
+    return dict(verdict=top, region=(doc.get("tile") or {}).get("id"), n_links=len(rows),
+                survivors=sum(l["vet"]["survives"] for l in doc["links"]), vetted=doc["vetted"],
+                complete=not any(x.startswith("unchecked") for x in verdicts), links=rows)
+
+
+# ---- commands ----
+
 def cmd_fetch(a, cfg):
     box, t, tag = _region(a)
     rows = catalog.orphans(box)
@@ -79,29 +182,46 @@ def cmd_fetch(a, cfg):
     print(f"{tag}: {len(rows)} single-night objects, {len(d['ra'])} after cuts and static veto "
           f"({len(d['ra']) / tiles.area(box):.0f}/deg2) on {len(np.unique(d['night']))} nights; "
           f"{len(ex['mjd'])} DECam exposures nearby, {len(n)} nights cover the centre. Cached in {config.cache_dir()}")
+    return dict(verdict="fetched", region=tag, box=box, single_night_objects=len(rows), detections=len(d["ra"]),
+                nights=int(len(np.unique(d["night"]))), exposures=len(ex["mjd"]), nights_covering_centre=len(n),
+                cache_dir=str(config.cache_dir()))
 
 
-def cmd_link(a, cfg, quiet=False):
+def _detections(a, box):
+    """(n single-night rows, detections) from NSC DR2, or from a source plugin (--source)."""
+    if not getattr(a, "source", None):
+        rows = catalog.orphans(box)
+        return len(rows), catalog.detections(rows)
+    src = plugins.get("sources").get(a.source)
+    if src is None:
+        raise BadInput(f"no working source plugin '{a.source}' (see orbitsift plugins)")
+    d = {k: np.asarray(v) for k, v in src.detections(list(box)).items()}
+    return len(d["ra"]), d
+
+
+def cmd_link(a, cfg, out=None):
     from .link import link_detections
     box, t, tag = _region(a)
     p = dict(cfg["link"])
     for k, v in (("dist_min", a.dist and a.dist[0]), ("dist_max", a.dist and a.dist[1]), ("dtmax", a.dtmax), ("nmin", a.min_nights)):
         if v:
             p[k] = v
-    rows = catalog.orphans(box)
-    d = catalog.detections(rows)
+    n_rows, d = _detections(a, box)
     t0 = time.time()
     links = link_detections(d, (box[0] + box[1]) / 2, (box[2] + box[3]) / 2, cfg["site"], **p)
     edge = 0
     if t:
         core = [l for l in links if tiles.in_core(t, l["ra"], l["dec"])]
         edge, links = len(links) - len(core), core
-    doc = dict(orbitsift=__version__, tile=t, box=box, site=cfg["site"], params=p, n_orphans=len(rows),
+    doc = dict(orbitsift=__version__, tile=t, box=box, site=cfg["site"], params=p, n_orphans=n_rows,
                n_detections=len(d["ra"]), nights=int(len(np.unique(d["night"]))), seconds=round(time.time() - t0, 1),
                edge_links_dropped=edge, links=links)
+    if getattr(a, "source", None):
+        doc["source"] = a.source
     print(f"{tag}: {len(d['ra'])} detections, {doc['nights']} nights -> {len(links)} links "
           f"(>= 5 nights: {sum(l['nights'] >= 5 for l in links)}) in {doc['seconds']} s")
-    _dump(doc, a.output or f"{tag}_links.json")
+    doc["summary"] = _link_summary(doc, tag)
+    _dump(doc, out or a.out, a)
     return doc
 
 
@@ -110,6 +230,7 @@ def _vet_table(doc):
     for k, l in enumerate(doc["links"]):
         v = l["vet"]
         why = [w for w in ("miss", "crtrail", "intra", "static", "kepler") if v.get(f"veto_{w}")]
+        why += [f"plugin:{n}" for n in v.get("veto_plugins", [])]
         res = "SURVIVES" if v["survives"] else ("veto " + ",".join(why) if why else "static check failed (TAP)")
         if v.get("known"):
             res += "  known nearby: " + ", ".join(f"{n} ({d:.0f}\")" for n, d, _ in v["known"][:3])
@@ -120,11 +241,25 @@ def cmd_vet(a, cfg, doc=None, out=None):
     from . import vet
     if doc is None:
         doc = json.load(open(a.links))
-    vet.vet(doc, cfg["site"], static=not a.no_static, kepler=not a.no_kepler, ident=a.ident, **cfg["vet"])
+        if "links" not in doc:
+            raise BadInput(f"{a.links}: not a 'link' output file")
+    if doc.get("source"):
+        raise BadInput(f"links from source '{doc['source']}': the core vetoes use NSC DR2 data; vet them with that "
+                       "source's own vetter plugin")
+    vet.vet(doc, cfg["site"], static=not a.no_static, kepler=not a.no_kepler, ident=a.ident, vetters=plugins.get("vetters"),
+            **cfg["vet"])
     _vet_table(doc)
     print(f"{doc['vetted']['survivors']} of {len(doc['links'])} links survive")
-    _dump(doc, out or a.output or str(Path(a.links).with_name(Path(a.links).stem.replace("_links", "") + "_vet.json")))
-    return doc
+    doc["summary"] = _vet_summary(doc)
+    _dump(doc, out or a.out, a)
+    return doc["summary"]
+
+
+def _fit_summary(trk, od, pct=None):
+    return dict(verdict="fitted", trk=trk, n_obs=od["n"], arc_days=od["arc_days"], rms_arcsec=od["rms_arcsec"], r_au=od["r_au"],
+                bound=od["bound"], short_arc=od["arc_days"] < 300, frame=od["frame"], center=od["center"],
+                t0_jd_tdb=od["t0_jd_tdb"], elements_bary=od["elements_bary"], elements_helio=od["elements_helio"],
+                sample_percentiles=pct)
 
 
 def cmd_fit(a, cfg):
@@ -139,7 +274,9 @@ def cmd_fit(a, cfg):
         pct = {k: np.percentile(el[:, j], [5, 50, 95]).round(3).tolist() for j, k in enumerate(("a", "e", "i"))}
         print(f"  {len(S)} samples, barycentric 5/50/95%: a {pct['a']}  e {pct['e']}  i {pct['i']}")
         out.update(samples=np.round(S, 10).tolist(), samples_frame=[o.frame, o.center], sample_percentiles=pct)
-    _dump(out, a.output or f"{trk}_orbit.json")
+    out["summary"] = _fit_summary(trk, out["orbit"], out.get("sample_percentiles"))
+    _dump(out, a.out, a)
+    return out["summary"]
 
 
 def cmd_precover(a, cfg):
@@ -149,11 +286,28 @@ def cmd_precover(a, cfg):
     o = _fit(arc, cfg)
     S = orbit.sample(arc, o, a.samples)
     p = dict(cfg["precovery"])
-    res = precovery.search(arc, S, _mags(obs), cfg["site"], max_tiles=a.max_tiles, **p)
+    mags = _mags(obs)
+    res = precovery.search(arc, S, mags, cfg["site"], max_tiles=a.max_tiles, **p)
     print(f"{len(res['candidates'])} candidates; best:")
     for c in res["candidates"][:10]:
         print(f"  {c['exposure']}  {c['band']}  {c['mag']:.2f}  n={c['n']}  rms {c['rms']:.3f}\"  a {c['elements']['a']:.1f}")
-    _dump(dict(trk=trk, orbit=o.to_dict(), **res), a.output or f"{trk}_precovery.json")
+    rows = []
+    for k, c in enumerate(res["candidates"]):
+        v, checks = _confirm(arc, [(q["mid"], q["mag"], q["band"]) for q in c["points"]], mags, c["rms"], c["bound"])
+        rows.append(dict(index=k, exposure=c["exposure"], mjd=c["mid"], band=c["band"], mag=c["mag"], n=c["n"],
+                         rms_arcsec=c["rms"], bound=c["bound"], a_au=c["elements"]["a"], e=c["elements"]["e"],
+                         i=c["elements"]["i"], verdict=v, checks=checks))
+    vs = [r["verdict"] for r in rows]
+    summary = dict(verdict="confirmed" if "confirmed" in vs else "not_confirmed" if rows else "no_candidates", trk=trk,
+                   searched_exposures=res["n_exposures"], expected_detections=res["expected"], tiles=res["tiles"],
+                   tiles_searched=res["tiles_searched"], n_candidates=len(rows), n_confirmed=vs.count("confirmed"),
+                   candidates=rows[:50], confirm_rules=CONFIRM)
+    _dump(dict(trk=trk, orbit=o.to_dict(), **res, summary=summary), a.out, a)
+    return summary
+
+
+def _forced_end(a, cfg):
+    return a.end or cfg["forced"]["end"] or str(np.datetime64("today"))
 
 
 def cmd_forced(a, cfg):
@@ -163,7 +317,7 @@ def cmd_forced(a, cfg):
     o = _fit(arc, cfg)
     S = orbit.sample(arc, o, a.samples)
     f = cfg["forced"]
-    start, end = a.start or f["start"], a.end or f["end"] or str(np.datetime64("today"))
+    start, end = a.start or f["start"], _forced_end(a, cfg)
     from astropy.time import Time
     T = images.ccd_targets(S, o.t0, Time(start).mjd, Time(end).mjd, a.max_ext or f["max_ext"], cfg["site"])
     print(f"{len(T)} public DECam CCDs contain the prediction")
@@ -198,9 +352,11 @@ def cmd_forced(a, cfg):
         print(f"  {r['file']:40s} {r.get('filt', ''):2s} S/N {r.get('snr_fit', float('nan')):5.1f}  offset {np.round(r.get('offset', [np.nan] * 2), 2)}"
               f"  {'VALIDATION' if r['validation'] else 'accepted' if r['accepted'] else r.get('err', '')}")
     val = [r for r in R if r["validation"] and "offset" in r]
+    vrms = None
     if val:
         off = np.array([r["offset"] for r in val])
-        print(f"validation on {len(val)} reported detections: rms offset {np.sqrt(np.mean(off ** 2)):.3f}\" per coordinate")
+        vrms = float(np.sqrt(np.mean(off ** 2)))
+        print(f"validation on {len(val)} reported detections: rms offset {vrms:.3f}\" per coordinate")
     paths = [ddir / r["file"] for r in R if "err" not in r]
     for r in R:
         if r["accepted"]:
@@ -211,7 +367,20 @@ def cmd_forced(a, cfg):
     if a.plot and stamps:
         images.montage([s for s, _ in stamps], [l for _, l in stamps], f"{trk}_forced.png")
     print(f"{sum(r['accepted'] for r in R)} measurements accepted by the default cuts: inspect them before export")
-    _dump(dict(trk=trk, orbit=o.to_dict(), measurements=R), a.output or f"{trk}_forced.json")
+    acc = [r for r in R if r["accepted"]]
+    verdict, checks = "no_accepted_measurements", None
+    if acc:
+        a2 = arc.extend([r["mid"] for r in acc], [r["ra"] for r in acc], [r["dec"] for r in acc], site=cfg["site"])
+        o2 = orbit.fit(a2, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"])
+        verdict, checks = _confirm(arc, [(r["mid"], r.get("mag"), r["filt"]) for r in acc], _mags(obs),
+                                   o2.rms if o2 else None, bool(o2 and o2.bound))
+    summary = dict(verdict=verdict, trk=trk, ccds=len(T), measured=sum("err" not in r for r in R),
+                   validation=dict(n=len(val), rms_arcsec=vrms), accepted=len(acc), checks=checks, confirm_rules=CONFIRM,
+                   measurements=[dict(file=r["file"], date_obs=r.get("date_obs"), filt=r.get("filt"), snr=r.get("snr_fit"),
+                                      validation=r["validation"], accepted=r["accepted"],
+                                      reason=r.get("reject") or r.get("err")) for r in R])
+    _dump(dict(trk=trk, orbit=o.to_dict(), measurements=R, summary=summary), a.out, a)
+    return summary
 
 
 def cmd_libration(a, cfg):
@@ -242,7 +411,11 @@ def cmd_libration(a, cfg):
         ax.set_xlabel("time [kyr]")
         ax.set_ylabel("lambda - lambda_Neptune [deg]")
         fig.savefig(f"{name}_libration.png", dpi=110)
-    _dump(dict(name=name, t0_jd_tdb=t0, summary=s, clones=R["clones"]), a.output or f"{name}_libration.json")
+    fr = {k: s[f"frac_{k}"] for k in ("L4", "L5", "escaped", "other")}
+    summary = dict(verdict=max(fr, key=fr.get), name=name, particles=s["n"], kyr=s["kyr"], fractions=fr,
+                   centre_median_deg=s["centre_median"], amp_median_deg=s["amp_median"], nominal=s["nominal"]["cls"])
+    _dump(dict(name=name, t0_jd_tdb=t0, summary=s, clones=R["clones"], result=summary), a.out, a)
+    return summary
 
 
 def cmd_export(a, cfg):
@@ -252,11 +425,12 @@ def cmd_export(a, cfg):
     measurers = [x.strip() for x in a.measurers.split(",")] if a.measurers else (c["measurers"] or None)
     doc = json.load(open(a.input))
     tel = dict(design=c["design"], aperture=c["aperture"], detector=c["detector"])
-    blocks = []
+    blocks, tracks = [], {}
     if "links" in doc:
         sel = [int(x) for x in a.links.split(",")] if a.links else [k for k, l in enumerate(doc["links"]) if l.get("vet", {}).get("survives")]
         if not sel:
-            raise SystemExit("no surviving links to export (choose some with --links)")
+            raise NoResult("no_links_to_export", "no surviving links to export (choose some with --links)")
+        cat = ades.AST_CAT["nsc"]
         by_stn = {}
         for n, k in enumerate(sel, a.first):
             l = doc["links"][k]
@@ -268,8 +442,9 @@ def cmd_export(a, cfg):
                 mid = float(m["mjd"]) + et[m["exposure"]] / 2 / 86400       # NSC mjd = exposure start
                 by_stn.setdefault(stn, []).append(ades.row(
                     trk, mid, float(m["ra"]), float(m["dec"]), max(float(m["raerr"]), 0.05), max(float(m["decerr"]), 0.05),
-                    float(m["mag_auto"]), float(m["magerr_auto"]), m["filter"].lower(), stn))
+                    float(m["mag_auto"]), float(m["magerr_auto"]), m["filter"].lower(), stn, cat))
             print(f"{trk} = link {k}")
+            tracks[trk] = dict(link=k)
         inst = {"W84": "DECam (CTIO Blanco 4m)", "695": "Mosaic3 (Kitt Peak Mayall 4m)", "V00": "90Prime (Kitt Peak Bok 2.3m)"}
         for stn, rows in by_stn.items():
             comment = c["comment"] or [f"Archival {inst.get(stn, '')} images. Positions and magnitudes from the NOIRLab Source "
@@ -280,7 +455,9 @@ def cmd_export(a, cfg):
     elif "measurements" in doc:
         acc = [m for m in doc["measurements"] if m.get("accepted")]
         if not acc:
-            raise SystemExit("no accepted measurements (set \"accepted\": true on the ones to export)")
+            raise NoResult("no_measurements_to_export", "no accepted measurements (set \"accepted\": true on the ones to export)")
+        cat = ades.AST_CAT["forced"]
+        tracks[doc["trk"]] = dict(forced=len(acc))
         groups = {}
         for m in acc:
             obsr = tuple(observers) if observers else tuple(sorted({ades.initials(x) for x in (m.get("observer") or "").split(",") if x.strip()}))
@@ -292,34 +469,282 @@ def cmd_export(a, cfg):
                                        "predicted from the orbit, tied to Gaia DR3 stars; obsTime = mid-exposure UTC."]
             rows = [ades.row(doc["trk"], m["mid"], m["ra"], m["dec"], max(0.10, float(np.hypot(m["sx"], 0.05))),
                              max(0.10, float(np.hypot(m["sy"], 0.05))), m["mag"], float(np.hypot(m["magerr"], 0.10)),
-                             m["filt"], cfg["site"], "Gaia3") for m in ms]
+                             m["filt"], cfg["site"], cat) for m in ms]
             blocks.append((ades.header(submitter, list(obsr), measurers, cfg["site"], comment=comment, **tel), rows))
     else:
-        raise SystemExit(f"{a.input}: not a vet or forced output file")
+        raise BadInput(f"{a.input}: not a vet or forced output file")
     ades.write(a.output, blocks)
     print(f"wrote {a.output}: {sum(len(r) for _, r in blocks)} observations in {len(blocks)} block(s)")
+    warnings = ades.lint(a.output, cat)
+    for w in warnings:
+        print(f"warning: {w['message']}")
+    answer = None
     if a.validate:
-        print(ades.validate(a.output, a.email or c["email"], a.obj_type))
+        answer = ades.validate(a.output, a.email or c["email"], a.obj_type)
+        print(answer)
     print("Review the file before submitting it yourself (see README, 'Reporting to the MPC').")
+    return dict(verdict="written", output=a.output, observations=sum(len(r) for _, r in blocks), blocks=len(blocks),
+                tracks=tracks, astcat=cat, warnings=warnings, validation=answer, submitted=False)
 
 
 def cmd_run(a, cfg):
     out = Path(a.outdir)
-    a.output = str(out / f"{tiles.tile(*a.tile)['id']}_links.json")
-    doc = cmd_link(a, cfg)
-    a.links = a.output
-    a.output = None
-    cmd_vet(a, cfg, doc, str(out / f"{doc['tile']['id']}_vet.json"))
+    tid = tiles.tile(*a.tile)["id"]
+    a.links = str(out / f"{tid}_links.json")
+    doc = cmd_link(a, cfg, a.links)
+    return cmd_vet(a, cfg, doc, str(out / f"{tid}_vet.json"))
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(prog="orbitsift", description="Find slow moving Solar System objects (TNOs, Neptune Trojans, "
+def cmd_plugins(a, cfg, core=()):
+    rep = plugins.report()
+    for r in rep:
+        if r["group"] == "commands" and r["name"] in core and r["status"] == "ok":
+            r.update(status="conflict", reason="a core command has this name")
+    if not rep:
+        print("no plugins installed (entry point groups: " + ", ".join(f"orbitsift.{g}" for g in plugins.GROUPS) + ")")
+    for r in rep:
+        print(f"{r['group']:9s} {r['name']:20s} {r['dist'] or '?'} {r['version'] or ''}  {r['status']}"
+              + (f": {r['reason']}" if r["reason"] else ""))
+    return dict(verdict="listed", api_version=plugins.API_VERSION, groups=list(plugins.GROUPS), plugins=rep)
+
+
+def cmd_export_plugin(a, cfg):
+    ex = plugins.get("exporters").get(a.format)
+    if ex is None:
+        raise BadInput(f"no working exporter plugin '{a.format}' (see orbitsift plugins; ADES is 'export-ades')")
+    doc = json.load(open(a.input))
+    res = dict(ex.export(doc, a.output, cfg) or {})
+    res.setdefault("verdict", "written")
+    res.setdefault("output", a.output)
+    res["submitted"] = False
+    print(f"wrote {a.output} ({a.format})")
+    return res
+
+
+# ---- dry runs: what a command would fetch and compute ----
+
+TAP_S = (20, 200)          # one Data Lab TAP tile query [s]
+TILE_MB = 2.0              # gzipped single-night objects of a tile (0.5-10 MB)
+CCD_MB = 32.0
+IDENT_SERVICE = {"jpl": "jpl_sb_ident", "skybot": "imcce_skybot"}
+
+
+def _plan(items, compute, seconds=(0.0, 0.0), **extra):
+    todo = [i for i in items if not i["cached"]]
+    lo = seconds[0] + sum(i.get("s", (0, 0))[0] for i in todo)
+    hi = seconds[1] + sum(i.get("s", (0, 0))[1] for i in todo)
+    for i in items:
+        i.pop("s", None)
+    return dict(verdict="dry_run", fetch=items, queries=sum(i.get("n", 1) or 0 for i in todo),
+                download_mb=round(sum(i.get("mb", 0) for i in todo), 1), est_seconds=[round(lo), round(hi)], compute=compute, **extra)
+
+
+def _tap_items(box, tag):
+    return [dict(service="datalab_tap", what=f"single-night objects {tag}", cached=catalog.cache_path(catalog.orphans_name(box)).exists(),
+                 mb=TILE_MB, s=TAP_S),
+            dict(service="datalab_tap", what=f"DECam exposures around {tag}", cached=catalog.cache_path(catalog.exposures_name(box)).exists(),
+                 mb=0.2, s=(5, 60))]
+
+
+def _vet_items(a, cfg, n_det, n_links):
+    items = []
+    if not a.no_static:
+        items.append(dict(service="datalab_tap", what="static check: 1 query per detection of links that pass the local "
+                          "vetoes (upper bound)", cached=False, n=n_det, s=(0.5 * n_det, 5 * n_det)))
+    if a.ident:
+        jpl = cfg["vet"]["ident_backend"] == "jpl"
+        items.append(dict(service=IDENT_SERVICE[cfg["vet"]["ident_backend"]], what="known-object lookup per survivor (upper bound)",
+                          cached=False, n=n_links, s=(10 * n_links, 600 * n_links) if jpl else (2 * n_links, 30 * n_links)))
+    return items
+
+
+def dry_fetch(a, cfg):
+    box, _, tag = _region(a)
+    return _plan(_tap_items(box, tag), "none")
+
+
+def dry_link(a, cfg):
+    box, _, tag = _region(a)
+    items = [] if getattr(a, "source", None) else _tap_items(box, tag)
+    return _plan(items, "linking: 1-20 s per tile", (1, 20))
+
+
+def dry_run(a, cfg):
+    box, _, tag = _region(a)
+    items = _tap_items(box, tag) + [dict(service="datalab_tap", cached=False, n=None,
+                                         what="static check: 1 query per detection of each link that passes the local "
+                                              "vetoes (typically 0-40 per tile)")]
+    if a.ident:
+        items.append(dict(service=IDENT_SERVICE[cfg["vet"]["ident_backend"]], what="known-object lookup per survivor "
+                          "(typically 0-2)", cached=False, n=None))
+    return _plan(items, "linking + local vetoes + Kepler test: 2-30 s", (2, 30))
+
+
+def dry_vet(a, cfg):
+    doc = json.load(open(a.links))
+    n_det = sum(len(l["det"]) for l in doc["links"])
+    items = _tap_items(doc["box"], (doc.get("tile") or {}).get("id") or "box") + _vet_items(a, cfg, n_det, len(doc["links"]))
+    return _plan(items, f"local vetoes and Kepler test on {len(doc['links'])} links: 1-10 s", (1, 10))
+
+
+def dry_fit(a, cfg):
+    trk, obs = _obs(a.obs, a.trk)
+    return _plan([], f"orbit fit of {len(obs)} observations of {trk}" + (f" + {a.samples} samples" if a.samples else "")
+                 + ": 1-30 s, no network", (1, 30))
+
+
+def _cloud(a, cfg):
+    from . import orbit
+    trk, obs = _obs(a.obs, a.trk)
+    arc = _arc(obs, cfg)
+    o = _fit(arc, cfg, quiet=True)
+    return trk, obs, arc, o, orbit.sample(arc, o, a.samples)
+
+
+def dry_precover(a, cfg):
+    from . import precovery
+    trk, obs, arc, o, S = _cloud(a, cfg)
+    box = precovery.track_box(S, arc.t0, site=cfg["site"])
+    name = catalog.exposures_name(box, 0.0)
+    items = [dict(service="datalab_tap", what="DECam exposures along the track", cached=catalog.cache_path(name).exists(),
+                  mb=1.0, s=(10, 120))]
+    if not items[0]["cached"]:
+        items.append(dict(service="datalab_tap", what=f"up to {a.max_tiles} catalogue tiles in the orbit cloud (known after "
+                          "the exposure query)", cached=False, n=a.max_tiles, mb=TILE_MB * a.max_tiles,
+                          s=(TAP_S[0] * a.max_tiles, TAP_S[1] * a.max_tiles)))
+        return _plan(items, "orbit fit and samples (done), cloud search: seconds", (1, 30), trk=trk)
+    P = precovery.plan(arc, S, _mags(obs), cfg["site"], cfg["precovery"]["min_p"], ex=catalog.exposures(box, margin=0.0))
+    for t, w in P["todo"][:a.max_tiles]:
+        items.append(dict(service="datalab_tap", what=f"tile {t['id']} (expected detections {w:.2f})",
+                          cached=catalog.cache_path(catalog.orphans_name(t["box"])).exists(), mb=TILE_MB, s=TAP_S))
+    return _plan(items, f"{len(P['sel'])} exposures searched, refits of the candidates: 1-60 s", (1, 60), trk=trk,
+                 tiles_in_cloud=len(P["todo"]), expected_detections=float(P["p"][P["sel"]].sum()))
+
+
+def dry_forced(a, cfg):
+    from astropy.time import Time
+
+    from . import images
+    trk, obs, arc, o, S = _cloud(a, cfg)
+    f = cfg["forced"]
+    start, end = Time(a.start or f["start"]).mjd, Time(_forced_end(a, cfg)).mjd
+    Q = images.target_queries(S, o.t0, start, end, a.max_ext or f["max_ext"], cfg["site"])
+    items = [dict(service="noirlab_archive", what=f"CCD search around {Time(m, format='mjd').iso[:10]}",
+                  cached=images.archive_path(ra, dec, 0.6).exists(), mb=1.0, s=(5, 120)) for m, ra, dec in Q]
+    extra = dict(trk=trk, archive_searches=len(Q))
+    if all(i["cached"] for i in items):
+        T = images.ccd_targets(S, o.t0, start, end, a.max_ext or f["max_ext"], cfg["site"])
+        ddir = Path(a.download_dir) if a.download_dir else config.cache_dir() / "ccd"
+        for h in T:
+            items.append(dict(service="noirlab_archive", what=f"CCD {h['archive_filename'].split('/')[-1]} hdu {h['hdu_idx']}",
+                              cached=images.ccd_path(h, ddir).exists(), mb=CCD_MB, s=(5, 60)))
+        n_gaia = math.ceil(len(T) / 40)
+        items.append(dict(service="gaia_tap", what="Gaia DR3 stars of the CCDs", cached=not T, n=n_gaia, s=(30 * n_gaia, 300 * n_gaia)))
+        extra["ccds"] = len(T)
+    else:
+        extra["ccds"] = None                          # known after the archive searches
+    return _plan(items, "orbit fit and samples (done), forced photometry: ~1 s per CCD", (1, 10), **extra)
+
+
+def dry_libration(a, cfg):
+    n = a.clones + 1
+    s = a.kyr * (0.24 + 0.027 * n)                    # measured on a laptop core, DOP853 rtol 1e-10
+    return _plan([], f"N-body integration of {n} particles for {a.kyr:g} kyr, no network", (0.5 * s, 3 * s))
+
+
+def dry_export(a, cfg):
+    doc = json.load(open(a.input))
+    items = []
+    if "links" in doc:
+        sel = [int(x) for x in a.links.split(",")] if a.links else [k for k, l in enumerate(doc["links"]) if l.get("vet", {}).get("survives")]
+        n = sum(math.ceil(len(doc["links"][k]["ids"]) / 200) for k in sel)
+        items.append(dict(service="datalab_tap", what=f"measurements and exposure times of {len(sel)} links", cached=False,
+                          n=2 * n, s=(5 * n, 60 * n)))
+    if a.validate:
+        items.append(dict(service="mpc_validator", what="validation only (nothing is submitted)", cached=False, s=(2, 60)))
+    return _plan(items, f"write {a.output}", submitted=False)
+
+
+DRY = {"fetch": dry_fetch, "link": dry_link, "vet": dry_vet, "run": dry_run, "fit": dry_fit, "precover": dry_precover,
+       "forced": dry_forced, "libration": dry_libration, "export-ades": dry_export}
+
+
+# ---- inputs key: an output whose stored key matches is up to date and is not recomputed ----
+
+_NOKEY = {"json", "force", "dry_run", "config", "cache_dir", "output", "outdir", "download_dir", "obs", "links", "out", "key", "fn"}
+
+
+def _key(a, cfg):
+    args = {k: v for k, v in vars(a).items() if k not in _NOKEY}
+    files = {k: hashlib.sha256(Path(getattr(a, k)).read_bytes()).hexdigest() for k in ("obs", "links") if getattr(a, k, None)}
+    if a.cmd == "forced":
+        args["end"] = _forced_end(a, cfg)
+    cf = {k: v for k, v in cfg.items() if k not in ("cache_dir", "net")}
+    plug = (plugins.fingerprint("vetters") if a.cmd in ("vet", "run") else [],
+            plugins.fingerprint("sources") if getattr(a, "source", None) else [])
+    blob = json.dumps([__version__, args, files, cf, plug], sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode()).hexdigest()[:20]
+
+
+def _out(a):
+    c = a.cmd
+    if c == "link":
+        return a.output or f"{_region(a)[2]}_links.json"
+    if c == "vet":
+        return a.output or str(Path(a.links).with_name(Path(a.links).stem.replace("_links", "") + "_vet.json"))
+    if c == "run":
+        return str(Path(a.outdir) / f"{tiles.tile(*a.tile)['id']}_vet.json")
+    if c in ("fit", "precover", "forced"):
+        return a.output or f"{_obs(a.obs, a.trk)[0]}_{dict(fit='orbit', precover='precovery', forced='forced')[c]}.json"
+    if c == "libration":
+        return a.output or f"{'elements' if a.elements else _obs(a.obs, a.trk)[0]}_libration.json"
+    return None
+
+
+def _up_to_date(path, key):
+    """The stored result of an output made from the same inputs, or None."""
+    try:
+        doc = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+    s = (doc.get("result") or doc.get("summary")) if doc.get("inputs", {}).get("key") == key else None
+    return s if isinstance(s, dict) and s.get("complete", True) and "verdict" in s else None
+
+
+def _print_plan(p):
+    for i in p["fetch"]:
+        print(f"  {'cached ' if i['cached'] else 'fetch  '} {i['service']:16s} {i['what']}" + (" (count known after linking)" if "n" in i and i["n"] is None else f" (x{i['n']})" if i.get("n", 1) != 1 else ""))
+    print(f"would make {p['queries']} queries, download ~{p['download_mb']} MB, take ~{p['est_seconds'][0]}-{p['est_seconds'][1]} s"
+          f"; compute: {p['compute']}" + ("; output up to date, would skip" if p.get("would_skip") else ""))
+
+
+class _Parser(argparse.ArgumentParser):
+    """Usage errors as a JSON document too when --json is on the command line (exit 2 either way)."""
+    json_errors = False
+
+    def error(self, message):
+        if self.json_errors:
+            err = dict(kind="bad_input", message=f"{self.prog}: {message}")
+            print(json.dumps(dict(schema=SCHEMA, command=None, orbitsift=__version__, ok=False, exit_code=EXIT["bad_input"],
+                                  output=None, skipped=False, result=None, error=err)))
+        super().error(message)
+
+
+def build_parser():
+    ap = _Parser(prog="orbitsift", description="Find slow moving Solar System objects (TNOs, Neptune Trojans, "
                                  "distant planets) in NSC DR2 and archival DECam images.")
     ap.add_argument("--version", action="version", version=__version__)
     ap.add_argument("--config", help="TOML settings file (default: ./orbitsift.toml if present)")
     ap.add_argument("--cache-dir", help="where downloaded catalogue tiles, archive queries and CCDs are kept")
     ap.add_argument("--site", help="MPC observatory code of the images (default W84 = DECam)")
+    ap.add_argument("--json", action="store_true", help="print one JSON result on stdout (human text goes to stderr)")
+    common = _Parser(add_help=False)
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                        help="print one JSON result on stdout (human text goes to stderr)")
+    common.add_argument("--dry-run", action="store_true", help="report what would be fetched and computed; do nothing")
+    common.add_argument("--force", action="store_true", help="recompute even if the output is up to date")
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="command")
+    add = lambda name, **kw: sub.add_parser(name, parents=[common], **kw)
 
     def region(p):
         g = p.add_mutually_exclusive_group(required=True)
@@ -341,29 +766,30 @@ def main(argv=None):
         p.add_argument("--trk", help="track id (trkSub/provID/permID) if the file holds several")
         p.add_argument("--samples", type=int, default=samples, help=f"orbit uncertainty samples (default {samples})")
 
-    p = sub.add_parser("fetch", help="download and cache NSC DR2 single-night objects and exposures of a region")
+    p = add("fetch", help="download and cache NSC DR2 single-night objects and exposures of a region")
     region(p)
     p.set_defaults(fn=cmd_fetch)
-    p = sub.add_parser("link", help="link single-night objects across nights into candidate movers")
+    p = add("link", help="link single-night objects across nights into candidate movers")
     region(p)
     link_opts(p)
+    p.add_argument("--source", help="detections from a source plugin instead of NSC DR2 (see 'plugins')")
     p.add_argument("-o", "--output", help="output JSON (default <tile>_links.json)")
-    p.set_defaults(fn=cmd_link)
-    p = sub.add_parser("vet", help="apply the vetoes (missing nights, cosmic rays, trails, static, Kepler) to links")
+    p.set_defaults(fn=lambda a, cfg: cmd_link(a, cfg)["summary"])
+    p = add("vet", help="apply the vetoes (missing nights, cosmic rays, trails, static, Kepler) to links")
     p.add_argument("links", help="output of 'link'")
     vet_opts(p)
     p.add_argument("-o", "--output", help="output JSON (default <tile>_vet.json)")
     p.set_defaults(fn=cmd_vet)
-    p = sub.add_parser("fit", help="fit a barycentric orbit to ADES observations")
+    p = add("fit", help="fit a barycentric orbit to ADES observations")
     obs_opts(p, 0)
     p.add_argument("-o", "--output", help="output JSON (default <trk>_orbit.json)")
     p.set_defaults(fn=cmd_fit)
-    p = sub.add_parser("precover", help="search NSC DR2 for earlier/later detections of an object")
+    p = add("precover", help="search NSC DR2 for earlier/later detections of an object")
     obs_opts(p)
     p.add_argument("--max-tiles", type=int, default=40, help="max catalogue tiles to download (default 40)")
     p.add_argument("-o", "--output", help="output JSON (default <trk>_precovery.json)")
     p.set_defaults(fn=cmd_precover)
-    p = sub.add_parser("forced", help="forced PSF measurements on archival DECam CCDs at the predicted positions")
+    p = add("forced", help="forced PSF measurements on archival DECam CCDs at the predicted positions")
     obs_opts(p)
     p.add_argument("--max-ext", type=float, help="use dates when the 95%% position cloud is < 2 x this [arcsec] (default 13)")
     p.add_argument("--start", help="first date (default 2012-09-01)")
@@ -373,7 +799,7 @@ def main(argv=None):
     p.add_argument("--plot", action="store_true", help="save a stamp montage (needs matplotlib)")
     p.add_argument("-o", "--output", help="output JSON (default <trk>_forced.json)")
     p.set_defaults(fn=cmd_forced)
-    p = sub.add_parser("libration", help="N-body test for Neptune-Trojan libration (orbit clones)")
+    p = add("libration", help="N-body test for Neptune-Trojan libration (orbit clones)")
     p.add_argument("obs", nargs="?", help="ADES PSV file (orbit is fitted, clones drawn from its uncertainty)")
     p.add_argument("--trk", help="track id if the file holds several")
     p.add_argument("--elements", nargs=6, type=float, metavar=("A", "E", "I", "NODE", "PERI", "M"),
@@ -384,7 +810,7 @@ def main(argv=None):
     p.add_argument("--plot", action="store_true", help="save lambda_rel vs time (needs matplotlib)")
     p.add_argument("-o", "--output", help="output JSON")
     p.set_defaults(fn=cmd_libration)
-    p = sub.add_parser("export-ades", help="write vetted links or accepted forced measurements as ADES PSV")
+    p = add("export-ades", help="write vetted links or accepted forced measurements as ADES PSV (never submits)")
     p.add_argument("input", help="output of 'vet' or 'forced'")
     p.add_argument("-o", "--output", required=True, help="PSV file to write")
     p.add_argument("--links", help="comma-separated link numbers to export (default: all survivors)")
@@ -396,28 +822,93 @@ def main(argv=None):
     p.add_argument("--email", help="e-mail address the MPC validator requires (default from config)")
     p.add_argument("--obj-type", default="TNO", help="object type for the validator (default TNO)")
     p.set_defaults(fn=cmd_export)
-    p = sub.add_parser("run", help="fetch + link + vet one tile")
+    p = add("run", help="fetch + link + vet one tile")
     p.add_argument("--tile", nargs=2, type=float, required=True, metavar=("RA", "DEC"), help="the 1x1 deg tile containing RA, DEC")
     p.add_argument("--box", default=None, help=argparse.SUPPRESS)
     link_opts(p)
     vet_opts(p)
     p.add_argument("--outdir", default=".", help="output directory (default .)")
     p.set_defaults(fn=cmd_run)
+    p = add("plugins", help="list installed plugins and whether they load")
+    core = set(sub.choices)
+    p.set_defaults(fn=lambda a, cfg: cmd_plugins(a, cfg, core))
+    if plugins.get("exporters"):
+        p = add("export", help="write a vet or forced output with an exporter plugin")
+        p.add_argument("input", help="output of 'vet' or 'forced'")
+        p.add_argument("-o", "--output", required=True, help="file to write")
+        p.add_argument("--format", required=True, choices=sorted(plugins.get("exporters")), help="exporter plugin")
+        p.set_defaults(fn=cmd_export_plugin)
+        core.add("export")
+    for name, cmd in plugins.get("commands").items():
+        if name in core:
+            continue
+        p = add(name, help=getattr(cmd, "help", None) or f"plugin command ({name})")
+        cmd.add_arguments(p)
+        p.set_defaults(fn=lambda a, cfg, cmd=cmd: dict(cmd.run(a, cfg) or {}))
+    return ap
 
-    a = ap.parse_args(argv)
-    cfg = config.load(a.config)
+
+def _execute(a):
+    """Run the parsed command -> (result dict, output path, skipped)."""
+    try:
+        cfg = config.load(a.config)
+    except (ValueError, OSError) as e:
+        raise BadInput(f"config: {e}") from None
     if a.cache_dir:
         cfg["cache_dir"] = a.cache_dir
     if a.site:
         cfg["site"] = a.site
     config.apply(cfg)
+    a.out = _out(a)
+    a.key = _key(a, cfg) if a.out else None
+    old = _up_to_date(a.out, a.key) if a.out and not a.force else None
+    if a.dry_run:
+        if a.cmd not in DRY:
+            return dict(verdict="dry_run", compute="unknown for this command", fetch=[]), a.out, False
+        res = DRY[a.cmd](a, cfg)
+        res["would_skip"] = old is not None
+        _print_plan(res)
+        return res, a.out, False
+    if old is not None:
+        print(f"{a.out} is up to date (same inputs and version); --force recomputes")
+        return old, a.out, True
+    res = a.fn(a, cfg)
+    return (res if isinstance(res, dict) and "verdict" in res else dict(verdict="done", **(res or {}))), a.out, False
+
+
+def main(argv=None):
+    _Parser.json_errors = "--json" in (sys.argv[1:] if argv is None else argv)
+    ap = build_parser()
+    a = ap.parse_args(argv)
     if a.cmd == "libration" and not a.obs and not (a.elements and a.epoch):
         ap.error("libration needs an ADES file or --elements with --epoch")
+    stdout = sys.stdout
+    env = dict(schema=SCHEMA, command=a.cmd, orbitsift=__version__)
+    res, out, skipped, err = None, None, False, None
     try:
-        a.fn(a, cfg)
+        with contextlib.redirect_stdout(sys.stderr) if a.json else contextlib.nullcontext():
+            res, out, skipped = _execute(a)
+        v = str(res.get("verdict", ""))
+        code = EXIT["no_result"] if v.startswith(("no_", "not_")) else EXIT["ok"]
+    except NoResult as e:
+        res, code = dict(verdict=e.verdict, message=str(e)), EXIT["no_result"]
+        print(e, file=sys.stderr)
     except KeyboardInterrupt:
-        sys.exit(130)
+        code, err = EXIT["interrupted"], dict(kind="interrupted", message="interrupted")
+    except (BadInput, ValueError, FileNotFoundError, IsADirectoryError, PermissionError) as e:
+        code, err = EXIT["bad_input"], dict(kind="bad_input", message=str(e))
+        print(err["message"], file=sys.stderr)
+    except NET_ERRORS as e:
+        code, err = EXIT["network"], dict(kind="network", message=f"{type(e).__name__}: {e}")
+        print(f"network/service error: {err['message']} (cached results are kept; re-run to resume)", file=sys.stderr)
+    except Exception as e:
+        traceback.print_exc()
+        code, err = EXIT["internal"], dict(kind="internal", message=f"{type(e).__name__}: {e}")
+    if a.json:
+        env.update(ok=code == 0, exit_code=code, output=out, skipped=skipped, result=res, error=err)
+        print(json.dumps(_clean(env)), file=stdout)
+    return code
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
