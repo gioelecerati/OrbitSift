@@ -69,3 +69,32 @@ def test_orphan_arrays_equal_rows(tmp_path, monkeypatch):
         for k in catalog.ORPHAN_FLOATS:
             ref = np.array([float(r[k]) if r[k] else np.nan for r in rows])
             assert np.array_equal(A[k], ref, equal_nan=True), k
+
+
+def test_native_kernels_match_numpy():
+    """The Rust kernels against the numpy code: bit for bit where numpy's cos/sin/pow are the platform libm."""
+    import math
+
+    import pytest
+
+    from orbitsift import _native
+    lib = _native.lib
+    if lib is None:
+        pytest.skip("orbitsift-native not installed")
+    x = np.linspace(1e-6, 30, 5001)
+    same_libm = all(np.array_equal(f(x), [g(v) for v in x.tolist()]) for f, g in ((np.cos, math.cos), (np.sin, math.sin)))
+    S, t0 = tno_states(64, 7)
+    S[5, 3:] *= 3                                            # hyperbolic
+    jd, obs = orbit.observer(56000 + np.sort(np.random.default_rng(8).uniform(0, 3000, 300)))
+    out = {}
+    try:
+        for name, l in (("numpy", None), ("native", lib)):
+            _native.lib = l
+            out[name] = [f(rows) for rows in (False, True) for f in (
+                lambda r: orbit.radec(S[:, :3], S[:, 3:], t0, jd, obs, rows=r),
+                lambda r: orbit.radec(S[:1, :3], S[:1, 3:], t0, jd[:5], obs[:5], rows=r),
+                lambda r: orbit.kepler(S[:, :3], S[:, 3:], jd - t0, rows=r))]
+    finally:
+        _native.lib = lib
+    a, b = (np.concatenate([np.ravel(v) for v in out[k]]) for k in ("numpy", "native"))
+    assert np.array_equal(a, b) if same_libm else np.allclose(a, b, rtol=1e-12, atol=1e-9)

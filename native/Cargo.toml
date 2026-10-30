@@ -1,0 +1,20 @@
+[package]
+name = "orbitsift-native"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Optional compiled kernels for OrbitSift (same results as its numpy code)"
+
+[lib]
+name = "orbitsift_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }
+numpy = "0.30"
+rayon = "1.10"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "none"   # the macOS 27 strip leaves a mis-aligned LINKEDIT that dyld rejects

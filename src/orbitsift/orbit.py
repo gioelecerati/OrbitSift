@@ -12,6 +12,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import least_squares
 
+from . import _native
+
 _WORKERS = "workers" in inspect.signature(least_squares).parameters          # scipy >= 1.16
 
 GM_SUN = 2.9591220828559115e-4                      # AU^3 / day^2
@@ -97,6 +99,10 @@ def kepler(x0, v0, dt, gm=GM_BARY, rows=False):
     stops on its own, exactly as if propagated in a call of its own."""
     x0, v0 = np.atleast_2d(x0), np.atleast_2d(v0)
     dt = np.asarray(dt, float)
+    if _native.lib is not None:
+        d = np.atleast_1d(dt)
+        d = np.ascontiguousarray(np.broadcast_to(d, (len(x0), d.shape[-1])))
+        return _native.lib.kepler(np.ascontiguousarray(x0, float), np.ascontiguousarray(v0, float), d, float(gm), rows)
     r0 = np.linalg.norm(x0, axis=1)[:, None]
     vr0 = (x0 * v0).sum(1)[:, None] / r0
     al = 2 / r0 - (v0 * v0).sum(1)[:, None] / gm
@@ -132,6 +138,10 @@ def radec(x0, v0, t0, jd, obs, gm=GM_BARY, rows=False):
     """Astrometric RA/Dec [deg], arrays (k, m), of k states at epoch t0 (JD TDB) seen at m times jd
     (JD TDB) from observer positions obs (m, 3); light time included. rows=True: every state exactly as
     in a call of its own."""
+    if _native.lib is not None:
+        return _native.lib.radec(np.ascontiguousarray(np.atleast_2d(x0), float), np.ascontiguousarray(np.atleast_2d(v0), float),
+                                 float(t0), np.ascontiguousarray(jd, float).ravel(), np.ascontiguousarray(obs, float).reshape(-1, 3),
+                                 float(gm), rows)
     lt = 0.0
     for _ in range(3):
         p = kepler(x0, v0, jd - t0 - lt, gm, rows) - obs

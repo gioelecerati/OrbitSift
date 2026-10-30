@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
+
+[project]
+name = "orbitsift-native"
+version = "0.1.0"
+description = "Optional compiled kernels for OrbitSift (same results as its numpy code)"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.23"]
+
+[tool.maturin]
+features = ["pyo3/extension-module"]

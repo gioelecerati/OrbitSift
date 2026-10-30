@@ -27,6 +27,7 @@ classifiers = [
 [project.optional-dependencies]
 plots = ["matplotlib>=3.5"]
 test = ["pytest>=7"]
+native = ["orbitsift-native"]   # compiled kernels, same results (build: pip install ./native)
 
 [project.scripts]
 orbitsift = "orbitsift.cli:main"
