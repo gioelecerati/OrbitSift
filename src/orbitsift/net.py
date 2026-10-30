@@ -17,6 +17,12 @@ settings = {"min_interval_s": 1.0, "max_concurrent": 2, "retries": 5, "timeout_s
 host_concurrent = {"ssd-api.jpl.nasa.gov": 1}
 USER_AGENT = f"orbitsift/{__version__}"
 
+
+
+class ServiceError(RuntimeError):
+    """A web service answered, but with an error instead of data (e.g. a TAP error document)."""
+
+
 _lock = threading.Lock()
 _last = {}
 _slots = {}

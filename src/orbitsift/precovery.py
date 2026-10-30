@@ -57,20 +57,19 @@ def coverage(samples, t0, ex, mags, site="W84", fov=1.0):
     return dict(ix=ix, mid=mid[ix], pin=pin[k], pdet=pdet, RA=RA[:, k], DE=DE[:, k])
 
 
-def search(arc, samples, mags, site="W84", min_p=0.02, radius=5.0, link_radius=4.0, rms_max=0.2, max_tiles=40,
-           fov=1.0, log=print):
-    """Full precovery search for one object; returns a result dict (see module docstring).
-    arc: the reported observations (orbit.Arc); samples: (n, 6) at arc.t0; mags: {band: mag}."""
+def plan(arc, samples, mags, site="W84", min_p=0.02, fov=1.0, ex=None):
+    """The exposures and catalogue tiles a ``search`` would use: dict(box, ex, cov, p, sel = searched
+    exposures (indices into cov), todo = [(tile, expected detections)] best first). ``ex``: the exposure
+    list of ``box`` if already loaded (else it is fetched, the only network use)."""
     t0 = arc.t0
     box = track_box(samples, t0, site=site)
-    ex = catalog.exposures(box, margin=0.0)
+    if ex is None:
+        ex = catalog.exposures(box, margin=0.0)
     cov = coverage(samples, t0, ex, mags, site, fov)
     nights_arc = set(catalog.night(arc.mjd).tolist())
     night = catalog.night(cov["mid"])
     p = cov["pin"] * cov["pdet"]
     sel = np.flatnonzero((p > min_p) & ~np.isin(night, list(nights_arc)))
-    log(f"exposures near the track: {len(ex['mjd'])}, cloud overlaps {len(cov['ix'])}, searched (P > {min_p}): {len(sel)}, "
-        f"expected detections {p[sel].sum():.1f}")
     # tiles touched by the in-field part of the cloud on the searched exposures
     want = {}
     for k in sel:
@@ -80,7 +79,17 @@ def search(arc, samples, mags, site="W84", min_p=0.02, radius=5.0, link_radius=4
             t = tiles.tile(a, d)
             _, w = want.get(t["id"], (t, 0.0))
             want[t["id"]] = (t, w + p[k])
-    todo = sorted(want.values(), key=lambda x: -x[1])
+    return dict(box=box, ex=ex, cov=cov, p=p, sel=sel, todo=sorted(want.values(), key=lambda x: -x[1]))
+
+
+def search(arc, samples, mags, site="W84", min_p=0.02, radius=5.0, link_radius=4.0, rms_max=0.2, max_tiles=40,
+           fov=1.0, log=print):
+    """Full precovery search for one object; returns a result dict (see module docstring).
+    arc: the reported observations (orbit.Arc); samples: (n, 6) at arc.t0; mags: {band: mag}."""
+    P = plan(arc, samples, mags, site, min_p, fov)
+    ex, cov, p, sel, todo = P["ex"], P["cov"], P["p"], P["sel"], P["todo"]
+    log(f"exposures near the track: {len(ex['mjd'])}, cloud overlaps {len(cov['ix'])}, searched (P > {min_p}): {len(sel)}, "
+        f"expected detections {p[sel].sum():.1f}")
     if len(todo) > max_tiles:
         log(f"cloud touches {len(todo)} tiles; searching the {max_tiles} with the most expected detections (--max-tiles)")
     parts = [catalog.orphan_arrays(t["box"]) for t, _ in todo[:max_tiles]]

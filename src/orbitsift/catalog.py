@@ -32,13 +32,18 @@ def tap(query, timeout=None):
     data = urllib.parse.urlencode({"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": query}).encode()
     txt = net.fetch(TAP_URL, data, timeout=timeout).decode()
     if txt.lstrip().startswith("<"):
-        raise RuntimeError("TAP error: " + txt[:600])
+        raise net.ServiceError("TAP error: " + txt[:600])
     return list(csv.DictReader(io.StringIO(txt)))
+
+
+def cache_path(name):
+    """Where ``cached(name, ...)`` keeps its rows."""
+    return config.cache_dir() / "nsc" / f"{name}.csv.gz"
 
 
 def cached(name, query):
     """``tap(query)`` cached as <cache>/nsc/<name>.csv.gz (written atomically)."""
-    path = config.cache_dir() / "nsc" / f"{name}.csv.gz"
+    path = cache_path(name)
     if path.exists():
         with gzip.open(path, "rt") as f:
             return list(csv.DictReader(f))
@@ -69,6 +74,11 @@ def _tag(box):
     return "_".join(f"{x:.3f}" for x in box)
 
 
+def orphans_name(box, maxdt=0.6):
+    """Cache name of ``orphans(box, maxdt)``."""
+    return f"orphans_{_tag(box)}_{maxdt:g}"
+
+
 def orphans(box, maxdt=0.6):
     """NSC DR2 objects in box (ra0, ra1, dec0, dec1) seen on one night only (deltamjd < maxdt), with
     Gaia DR3 and Legacy Survey DR10 counterpart ids (1.5" crossmatch) for the static-source veto."""
@@ -77,7 +87,7 @@ def orphans(box, maxdt=0.6):
          "LEFT JOIN nsc_dr2.x1p5__object__gaia_dr3__gaia_source AS g ON o.id = g.id1 "
          "LEFT JOIN nsc_dr2.x1p5__object__ls_dr10__tractor AS l ON o.id = l.id1 "
          f"WHERE {_box_where(*box, 'o.')} AND o.deltamjd < {maxdt}")
-    return cached(f"orphans_{_tag(box)}_{maxdt:g}", q)
+    return cached(orphans_name(box, maxdt), q)
 
 
 ORPHAN_FLOATS = ("ra", "dec", "mjd", "deltamjd", "ndet", "gmag", "rmag", "imag", "zmag", "ymag", "vrmag", "class_star",
@@ -88,8 +98,8 @@ def orphan_arrays(box, maxdt=0.6):
     """``orphans`` as columns: dict(id (str array), static (bool: Gaia or Legacy Survey counterpart), and
     the ORPHAN_FLOATS as float64, nan where empty), in row order. The parsed columns are kept as an .npz
     next to the cached CSV (re-made if the CSV changes), so a tile is parsed once."""
-    name = f"orphans_{_tag(box)}_{maxdt:g}"
-    path = config.cache_dir() / "nsc" / f"{name}.csv.gz"
+    name = orphans_name(box, maxdt)
+    path = cache_path(name)
     if not path.exists():
         orphans(box, maxdt)
     st = path.stat()
@@ -129,17 +139,25 @@ def _parse_orphans(path):
                 else np.zeros(0, bool), **{k: num(k) for k in ORPHAN_FLOATS})
 
 
-def exposures(box, margin=1.6):
-    """NSC DR2 DECam exposures whose centre lies within ``margin`` deg of box -> dict of arrays
-    (name, mjd = start UTC, ra, dec, filt, exptime, depth = 95% completeness mag, fwhm ["], nmeas)."""
+def _exposure_box(box, margin):
     ra0, ra1, dec0, dec1 = box
     dm = margin / np.cos(np.radians(min(89.0, max(abs(dec0), abs(dec1)) + margin)))
     b = (ra0 - dm, ra1 + dm, max(-90.0, dec0 - margin), min(90.0, dec1 + margin))
-    if b[1] - b[0] >= 360:
-        b = (0.0, 360.0, b[2], b[3])
+    return (0.0, 360.0, b[2], b[3]) if b[1] - b[0] >= 360 else b
+
+
+def exposures_name(box, margin=1.6):
+    """Cache name of ``exposures(box, margin)``."""
+    return f"exposures_{_tag(_exposure_box(box, margin))}"
+
+
+def exposures(box, margin=1.6):
+    """NSC DR2 DECam exposures whose centre lies within ``margin`` deg of box -> dict of arrays
+    (name, mjd = start UTC, ra, dec, filt, exptime, depth = 95% completeness mag, fwhm ["], nmeas)."""
+    b = _exposure_box(box, margin)
     q = ("SELECT exposure, mjd, ra, dec, filter, exptime, depth95, fwhm, nmeas FROM nsc_dr2.exposure "
          f"WHERE instrument = 'c4d' AND {_box_where(*b)}")
-    rows = cached(f"exposures_{_tag(b)}", q)
+    rows = cached(exposures_name(box, margin), q)
     g = lambda k: np.array([float(r[k]) if r[k] not in ("", None) else np.nan for r in rows])
     return dict(name=np.array([r["exposure"] for r in rows]), mjd=g("mjd"), ra=g("ra"), dec=g("dec"),
                 filt=np.array([r["filter"] for r in rows]), exptime=g("exptime"), depth=g("depth95"),

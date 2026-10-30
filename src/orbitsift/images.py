@@ -33,6 +33,11 @@ def mjd_of(iso):
     return (np.datetime64(t) - np.datetime64("1858-11-17T00:00:00")) / np.timedelta64(1, "s") / 86400
 
 
+def archive_path(ra, dec, size=0.001):
+    """Cache file of ``archive_hdus(ra, dec, size)``."""
+    return config.cache_dir() / "archive" / f"vohdu2_{ra:.5f}_{dec:.5f}_{size:g}.json"   # vohdu_: maybe truncated
+
+
 def archive_hdus(ra, dec, size=0.001):
     """Public and proprietary DECam instcal CCDs (HDUs) whose footprint touches a circle of radius
     ``size`` deg around (ra, dec): list of archive records (archive_filename, hdu_idx, md5sum,
@@ -40,7 +45,7 @@ def archive_hdus(ra, dec, size=0.001):
 
     The SIA service stops at ``limit`` rows and flags it (RESULTS.MORE); the query is then repeated with
     a 20x higher limit until it is complete (dense fields hold well over 5000 HDUs within 0.6 deg)."""
-    path = config.cache_dir() / "archive" / f"vohdu2_{ra:.5f}_{dec:.5f}_{size:g}.json"   # vohdu_: maybe truncated
+    path = archive_path(ra, dec, size)
     if path.exists():
         return json.loads(path.read_text())
     limit = 5000
@@ -57,12 +62,17 @@ def archive_hdus(ra, dec, size=0.001):
     return rows
 
 
+def ccd_path(rec, outdir):
+    """Local file of ``retrieve(rec, outdir)``."""
+    name = rec["archive_filename"].split("/")[-1].replace(".fits.fz", "")
+    return Path(outdir) / f"{name}_{rec['hdu_idx']}.fits"
+
+
 def retrieve(rec, outdir):
     """Download one CCD (primary header + that HDU) of an archive record; returns the local path.
     Gotcha: the archive's hdu_idx counts extensions from 0, the retrieve endpoint counts the primary
     HDU as 0, so the CCD is hdus=0,hdu_idx+1."""
-    name = rec["archive_filename"].split("/")[-1].replace(".fits.fz", "")
-    path = Path(outdir) / f"{name}_{rec['hdu_idx']}.fits"
+    path = ccd_path(rec, outdir)
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         b = net.fetch(f"{ARCHIVE}/api/retrieve/{rec['md5sum']}/?hdus=0,{rec['hdu_idx'] + 1}", timeout=600)
@@ -318,12 +328,9 @@ def measure(path, pred_fn):
     return out, (im, (px, py), (float(pf[1]), float(pf[2])))
 
 
-def ccd_targets(samples, t0, start_mjd, end_mjd, max_ext=13.0, site="W84", today=None, workers=None):
-    """Archive CCDs that contain the predicted position on dates when the orbit cloud is tight
-    (95% extent < 2 x max_ext arcsec). Only CCDs public by ``today`` (ISO date; default: now).
-    Archive queries every >= 6 days along the track, 0.6 deg radius, ``workers`` at a time (default: the
-    net max_concurrent setting)."""
-    today = today or str(np.datetime64("today"))
+def target_queries(samples, t0, start_mjd, end_mjd, max_ext=13.0, site="W84"):
+    """The archive searches of ``ccd_targets``: [(mjd, ra, dec)] of the best prediction, every >= 6 days
+    on dates when the cloud's 95% extent is < 2 x max_ext arcsec."""
     mj = np.arange(start_mjd, end_mjd, 1.0) + 0.25
     RA, DE = predict(samples[:300], t0, mj, site)
     tight = [k for k in range(len(mj)) if extent(RA[:, k], DE[:, k])[0] < 2 * max_ext]
@@ -332,12 +339,22 @@ def ccd_targets(samples, t0, start_mjd, end_mjd, max_ext=13.0, site="W84", today
         if mj[k] - last >= 6:
             ks.append(k)
             last = mj[k]
+    return [(mj[k], float(RA[0, k]), float(DE[0, k])) for k in ks]
+
+
+def ccd_targets(samples, t0, start_mjd, end_mjd, max_ext=13.0, site="W84", today=None, workers=None):
+    """Archive CCDs that contain the predicted position on dates when the orbit cloud is tight
+    (95% extent < 2 x max_ext arcsec). Only CCDs public by ``today`` (ISO date; default: now).
+    Archive queries every >= 6 days along the track, 0.6 deg radius, ``workers`` at a time (default: the
+    net max_concurrent setting)."""
+    today = today or str(np.datetime64("today"))
+    Q = target_queries(samples, t0, start_mjd, end_mjd, max_ext, site)
     hdus = {}
     with ThreadPoolExecutor(workers or int(net.settings["max_concurrent"])) as P:     # net keeps the host limits
-        for k, recs in zip(ks, P.map(lambda k: archive_hdus(float(RA[0, k]), float(DE[0, k]), 0.6), ks)):
+        for (m, ra, dec), recs in zip(Q, P.map(lambda q: archive_hdus(q[1], q[2], 0.6), Q)):
             for x in recs:
                 tm = mjd_of(x["file_dateobs"])
-                if abs(tm - mj[k]) <= 3.5 and x.get("file_release_date", "9999")[:10] <= today:
+                if abs(tm - m) <= 3.5 and x.get("file_release_date", "9999")[:10] <= today:
                     hdus[(x["archive_filename"], x["hdu_idx"])] = dict(x, mjd_arch=tm)
     L = list(hdus.values())
     if not L:

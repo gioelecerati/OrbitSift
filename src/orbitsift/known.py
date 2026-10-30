@@ -74,7 +74,7 @@ def horizons(target, mjd_utc, site="W84"):
              "CSV_FORMAT": "YES", "ANG_FORMAT": "DEG", "OBJ_DATA": "NO", "EXTRA_PREC": "YES"}
         res = json.loads(net.fetch(f"{HORIZONS}?{urllib.parse.urlencode(p)}", timeout=120))["result"]
         if "$$SOE" not in res:
-            raise RuntimeError("Horizons: " + res[:500])
+            raise net.ServiceError("Horizons: " + res[:500])
         for line in res.split("$$SOE")[1].split("$$EOE")[0].strip().splitlines():
             c = [x.strip() for x in line.split(",")]
             out.append([float(c[3]), float(c[4]), float(c[7]), float(c[5]) if c[5] not in ("", "n.a.") else np.nan])
