@@ -18,6 +18,7 @@ Measured on NSC DR2 tiles: known TNOs pass, nearly all unmatched links fail. In 
 A link is vetoed by miss, intra, static, kepler, or if fewer than 4 nights remain after dropping cr
 and trail detections.
 """
+import copy
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -137,13 +138,36 @@ def static_test(link, static_radius=1.0):
     return out
 
 
+def apply_vetters(doc, vetters):
+    """Run plugin vetters ({name: object with check(link, ctx)}, see ``plugins.Vetter``) on every link of a
+    vetted document. They can only add: each result goes to ``vet.plugins[name]``; a result with a true
+    ``veto`` lists the plugin in ``vet.veto_plugins`` and clears ``survives``. A vetter gets a copy of the
+    link, so it cannot change the core results; one that raises is recorded as ``{"error": ...}``."""
+    ctx = copy.deepcopy({k: v for k, v in doc.items() if k != "links"})
+    for l in doc["links"]:
+        res = {}
+        for name, p in vetters.items():
+            try:
+                r = p.check(copy.deepcopy(l), ctx)
+                res[name] = dict(r) if r else {}
+            except Exception as e:
+                res[name] = dict(error=f"{type(e).__name__}: {e}")
+        l["vet"]["plugins"] = res
+        bad = [n for n, r in res.items() if r.get("veto")]
+        if bad:
+            l["vet"]["veto_plugins"] = bad
+            l["vet"]["survives"] = False
+    return doc
+
+
 def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0.7, cr_fwhm_ratio=0.8,
-        trail_min=5, static_radius=1.0, kepler_rms_max=0.2, workers=2, ident_backend="jpl"):
+        trail_min=5, static_radius=1.0, kepler_rms_max=0.2, workers=2, ident_backend="jpl", vetters=None):
     """Apply all vetoes to the links of a ``link`` output document (in place) and return it.
 
     Each link gets a ``vet`` dict with the test results, the veto flags and ``survives``; with
     ident=True survivors are also matched against known objects (``known``: list of nearby objects; JPL
-    sb_ident, or SkyBoT with ident_backend='skybot')."""
+    sb_ident, or SkyBoT with ident_backend='skybot'). ``vetters``: plugin checks run after the core
+    ones (``apply_vetters``)."""
     box = doc["box"]
     dr = (doc["params"]["dist_min"], doc["params"]["dist_max"])
     rows = catalog.orphans(box)
@@ -180,6 +204,9 @@ def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0
         l["vet"]["survives"] = not l["vet"].get("veto_kepler", False)
     for l in doc["links"]:
         l["vet"].setdefault("survives", False)
+    if vetters:
+        apply_vetters(doc, vetters)
+    for l in doc["links"]:
         if ident and l["vet"]["survives"]:
             k = len(l["det"]) // 2
             l["vet"]["known"] = known.identify(l["det"][k][0], l["det"][k][1], l["det"][k][2], site, half_width=0.5, max_dist=1800,

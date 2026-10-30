@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "orbitsift-csv"
+version = "0.1.0"
+description = "Example OrbitSift plugin: CSV exporter and a flag-only vetter"
+requires-python = ">=3.10"
+dependencies = ["orbitsift"]
+
+[project.entry-points."orbitsift.exporters"]
+csv = "orbitsift_csv:CsvExporter"
+
+[project.entry-points."orbitsift.vetters"]
+four_nights = "orbitsift_csv:FourNights"
+
+[tool.hatch.build.targets.wheel]
+include = ["orbitsift_csv.py"]
