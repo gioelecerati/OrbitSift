@@ -5,7 +5,8 @@ orbitsift [--config FILE] [--cache-dir DIR] [--site CODE] <command> [options]
 ```
 
 Every command prints a short summary and writes one JSON file (name shown on screen; `-o` to choose).
-`orbitsift <command> --help` lists all options.
+`orbitsift <command> --help` lists all options. Every command also takes `--json`, `--dry-run` and
+`--force` ([machine interface](#machine-interface) below). Nothing is ever submitted to the MPC.
 
 ## Catalogue search
 
@@ -15,6 +16,7 @@ Every command prints a short summary and writes one JSON file (name shown on scr
 | `link --tile RA DEC` | cache (fetched if needed) | `<tile>_links.json` | `--dist MIN MAX` (AU), `--dtmax DAYS`, `--min-nights N`. With `--tile`, links outside the tile's own cell are dropped (they belong to the neighbour). |
 | `vet LINKS.json` | `link` output | `<tile>_vet.json` | `--no-static` skips the TAP static check (faster, weaker), `--no-kepler`, `--ident` adds JPL sb_ident for survivors. |
 | `run --tile RA DEC` | | both files in `--outdir` | `link` + `vet` in one go; accepts the options of both. |
+| `link --source NAME` | a source plugin | `<tile>_links.json` | Links detections from a source plugin instead of NSC DR2 (the core `vet` refuses them: its checks use NSC DR2). |
 
 Link entries: `nights`, `dist_au` (from the linking fit), `rms` ["], `V`, mean `ra`/`dec`, NSC object
 `ids`, and `det` = [ra, dec, mjd, V] per night. After `vet`, each has a `vet` block with the test
@@ -27,6 +29,11 @@ values, `veto_*` flags and `survives`.
 | `export-ades VET.json -o out.psv` | All NSC DR2 measurements of the surviving links (or `--links 0,3`), trkSub = prefix + number (`--first N`). Needs `--submitter` and `--observers` (or config). |
 | `export-ades FORCED.json -o out.psv` | The measurements with `"accepted": true` (edit the JSON to change the selection), trkSub of the input track, observers from the FITS headers. |
 | `--validate --email ADDRESS` | Sends the file to the MPC validation endpoint and prints the answer. Nothing is submitted. |
+| `export INPUT -o FILE --format NAME` | Writes a vet or forced output with an exporter plugin (present only when one is installed). |
+
+`export-ades` warns (and lists in `--json` `warnings`) about nights with a single observation of a track
+(the MPC discourages them: drop it or measure a second exposure) and about astCat values that do not
+match the catalogue the positions were tied to (Gaia2 for NSC DR2 measurements, Gaia3 for forced ones).
 
 ## Follow-up of one object (input: ADES PSV)
 
@@ -40,3 +47,99 @@ values, `veto_*` flags and `survives`.
 `--trk` picks a track when the file holds several (trkSub, provID or permID). Observation sigma in fits
 is the config value `[orbit] sigma` (0.15") for every point, because catalogue and forced errors are
 both dominated by systematics at that level.
+
+## Plugins
+
+| Command | Notes |
+|---|---|
+| `plugins` | Every plugin entry point found, with group, distribution, version, API version and status (`ok`, `incompatible`, `error`, `conflict`) and the reason. See [plugins.md](plugins.md). |
+
+## Machine interface
+
+### `--json`
+
+The command's human text goes to stderr and stdout holds exactly one JSON document:
+
+```json
+{"schema": "orbitsift/1", "command": "run", "orbitsift": "0.1.0", "ok": true, "exit_code": 0,
+ "output": "q/018-08_vet.json", "skipped": false, "result": {"verdict": "candidates", ...}, "error": null}
+```
+
+| Field | Meaning |
+|---|---|
+| `schema` | `orbitsift/1`. Fields are only added within a schema version; a rename or removal changes it. |
+| `ok`, `exit_code` | `ok` is `exit_code == 0` (codes below). |
+| `output` | The main output file, or null. |
+| `skipped` | True when the output was up to date and `result` is its stored summary. |
+| `result` | Command-specific, below; always has a `verdict`. Null on errors. |
+| `error` | Null, or `{"kind": "bad_input" | "network" | "internal" | "interrupted", "message": ...}`. |
+
+Non-finite numbers are written as null. The `result` is also stored in the output file (`summary`;
+`result` for `libration`), next to `inputs` = `{"key", "orbitsift"}`.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Done, with a result (a surviving link, a fitted orbit, a confirmed precovery, a written file, ...). |
+| 1 | No result: the verdict starts with `no_` or `not_` (no links, no survivors, no bound orbit, not confirmed, nothing to export). |
+| 2 | Bad input: arguments, missing or malformed files, settings. |
+| 3 | Network or service error (after the retries of `[net]`); cached data are kept, re-run to resume. |
+| 4 | Internal error (a bug: please report it with the traceback from stderr). |
+| 130 | Interrupted. |
+
+No command asks questions or waits for input.
+
+### Re-runs, `--force`, `--dry-run`
+
+An output file records a key of its inputs (orbitsift version, arguments, settings except cache and
+network, the content of the input file, the versions of plugins that affect it). Running the same
+command again with the same inputs prints `... is up to date` and returns the stored result without
+recomputing; `--force` recomputes. Outputs whose network checks failed (a link `unchecked:...`) are
+always recomputed. Downloads are cached separately and never fetched twice (`fetch` and the cache
+need no key: delete the cache files to refetch).
+
+`--dry-run` does nothing except say what would happen: each service query (`fetch` list, `cached` or
+not), the number of queries, the download size and a time range (estimates from typical answers of the
+public services), what is computed, and `would_skip` if the output is up to date. `precover` and
+`forced` fit the orbit locally (seconds) to know which tiles and archive searches they need.
+
+### Results
+
+Links (in `link`, `vet`, `run`): `index`, `nights`, `n` (detections), `dist_au`, `rms_arcsec`, `V`,
+`ra`, `dec`. After vetting each link also has:
+
+| Field | Meaning |
+|---|---|
+| `verdict` | `survives`; `known:<name>` (survives, and a known object is predicted within 120"); `vetoed:<reasons>` (comma-separated: `miss`, `crtrail`, `intra`, `static`, `kepler`, `plugin_<name>`); `unchecked:static_query_failed` (the static TAP check failed: re-run). |
+| `vetoes` | The reasons as a list. |
+| `known_checked`, `known` | Whether `--ident` ran for this link; `[{name, dist_arcsec, V}]` nearest first (up to 30'). |
+| `kepler` | `{passed, rms, r, a, e, i}` of the two-body test, or null if not run. |
+| `plugins` | `{name: result}` of plugin vetters. |
+
+| Command | `verdict` | Other `result` fields |
+|---|---|---|
+| `fetch` | `fetched` | `region`, `box`, `single_night_objects`, `detections`, `nights`, `exposures`, `nights_covering_centre`, `cache_dir` |
+| `link` | `linked`, `no_links` | `region`, `source`, `detections`, `nights`, `n_links`, `edge_links_dropped`, `links` |
+| `vet`, `run` | `candidates` (a link survives, not known), `known_only`, `no_survivors` | `region`, `n_links`, `survivors`, `vetted`, `complete`, `links` |
+| `fit` | `fitted`, `no_bound_orbit` | `trk`, `n_obs`, `arc_days`, `rms_arcsec`, `r_au`, `bound`, `short_arc`, `frame`, `center`, `t0_jd_tdb`, `elements_bary`, `elements_helio`, `sample_percentiles` |
+| `precover` | `confirmed`, `not_confirmed`, `no_candidates` | `trk`, `searched_exposures`, `expected_detections`, `tiles`, `tiles_searched`, `n_candidates`, `n_confirmed`, `candidates` (first 50), `confirm_rules` |
+| `forced` | `confirmed`, `not_confirmed:<rules>`, `no_accepted_measurements` | `trk`, `ccds`, `measured`, `validation` `{n, rms_arcsec}`, `accepted`, `checks`, `confirm_rules`, `measurements` `[{file, date_obs, filt, snr, validation, accepted, reason}]` |
+| `libration` | the most common class: `L4`, `L5`, `escaped`, `other` | `name`, `particles`, `kyr`, `fractions`, `centre_median_deg`, `amp_median_deg`, `nominal` |
+| `export-ades` | `written`, `no_links_to_export`, `no_measurements_to_export` | `output`, `observations`, `blocks`, `tracks`, `astcat`, `warnings` `[{code, trk, message, ...}]`, `validation`, `submitted` (always false) |
+| `plugins` | `listed` | `api_version`, `groups`, `plugins` |
+| any, `--dry-run` | `dry_run` | `fetch` `[{service, what, cached, n, mb}]`, `queries`, `download_mb`, `est_seconds` `[lo, hi]`, `compute`, `would_skip` |
+
+Precovery candidates: `index`, `exposure`, `mjd`, `band`, `mag`, `n` (points incl. companions),
+`rms_arcsec`, `bound`, `a_au`, `e`, `i`, `verdict` and `checks`. The confirmation rules, for the new
+detections (nights not in the input arc) fitted together with the arc:
+
+| Check | Rule |
+|---|---|
+| `nights_ok` | `new_nights` >= 2 |
+| `rms_ok` | bound orbit with `rms_arcsec` <= 0.12" |
+| `mag_ok` | median of (measured - expected magnitude in that band) within 0.5 mag (`dmag`; true if no magnitudes) |
+| `known_checked` | always false: the known-object check is separate (`vet --ident` and a wide search on the full arc) |
+
+`verdict` is `confirmed` when the three rules pass, else `not_confirmed:<failed rules>`
+(`nights`, `rms`, `mag`). `forced` applies the same rules to its accepted measurements after a refit.

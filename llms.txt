@@ -1,0 +1,10 @@
+# OrbitSift
+
+> Python package and CLI that finds trans-Neptunian objects, Neptune Trojans and Centaurs in public archival data (NOIRLab Source Catalog DR2, archival DECam images): links single-night detections with exact parallax, vetoes chance links, fits barycentric orbits, searches for precoveries, measures archival images, tests Neptune-Trojan libration and writes MPC ADES files. It never submits anything.
+
+- [AGENTS.md](AGENTS.md): ground rules, --json / exit codes / --dry-run, workflow, service limits, pitfalls
+- [README](README.md): what it is, install, quickstart, validation
+- [Command line and JSON schemas](docs/cli.md)
+- [Method and thresholds](docs/method.md)
+- [Settings](docs/config.md)
+- [Plugins](docs/plugins.md)

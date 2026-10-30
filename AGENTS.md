@@ -1,0 +1,135 @@
+# AGENTS.md: using OrbitSift from an agent
+
+OrbitSift finds trans-Neptunian objects, Neptune Trojans and Centaurs in public archival data
+(NOIRLab Source Catalog DR2 and DECam images), checks them, fits orbits and writes ADES reports. This
+page is for coding agents and scripts. Humans: start with the [README](README.md).
+
+## Ground rules (non-negotiable)
+
+1. **Never submit anything to the MPC**, and never send observations to any service. `export-ades`
+   only writes a file; a human reviews it and submits it. Do not use `--validate` (it sends the file
+   and an e-mail address to the MPC's test endpoint) unless the user asks for it.
+2. **Never call a candidate an object, a discovery or "new" without all of these:**
+   - at least **2 new nights** (nights not in the arc you started from) fitted together with the arc
+     at **rms <= 0.12"** with a bound orbit;
+   - **consistent magnitudes** (median offset from the expected magnitude within 0.5 mag);
+   - a **known-object check** that comes back empty: `vet --ident` on the survivor, and a wide search
+     (JPL sb_ident or the MPC) on the full arc. A `known:<name>` verdict means a known object is
+     predicted within 120"; any object in the `known` list deserves a look.
+   The JSON verdict `confirmed` covers the first two; `checks.known_checked` is always false, so the
+   third is your job. Look at the images too (`forced --plot`).
+3. **A `survives` link is a candidate, not an object.** Four-night links are mostly chance alignments
+   that happened to pass; five or more nights are much more reliable.
+4. **Do not publish positions, orbits or ephemerides of unreported candidates** (logs, issues, commits,
+   chat). Report counts and classes; the user decides what to share.
+
+## Machine interface
+
+- `--json` on every command: one JSON document on stdout (`schema: orbitsift/1`), human text on
+  stderr. Results carry `verdict` fields; reasons are lists, not prose. Schemas: [docs/cli.md](docs/cli.md#machine-interface).
+- Exit codes: `0` result, `1` no result / not confirmed, `2` bad input, `3` network or service error
+  (re-run: cached data are kept), `4` internal error, `130` interrupted.
+- Idempotent: an output made from the same inputs is not recomputed (`skipped: true`); `--force`
+  recomputes. Downloads are cached. Interrupted surveys resume by running the same commands again.
+- `--dry-run`: what would be fetched (queries, cached or not, MB, seconds) and computed. Use it before
+  anything that downloads CCDs or many tiles.
+- No prompts; nothing reads stdin.
+
+```bash
+orbitsift run --tile 18.5 -7.5 --outdir quick --ident --json | jq '.result.links[] | {index, verdict, vetoes}'
+```
+
+An optional MCP server exposes the same commands as tools: `pip install "orbitsift[mcp]"`, then
+`orbitsift-mcp` (stdio).
+
+## Typical workflow
+
+```bash
+# 1. Survey a tile (fetch + link + vet). Dry run first; then the real run.
+orbitsift run --tile RA DEC --outdir survey --dry-run --json
+orbitsift run --tile RA DEC --outdir survey --ident --json        # verdict per link
+
+# 2. Observations of a surviving link as ADES (a working file for the next steps).
+orbitsift export-ades survey/TILE_vet.json --links K -o cand.psv --submitter "NAME" --observers "OBSERVERS" --json
+
+# 3. Orbit (look at short_arc and the sample spread: short arcs do not constrain a and e).
+orbitsift fit cand.psv --samples 500 --json
+
+# 4. Other nights in the catalogue (verdict confirmed / not_confirmed:<rules> per candidate).
+orbitsift precover cand.psv --dry-run --json
+orbitsift precover cand.psv --json
+
+# 5. Archival images: forced photometry where the orbit predicts the object (32 MB per CCD).
+orbitsift forced cand.psv --dry-run --json
+orbitsift forced cand.psv --plot --json
+
+# 6. Neptune-Trojan candidates (a near 30.1 AU): libration of the orbit clones.
+orbitsift libration cand.psv --json
+
+# 7. A report file for the human: accepted forced measurements (edit "accepted" in the JSON to choose).
+orbitsift export-ades OS0001_forced.json -o report.psv --submitter "NAME" --json   # <trk>_forced.json; read the warnings
+```
+
+`precover` does not change your PSV. To use precovered detections, add their points (from the
+candidate's `points` in `<trk>_precovery.json`: mjd, ra, dec, mag, band; astCat Gaia2) to the PSV and
+refit; or run `forced` on those dates.
+
+## Cost and politeness
+
+All services are public and shared; they have no account, no quota you can see, and real people
+behind them.
+
+| Service | Used by | Typical cost |
+|---|---|---|
+| Astro Data Lab TAP (NSC DR2) | `fetch`, `link`, `run`, `vet` (static check), `precover`, `export-ades` | 20-200 s per tile download (0.5-10 MB); 1 query per detection for the static check |
+| NOIRLab Astro Data Archive | `forced` | 5-120 s per CCD search; ~32 MB per CCD download |
+| Gaia archive TAP | `forced` | one bulk query per 40 CCDs |
+| JPL sb_ident | `vet --ident` | seconds to minutes per field, one request at a time (`[vet] ident_backend = "skybot"` is faster) |
+| MPC validator | `export-ades --validate` | only when the user asks |
+
+- OrbitSift spaces requests to each host (1 s) and runs at most 2 at a time per host, 1 for JPL
+  sb_ident (`[net]` settings). **Do not raise these, and do not run several OrbitSift processes in
+  parallel against the same service**: the limits are per process.
+- A survey is limited by the TAP service, not by the CPU: hundreds of tiles take days of wall time.
+  Keep the cache (`--cache-dir` / `$ORBITSIFT_CACHE`) between runs.
+- On exit code 3, wait and re-run; do not loop on retries (each request already retries with backoff
+  up to 5 times).
+
+## Pitfalls
+
+- **Frames.** Every state vector (orbit `x0`/`v0`, samples, `predict` input) is **barycentric
+  equatorial** (ICRS axes, AU, AU/day, epoch JD TDB). Elements are ecliptic J2000, barycentric and
+  heliocentric (`elements_helio` compares with JPL and the MPC). Outputs carry `frame` and `center`.
+  Use `orbit.convert` before feeding vectors to code that expects ecliptic or heliocentric ones.
+- **Time order.** `orbit.Arc` accepts unsorted points, but keep your own arrays time-sorted when you
+  pair them with other data. NSC `mjd` is the exposure *start*; ADES and fits use mid-exposure times
+  (`vet` and `export-ades` convert).
+- **Archive row limits.** The archive's SIA search returns at most `limit` rows and flags the cut;
+  OrbitSift repeats it until complete. Cached searches named `vohdu_` (old versions) may be truncated:
+  delete them.
+- **Known-object lookups** use a fast two-body prediction (~1' after a decade); objects with poor orbits
+  can be degrees off. A short `known` list is not proof of novelty.
+- **NSC DR2 ends in 2019** and reaches V ~ 23-23.5; `forced` reaches later DECam images.
+- **Short arcs.** Days-to-weeks arcs give distance and inclination, not a and e. Do not classify a
+  dynamical class (detached, resonant, Trojan) from a one-season arc.
+- **Non-DECam data.** NSC DR2 also holds Mosaic3 (695) and 90Prime (V00) exposures; linking assumes
+  one site (`--site`, default W84); ADES export uses the right station per measurement.
+- **astCat.** NSC DR2 positions are Gaia DR2 based (`Gaia2`), forced positions are tied to Gaia DR3
+  (`Gaia3`). Keep each row's own value; `export-ades` warns about mismatches and about nights with a
+  single observation (the MPC discourages them).
+- **Archival data and the MPC.** Reports from archival W84 data need SARC approval: the human who
+  submits contacts the archive's SARC member first.
+
+## Extending
+
+Plugins (sources, vetters, commands, exporters) are entry points: [docs/plugins.md](docs/plugins.md).
+`orbitsift plugins --json` shows what is installed and why a plugin did not load.
+
+## Development checks
+
+```bash
+pip install -e ".[test]"
+pytest -q                         # offline tests
+python benchmarks/run.py          # timings; outputs must stay identical to benchmarks/golden
+ORBITSIFT_NATIVE=0 pytest -q      # the same without the optional Rust kernels
+```

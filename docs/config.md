@@ -72,9 +72,9 @@ comment = []            # replaces the default "! line" comments
 ## Cache layout
 
 ```
-<cache>/nsc/orphans_<box>_0.6.csv.gz     single-night objects per tile
+<cache>/nsc/orphans_<box>_0.6.csv.gz     single-night objects per tile (+ .npz: parsed columns)
 <cache>/nsc/exposures_<box>.csv.gz       DECam exposures around a box
-<cache>/archive/vohdu_<ra>_<dec>_<r>.json  archive HDU searches
+<cache>/archive/vohdu2_<ra>_<dec>_<r>.json  archive HDU searches (old vohdu_ files may be truncated)
 <cache>/gaia/<ra>_<dec>_<r>.csv          Gaia DR3 stars per CCD
 <cache>/ccd/<file>_<hdu>.fits            downloaded CCDs (or --download-dir)
 <cache>/ObsCodes.html                    MPC observatory codes
