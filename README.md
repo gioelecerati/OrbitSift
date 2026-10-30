@@ -29,6 +29,10 @@ Dependencies: numpy, scipy, astropy (and tomli on Python 3.10). Downloads are ca
 cache directory (`~/Library/Caches/orbitsift`, `~/.cache/orbitsift`, `%LOCALAPPDATA%\orbitsift\Cache`),
 or in `--cache-dir` / `$ORBITSIFT_CACHE`.
 
+Optional, for speed: `pip install ./native` (needs a Rust toolchain) builds compiled kernels for orbit
+propagation, fits, linking and catalogue parsing; results are the same as without them, 2-17x faster
+(see [native/README.md](native/README.md)).
+
 ## Five-minute quickstart
 
 One 1x1 degree tile (RA 18-19, Dec -8..-7) where NSC DR2 has 41 nights and the known TNO 2014 QX441
@@ -174,8 +178,9 @@ To cite orbitsift itself, cite this repository (a `CITATION.cff` will come with 
 
 ```bash
 pip install -e ".[test,plots]"
-pytest               # offline tests (~30 s)
+pytest               # offline tests (~20 s)
 pytest -m network    # tests against the live services
+python benchmarks/run.py   # offline timings; every output checked bit for bit against benchmarks/golden
 ```
 
 MIT licence, see [LICENSE](LICENSE). Changes: [CHANGELOG.md](CHANGELOG.md).
