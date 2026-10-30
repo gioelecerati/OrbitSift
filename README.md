@@ -229,7 +229,8 @@ orbitsift libration cand.psv --backend rebound --fit-backend findorb --json   # 
   an optional import.
 - Agreement on the Neptune Trojan 2005 TN53 (23 MPC observations, 2005-2007): Find_Orb and the internal
   fit differ by 0.1-0.7 sigma in every element; REBOUND and the internal integrator give the same
-  libration centre and amplitude to 0.01 deg over 100 kyr (`tests/test_external.py`).
+  libration centre and amplitude to 0.01 deg over 100 kyr (`tests/test_external.py`), and clones from
+  either fit give the same libration (centre 59.1 deg, amplitude 10.0 vs 9.9 deg).
 
 Cite them when you use them: Find_Orb, Gray 2022, ascl:2202.016; REBOUND, Rein & Liu 2012, A&A 537,
 A128; WHFast, Rein & Tamayo 2015, MNRAS 452, 376; JPL DE440, Park et al. 2021, AJ 161, 105.
