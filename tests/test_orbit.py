@@ -94,3 +94,28 @@ def test_frames_round_trip():
     assert el["center"] == "heliocentric" and el["frame"] == "ecliptic"
     assert np.allclose([el[k] for k in ("a", "e", "i", "node", "peri", "M")], [42.0, 0.1, 7.0, 120.0, 250.0, 33.0], atol=1e-6)
     assert orbit.helio_elements(s[:3], s[3:], t0)["center"] == "heliocentric"
+
+
+def test_ranging_reaches_narrow_valley():
+    """Trojan-like object at 28 AU, 8 nights over 58 days: the (r, vr) chi2 valley is ~0.006 AU wide and
+    diagonal, far narrower than the first grid. The cloud must reach its floor and, a year later, bracket
+    the true position (it used to raise on an empty node set, or sit off the valley floor and miss it)."""
+    rng = np.random.default_rng(7)
+    t0 = 2458370.5
+    truth = orbit.state_from_elements(30.1, 0.06, 11.0, 300.0, 200.0, 100.0, t0)
+    mjd = 58366 + np.array([0, 3, 28, 32, 32.01, 40, 57, 58.0])
+    arc = orbit.Arc(mjd, *observe(truth, t0, mjd, 0.1, rng), sigma=0.15)
+    fit = orbit.fit(arc)
+    S = orbit.sample(arc, fit, 500, grid=15)
+    chi2 = (arc.residuals_many([(s[:3], s[3:]) for s in S[1:]]) ** 2).sum(1)
+    assert chi2.min() < fit.chi2 + 3
+    later = [mjd[0] - 300, mjd[0] - 290]
+    ra, dec = orbit.predict(S, fit.t0, later)
+    rt, dt = orbit.predict(truth, t0, later)
+    for k in range(2):
+        x = ((ra[:, k] - rt[0, k] + 180) % 360 - 180) * np.cos(np.radians(dt[0, k])) * 3600
+        y = (dec[:, k] - dt[0, k]) * 3600
+        _, vec = np.linalg.eigh(np.cov(x, y))
+        p = np.c_[x, y] @ vec                                  # truth at the origin, cloud principal axes
+        lo, hi = np.percentile(p, [2.5, 97.5], axis=0)
+        assert (lo < 0).all() and (hi > 0).all(), (lo, hi)

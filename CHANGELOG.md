@@ -35,6 +35,15 @@
 
 ### Fixed
 
+- `orbit.sample` (ranging): the (r, vr) node grid was axis-aligned and started 0.6 AU / 0.3e-3 AU/d
+  apart, while on arcs of weeks the chi2 valley is ~0.01 AU wide and diagonal: no node came within
+  dchi2 16 of the fit and `sample` raised (empty node set), or, with the minimum taken over the nodes,
+  the cloud sat off the valley floor and missed the object a year later. The grid now follows the axes
+  of the linear (r, vr) error ellipse (+-8 sigma, the long axis capped at the old box) and its box
+  always contains the best fit. Synthetic 8-night arcs of 30-250 days now bracket the truth 1-2 years
+  later (48 of 48; before: 7, and 27 raised); 12-14 day arcs are unchanged. Benchmark goldens
+  (orbit_sample and the cases that use the QX441 samples) updated, the exposure list and one tile of
+  the new cloud cached: the QX441 precovery now links its two 2017 detections (rms 0.019").
 - `net`: at most one concurrent request to JPL sb_ident (`net.host_concurrent`), which answers a
   second one from the same address with 503.
 - `orbit.Arc`: the starting tangential velocity of the distance scan came from the first and last

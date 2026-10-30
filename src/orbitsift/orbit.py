@@ -405,8 +405,10 @@ def sample(arc, orb, n=1000, method="auto", seed=1, grid=21):
     'linear': Gaussian draws from the fit covariance (good for arcs over about a year).
     'ranging': nodes on a distance x radial-velocity grid around the best fit, weighted by
     exp(-dchi2 / 2 / s) (s = max(1, chi2_min/dof)), each with a Gaussian draw of the other 4
-    parameters; the grid box shrinks to the dchi2 < 16 s nodes 3 times. Needed for short arcs, where
-    distance and radial velocity are poorly constrained and the linear covariance is wrong.
+    parameters. The grid follows the axes of the linear (r, vr) error ellipse (+-8 sigma, the long axis
+    kept within 20% in r and the bound vr range), so it resolves the narrow diagonal valley of
+    arcs of weeks; its box shrinks to the best fit and the dchi2 < 16 s nodes 3 times. Needed for
+    short arcs, where distance and radial velocity are poorly constrained and the linear covariance is wrong.
     'auto': ranging if the arc is shorter than 300 days."""
     rng = np.random.default_rng(seed)
     if method == "auto":
@@ -416,22 +418,35 @@ def sample(arc, orb, n=1000, method="auto", seed=1, grid=21):
         S = S[[is_bound(s[:3], s[3:]) for s in S]]
         return np.r_[[orb.state], S[1:]]
     dof = max(1, 2 * len(arc) - 6)
-    r0 = orb.r
-    vt2 = np.sum(orb.v0 ** 2) - (orb.v0 @ orb.x0 / r0) ** 2
-    vmax = np.sqrt(max(2 * GM_BARY / r0 - vt2, 1e-12)) * 1e3
-    r_lo, r_hi, v_lo, v_hi = 0.8 * r0, 1.25 * r0, -vmax, vmax
+    x, v, r0 = orb.x0, orb.v0, orb.r
+    vr0 = x @ v / r0
+    vmax = np.sqrt(max(2 * GM_BARY / r0 - (v @ v - vr0 ** 2), 1e-12)) * 1e3
+    J = np.zeros((2, 6))                                 # d(r, vr [1e-3 AU/d]) / d(state)
+    J[0, :3], J[1, :3], J[1, 3:] = x / r0, (v - vr0 * x / r0) / r0 * 1e3, x / r0 * 1e3
+    lam, E = np.linalg.eigh(J @ orb.cov @ J.T)
+    E = E * np.sqrt(np.maximum(lam, 1e-12))              # columns: 1-sigma axes of the linear (r, vr) ellipse
+    h = np.minimum(8.0, np.min(np.array([[0.2 * r0], [vmax]]) / (np.abs(E) + 1e-300), 0))   # long axis kept in the box
+    lo, hi = -h, h
     cmin = orb.chi2
     for _ in range(3):
-        B = [b for b in arc.scan(np.linspace(r_lo, r_hi, grid), 0, np.linspace(v_lo, v_hi, grid)) if b.bound]
-        c = np.array([b.chi2 for b in B])
+        B, P = [], []
+        for a in np.linspace(lo[0], hi[0], grid):
+            q = None
+            for b in np.linspace(lo[1], hi[1], grid):
+                r, vr = np.array([r0, vr0 * 1e3]) + E @ [a, b]
+                if r > 1.5:
+                    nd = arc.fit_node(r, vr, q)
+                    q = nd.q
+                    if nd.bound:
+                        B.append(nd)
+                        P.append((a, b))
+        c, P = np.array([b.chi2 for b in B]), np.array(P)
         cmin = min(cmin, c.min())
         scale = max(1.0, cmin / dof)
-        W = [b for b in B if b.chi2 - cmin < 16 * scale]
-        dr = (max(b.r for b in W) - min(b.r for b in W)) / 10 + 0.005
-        dv = (max(b.vr for b in W) - min(b.vr for b in W)) / 10 + 0.02
-        r_lo, r_hi = max(min(b.r for b in W) - dr, 1.5), max(b.r for b in W) + dr
-        v_lo, v_hi = min(b.vr for b in W) - dv, max(b.vr for b in W) + dv
-    w = np.exp(-(c - cmin) / 2 / scale)
+        W = np.r_[P[c - cmin < 16 * scale], [[0, 0]]]   # box of the dchi2 < 16 s nodes and the best fit
+        d = np.ptp(W, 0) / 10 + 0.1
+        lo, hi = W.min(0) - d, W.max(0) + d
+    w = np.exp(-(c - c.min()) / 2 / scale)
     out = [orb.state]
     for k in rng.choice(len(B), n - 1, p=w / w.sum()):
         b = B[k]
