@@ -6,10 +6,13 @@ with GM = GM_sun x (1 + planet masses) is good to ~0.1" over a few years for a T
 two-body orbit is off by tens of arcsec because of the Sun's reflex motion). Frames: ICRS equatorial,
 positions in AU, velocities in AU/day, times in JD (TDB) inside, MJD (UTC) at the interface.
 """
+import inspect
 from dataclasses import dataclass
 
 import numpy as np
 from scipy.optimize import least_squares
+
+_WORKERS = "workers" in inspect.signature(least_squares).parameters          # scipy >= 1.16
 
 GM_SUN = 2.9591220828559115e-4                      # AU^3 / day^2
 GM_BARY = GM_SUN * (1 + 1 / 6023600 + 1 / 408523.71 + 1 / 328900.56 + 1 / 3098708 + 1 / 1047.3486
@@ -80,9 +83,18 @@ def unit(ra, dec):
     return np.stack([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)], -1)
 
 
-def kepler(x0, v0, dt, gm=GM_BARY):
+def _stumpff(z, zs):
+    """Stumpff C(z), S(z); all-elliptic arrays (the usual case) skip the other branches (same values)."""
+    if (z > 1e-8).all():
+        return (1 - np.cos(zs)) / zs ** 2, (zs - np.sin(zs)) / zs ** 3
+    return (np.where(z > 1e-8, (1 - np.cos(zs)) / zs ** 2, np.where(z < -1e-8, (np.cosh(zs) - 1) / zs ** 2, 0.5)),
+            np.where(z > 1e-8, (zs - np.sin(zs)) / zs ** 3, np.where(z < -1e-8, (np.sinh(zs) - zs) / zs ** 3, 1 / 6)))
+
+
+def kepler(x0, v0, dt, gm=GM_BARY, rows=False):
     """Two-body propagation (universal variables, any eccentricity). x0, v0: (k, 3) states; dt: (m,) or
-    (k, m) days -> positions (k, m, 3)."""
+    (k, m) days -> positions (k, m, 3). Newton stops when every step is < 1e-11; rows=True: each state
+    stops on its own, exactly as if propagated in a call of its own."""
     x0, v0 = np.atleast_2d(x0), np.atleast_2d(v0)
     dt = np.asarray(dt, float)
     r0 = np.linalg.norm(x0, axis=1)[:, None]
@@ -90,29 +102,39 @@ def kepler(x0, v0, dt, gm=GM_BARY):
     al = 2 / r0 - (v0 * v0).sum(1)[:, None] / gm
     sq = np.sqrt(gm)
     chi = np.where(al > 0, sq * np.abs(al) * dt, sq * dt / r0) * np.ones_like(r0)
+    a1, a2, a3 = r0 * vr0 / sq, 1 - al * r0, sq * dt * np.ones_like(r0)       # loop invariants
+    C, S = np.empty_like(chi), np.empty_like(chi)
+    act = slice(None)                                                         # rows still iterating
     with np.errstate(over="ignore", invalid="ignore"):
         for _ in range(50):
-            z = al * chi ** 2
+            c, al_, b1, b2, b3, r = chi[act], al[act], a1[act], a2[act], a3[act], r0[act]
+            z = al_ * c ** 2
             zs = np.sqrt(np.abs(z)) + 1e-30
-            C = np.where(z > 1e-8, (1 - np.cos(zs)) / zs ** 2, np.where(z < -1e-8, (np.cosh(zs) - 1) / zs ** 2, 0.5))
-            S = np.where(z > 1e-8, (zs - np.sin(zs)) / zs ** 3, np.where(z < -1e-8, (np.sinh(zs) - zs) / zs ** 3, 1 / 6))
-            F = r0 * vr0 / sq * chi ** 2 * C + (1 - al * r0) * chi ** 3 * S + r0 * chi - sq * dt
-            dF = r0 * vr0 / sq * chi * (1 - z * S) + (1 - al * r0) * chi ** 2 * C + r0
+            Cz, Sz = _stumpff(z, zs)
+            F = b1 * c ** 2 * Cz + b2 * c ** 3 * Sz + r * c - b3
+            dF = b1 * c * (1 - z * Sz) + b2 * c ** 2 * Cz + r
             step = F / dF
-            chi = chi - step
-            if np.nanmax(np.abs(step)) < 1e-11:
+            chi[act], C[act], S[act] = c - step, Cz, Sz
+            if not rows:
+                if np.nanmax(np.abs(step)) < 1e-11:
+                    break
+                continue
+            ix = np.arange(len(chi))[act]
+            act = ix[~(np.fmax.reduce(np.abs(step), axis=1) < 1e-11)]
+            if not len(act):
                 break
     f = 1 - chi ** 2 / r0 * C
     g = dt - chi ** 3 / sq * S
     return f[..., None] * x0[:, None, :] + g[..., None] * v0[:, None, :]
 
 
-def radec(x0, v0, t0, jd, obs, gm=GM_BARY):
+def radec(x0, v0, t0, jd, obs, gm=GM_BARY, rows=False):
     """Astrometric RA/Dec [deg], arrays (k, m), of k states at epoch t0 (JD TDB) seen at m times jd
-    (JD TDB) from observer positions obs (m, 3); light time included."""
+    (JD TDB) from observer positions obs (m, 3); light time included. rows=True: every state exactly as
+    in a call of its own."""
     lt = 0.0
     for _ in range(3):
-        p = kepler(x0, v0, jd - t0 - lt, gm) - obs
+        p = kepler(x0, v0, jd - t0 - lt, gm, rows) - obs
         d = np.linalg.norm(p, axis=-1)
         lt = d / C_AU_D
     return np.degrees(np.arctan2(p[..., 1], p[..., 0])) % 360, np.degrees(np.arcsin(p[..., 2] / d))
@@ -190,6 +212,21 @@ class Arc:
         dra = ((ra[0] - self.ra + 180) % 360 - 180) * np.cos(np.radians(self.dec)) * 3600
         return np.r_[dra, (dec[0] - self.dec) * 3600] / np.r_[self.sigma, self.sigma]
 
+    def residuals_many(self, states):
+        """``residuals`` of many (x0, v0) at once -> (k, 2n), each row as computed alone."""
+        ra, dec = radec(np.array([x for x, _ in states]), np.array([v for _, v in states]), self.t0, self.jd, self.obs,
+                        rows=True)
+        dra = ((ra - self.ra + 180) % 360 - 180) * np.cos(np.radians(self.dec)) * 3600
+        return np.concatenate([dra, (dec - self.dec) * 3600], 1) / np.r_[self.sigma, self.sigma]
+
+    def _lsq(self, to_state, x0, max_nfev):
+        """Levenberg-Marquardt (MINPACK) on residuals(*to_state(q)); with scipy >= 1.16 the finite-difference
+        columns of each Jacobian are evaluated together (same values, fewer calls)."""
+        kw = {}
+        if _WORKERS:
+            kw["workers"] = lambda _, qs: list(self.residuals_many([to_state(q) for q in qs]))
+        return least_squares(lambda q: self.residuals(*to_state(q)), x0, method="lm", max_nfev=max_nfev, **kw)
+
     def state(self, q, r, vr):
         """q = (dRA cos Dec ", dDec ", two tangential velocity components) at distance r [AU] and radial
         velocity vr [1e-3 AU/d] -> (x0, v0) at t0."""
@@ -217,7 +254,7 @@ class Arc:
         """Best q at fixed (r, vr)."""
         if q0 is None:
             q0 = self._guess(r)
-        k = least_squares(lambda q: self.residuals(*self.state(q, r, vr)), q0, method="lm", max_nfev=200)
+        k = self._lsq(lambda q: self.state(q, r, vr), q0, 200)
         x0, v0 = self.state(k.x, r, vr)
         return Node(2 * k.cost, r, vr, k.x, k.jac, is_bound(x0, v0))
 
@@ -253,18 +290,14 @@ class Arc:
 
     def fit6(self, p0):
         """Free 6-parameter least squares from p0 -> (p, chi2)."""
-        k = least_squares(lambda p: self.residuals(*self.from_p6(p)), p0, method="lm", max_nfev=400)
+        k = self._lsq(self.from_p6, p0, 400)
         return k.x, 2 * k.cost
 
     def jac6(self, p):
         """Numerical Jacobian of the residuals with respect to p6."""
         H = np.array([1e-3, 1e-3, 1e-5, 1e-5, 1e-5, 1e-5])
-        cols = []
-        for k in range(6):
-            dp = np.zeros(6)
-            dp[k] = H[k]
-            cols.append((self.residuals(*self.from_p6(p + dp)) - self.residuals(*self.from_p6(p - dp))) / (2 * H[k]))
-        return np.array(cols).T
+        R = self.residuals_many([self.from_p6(p + dp) for dp in np.diag(H)] + [self.from_p6(p - dp) for dp in np.diag(H)])
+        return np.array([(R[k] - R[6 + k]) / (2 * H[k]) for k in range(6)]).T
 
 
 @dataclass

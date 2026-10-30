@@ -13,6 +13,11 @@
 
 - `benchmarks/run.py`: offline benchmark on cached NSC DR2 data (quickstart tile, 2014 QX441) that also
   checks every output bit for bit against golden files.
+- `orbit`: Kepler solver skips the hyperbolic Stumpff branches when no state needs them and hoists loop
+  invariants; least-squares fits evaluate the finite-difference Jacobian columns in one batched
+  propagation (scipy >= 1.16 `workers`), as does `Arc.jac6`. `kepler`/`radec(rows=True)` and
+  `Arc.residuals_many` propagate many states each exactly as alone. Same results bit for bit; `fit` 1.8x,
+  `sample` 1.7x, `vet` 1.7x faster.
 - `images.ccd_targets`: archive queries run in parallel (up to the `net` per-host limit; `workers`).
 - `images.gaia_prefetch` (used by `forced`): Gaia stars for all CCDs in a few bulk TAP queries (40
   circles each) instead of one ~1 min query per CCD; `gaia_stars` cuts each CCD's circle from them.
