@@ -259,14 +259,15 @@ class Arc:
         return Node(2 * k.cost, r, vr, k.x, k.jac, is_bound(x0, v0))
 
     def _guess(self, r):
-        """Tangential velocity from the first and last positions put at distance r."""
+        """Tangential velocity from the earliest and latest positions put at distance r (any point order)."""
+        first, last = int(np.argmin(self.jd)), len(self.jd) - 1 - int(np.argmax(self.jd[::-1]))
         P = []
-        for k in (0, -1):
+        for k in (first, last):
             l = unit(self.ra[k], self.dec[k])
             o = self.obs[k]
             b = o @ l
             P.append(o + (-b + np.sqrt(b * b - o @ o + r * r)) * l)
-        v = (P[1] - P[0]) / max(self.jd[-1] - self.jd[0], 1e-3)
+        v = (P[1] - P[0]) / max(self.jd[last] - self.jd[first], 1e-3)
         x0, _ = self.state([0, 0, 0, 0], r, 0)
         xh = x0 / r
         e1 = np.cross(POLE, xh)

@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- `orbit.Arc`: the starting tangential velocity of the distance scan came from the first and last
+  points in input order; on a time-unsorted arc (vet passes link detections in catalogue order) the
+  time difference was negative, clipped to 1e-3 d, and the start velocity was ~100 AU/day. `fit` then
+  raised "Residuals are not finite" with the default distance range, and the Kepler test started from
+  a bad point. Now the earliest and latest points are used (same result for sorted arcs).
 - `images.archive_hdus`: the archive SIA service returns at most `limit` (5000) HDUs and flags the cut
   with RESULTS.MORE, which was ignored, so dense fields lost CCDs (in one test 20 of 55 queries were cut,
   106,742 HDUs instead of 150,717). The query is now repeated with a higher limit until complete; the

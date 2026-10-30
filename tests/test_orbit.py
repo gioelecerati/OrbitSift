@@ -61,3 +61,15 @@ def test_ranging_samples_are_bound_and_cover_truth():
     assert all(orbit.is_bound(s[:3], s[3:]) for s in S)
     r = np.linalg.norm(S[:, :3], axis=1)
     assert r.min() < np.linalg.norm(orbit.kepler(truth[:3], truth[3:], arc.t0 - t0)[0, 0]) < r.max()
+
+
+def test_fit_unsorted_arc():
+    """2014 QX441 on 5 NSC DR2 nights in link order (latest first): the starting velocity must come from
+    the time order, not the point order (it used to be ~100 AU/day and the fit raised)."""
+    mjd = [58375.17766368917, 58374.171214623515, 58369.21419070333, 58364.37915771473, 58363.392305203684]
+    ra = [18.40725869617906, 18.42638220289016, 18.517096176839022, 18.599479413612055, 18.61551507614832]
+    dec = [-7.638974222609511, -7.630059691451706, -7.585943365164002, -7.542859701017181, -7.53411191051156]
+    a = orbit.fit(orbit.Arc(mjd, ra, dec))
+    o = np.argsort(mjd)
+    b = orbit.fit(orbit.Arc(np.array(mjd)[o], np.array(ra)[o], np.array(dec)[o]))
+    assert a is not None and a.rms < 0.05 and abs(a.r - b.r) < 0.5
