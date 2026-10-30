@@ -4,6 +4,28 @@
 
 ### Added
 
+- Machine interface on every command (human output unchanged): `--json` prints one JSON document
+  (`schema: orbitsift/1`) on stdout with explicit verdicts and reasons as fields (links `survives` /
+  `known:<name>` / `vetoed:<reasons>` / `unchecked:<why>`; precovery and forced `confirmed` /
+  `not_confirmed:<rules>`, rules >= 2 new nights at rms <= 0.12" and consistent magnitudes); exit codes
+  0 result, 1 no result / not confirmed, 2 bad input, 3 network or service error, 4 internal error;
+  `--dry-run` lists the queries, cached files, MB and time a command would use; outputs store an inputs
+  key and their summary, so a re-run with the same inputs is skipped (`--force` recomputes). Schemas in
+  docs/cli.md. Exit status changes: bad input now exits 2 (was 1); `link` exits 1 when it finds no
+  links, `vet`/`run` when no link survives.
+- `export-ades` warns about nights with a single observation of a track and about astCat values that do
+  not match the reference catalogue (`ades.lint`); `ades.read` returns astCat.
+- Plugins through entry points (`orbitsift.sources`, `orbitsift.vetters`, `orbitsift.commands`,
+  `orbitsift.exporters`, API version 1, `orbitsift.plugins`): `orbitsift plugins` lists them with their
+  status, `link --source`, `export --format`, plugin subcommands, and plugin vetters in `vet`/`run`
+  that can only add vetoes or flags (`vet.apply_vetters`). Example plugin in examples/plugin;
+  docs/plugins.md.
+- Optional MCP server `orbitsift-mcp` (extra `mcp`, mcp 1.x or 2.x): the main commands as tools, JSON in
+  and out, through the CLI's `--json` mode.
+- AGENTS.md and llms.txt: rules, workflow, service limits and pitfalls for agents.
+- Planning helpers: `precovery.plan`, `images.target_queries`, `images.archive_path`, `images.ccd_path`,
+  `catalog.cache_path` / `orphans_name` / `exposures_name`; `net.ServiceError` for error answers of a
+  service (a RuntimeError, as before).
 - Explicit frames: `orbit.EQUATORIAL`/`ECLIPTIC`, `BARYCENTRIC`/`HELIOCENTRIC`; `orbit.convert` between
   them; `Orbit.frame`, `Orbit.center`, `Orbit.state_in`; `frame`/`center` arguments of `elements` and
   `state_from_elements`; `frame`/`center` keys in `Orbit.to_dict`, in every elements dict and
