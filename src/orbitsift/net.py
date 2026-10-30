@@ -2,7 +2,7 @@
 
 Every web service used here (Data Lab TAP, NOIRLab Astro Data Archive, Gaia TAP, JPL) is shared by
 many people: requests to one host are spaced by ``min_interval_s`` and at most ``max_concurrent``
-run at once in this process.
+run at once in this process (fewer for hosts in ``host_concurrent``).
 """
 import threading
 import time
@@ -13,6 +13,8 @@ import urllib.request
 from . import __version__
 
 settings = {"min_interval_s": 1.0, "max_concurrent": 2, "retries": 5, "timeout_s": 600}
+# hosts that need a lower limit: JPL sb_ident answers a second concurrent request from one address with 503
+host_concurrent = {"ssd-api.jpl.nasa.gov": 1}
 USER_AGENT = f"orbitsift/{__version__}"
 
 _lock = threading.Lock()
@@ -23,7 +25,7 @@ _slots = {}
 def _slot(host):
     with _lock:
         if host not in _slots:
-            _slots[host] = threading.BoundedSemaphore(int(settings["max_concurrent"]))
+            _slots[host] = threading.BoundedSemaphore(min(int(settings["max_concurrent"]), host_concurrent.get(host, 1 << 30)))
         return _slots[host]
 
 

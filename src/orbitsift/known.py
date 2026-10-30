@@ -1,4 +1,4 @@
-"""Known objects from JPL: small-body identification (sb_ident) and Horizons ephemerides.
+"""Known objects: small-body identification (JPL sb_ident, or IMCCE SkyBoT) and JPL Horizons ephemerides.
 
 Always check survivors against known objects with a *wide* search: objects with poor orbits can be
 degrees away from their nominal prediction after a decade.
@@ -11,6 +11,7 @@ import numpy as np
 from . import net
 
 SB_IDENT = "https://ssd-api.jpl.nasa.gov/sb_ident.api"
+SKYBOT = "https://ssp.imcce.fr/webservices/skybot/api/conesearch.php"
 HORIZONS = "https://ssd.jpl.nasa.gov/api/horizons.api"
 
 
@@ -22,12 +23,17 @@ def _sexa(x):
     return f"{sg}{int(d):02d}-{int(m):02d}-{s:04.1f}"
 
 
-def identify(ra, dec, mjd_utc, site="W84", half_width=0.05, max_dist=300.0):
+def identify(ra, dec, mjd_utc, site="W84", half_width=0.05, max_dist=300.0, backend="jpl"):
     """Known small bodies near (ra, dec) [deg] at a UTC MJD seen from an MPC site.
 
     half_width: half size of the search box [deg]; max_dist: keep objects within this many arcsec.
-    Returns [(name, distance from centre ["], V)], nearest first. Uses the two-body first pass of
-    sb_ident (fast, ~1' accuracy for a TNO a decade from its orbit epoch)."""
+    Returns [(name, distance from centre ["], V)], nearest first. backend 'jpl': the two-body first pass
+    of sb_ident (~1' accuracy for a TNO a decade from its orbit epoch; can take minutes per field);
+    'skybot': IMCCE SkyBoT cone search of radius half_width x sqrt(2) (seconds; same kind of answer)."""
+    if backend == "skybot":
+        return _skybot(ra, dec, mjd_utc, site, half_width * 2 ** 0.5, max_dist)
+    if backend != "jpl":
+        raise ValueError(f"unknown identify backend {backend!r}")
     q = urllib.parse.urlencode({"mpc-code": site, "obs-time": f"{mjd_utc + 2400000.5:.5f}",
                                 "fov-ra-center": _sexa(ra / 15), "fov-dec-center": _sexa(dec),
                                 "fov-ra-hwidth": half_width, "fov-dec-hwidth": half_width})
@@ -36,6 +42,22 @@ def identify(ra, dec, mjd_utc, site="W84", half_width=0.05, max_dist=300.0):
     rows = [dict(zip(f, x)) for x in r.get("data_first_pass", [])]
     key = 'Dist. from center Norm (")'
     out = [(x["Object name"].strip(), float(x[key]), x.get("Visual magnitude (V)")) for x in rows if float(x[key]) < max_dist]
+    return sorted(out, key=lambda x: x[1])
+
+
+def _skybot(ra, dec, mjd_utc, site, radius, max_dist):
+    q = urllib.parse.urlencode({"-ep": f"{mjd_utc + 2400000.5:.6f}", "-ra": f"{ra:.7f}", "-dec": f"{dec:.7f}",
+                                "-rd": f"{radius:.5f}", "-mime": "text", "-output": "basic", "-loc": site, "-filter": "0",
+                                "-objFilter": "111", "-refsys": "EQJ2000", "-from": "orbitsift"})
+    out = []
+    for line in net.fetch(f"{SKYBOT}?{q}", timeout=300).decode(errors="replace").splitlines():
+        c = [x.strip() for x in line.split("|")]
+        if line.startswith("#") or len(c) < 8:
+            continue                                   # Num | Name | RA | DE | Class | Mv | Err | d(arcsec) | ...
+        name = c[1] if c[0] in ("-", "") else f"{c[0]} ({c[1]})"
+        d = float(c[7])
+        if d < max_dist:
+            out.append((name, d, c[5]))
     return sorted(out, key=lambda x: x[1])
 
 

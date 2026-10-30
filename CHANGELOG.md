@@ -8,9 +8,13 @@
   them; `Orbit.frame`, `Orbit.center`, `Orbit.state_in`; `frame`/`center` arguments of `elements` and
   `state_from_elements`; `frame`/`center` keys in `Orbit.to_dict`, in every elements dict and
   (`samples_frame`) in `fit` output. Defaults unchanged (barycentric equatorial states).
+- `known.identify(..., backend="skybot")` (config `[vet] ident_backend`): IMCCE SkyBoT cone search,
+  seconds per field, where JPL sb_ident can take minutes or time out.
 
 ### Fixed
 
+- `net`: at most one concurrent request to JPL sb_ident (`net.host_concurrent`), which answers a
+  second one from the same address with 503.
 - `orbit.Arc`: the starting tangential velocity of the distance scan came from the first and last
   points in input order; on a time-unsorted arc (vet passes link detections in catalogue order) the
   time difference was negative, clipped to 1e-3 d, and the start velocity was ~100 AU/day. `fit` then

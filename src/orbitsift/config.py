@@ -21,7 +21,7 @@ DEFAULTS = {
     "catalog": {"tap_url": "https://datalab.noirlab.edu/tap/sync"},
     "link": {"dist_min": 30.0, "dist_max": 150.0, "dtmax": 40.0, "nmin": 4, "sig": 0.2, "dmag": 1.0},
     "vet": {"min_found_frac": 0.7, "cr_fwhm_ratio": 0.8, "trail_min": 5, "static_radius": 1.0,
-            "kepler_rms_max": 0.2},
+            "kepler_rms_max": 0.2, "ident_backend": "jpl"},
     "orbit": {"sigma": 0.15, "r_min": 15.0, "r_max": 200.0},
     "precovery": {"min_p": 0.02, "radius": 5.0, "link_radius": 4.0, "rms_max": 0.2},
     "forced": {"max_ext": 13.0, "start": "2012-09-01", "end": "", "min_snr": 5.0},

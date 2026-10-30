@@ -138,11 +138,12 @@ def static_test(link, static_radius=1.0):
 
 
 def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0.7, cr_fwhm_ratio=0.8,
-        trail_min=5, static_radius=1.0, kepler_rms_max=0.2, workers=2):
+        trail_min=5, static_radius=1.0, kepler_rms_max=0.2, workers=2, ident_backend="jpl"):
     """Apply all vetoes to the links of a ``link`` output document (in place) and return it.
 
     Each link gets a ``vet`` dict with the test results, the veto flags and ``survives``; with
-    ident=True survivors are also matched against JPL sb_ident (``known``: list of nearby objects)."""
+    ident=True survivors are also matched against known objects (``known``: list of nearby objects; JPL
+    sb_ident, or SkyBoT with ident_backend='skybot')."""
     box = doc["box"]
     dr = (doc["params"]["dist_min"], doc["params"]["dist_max"])
     rows = catalog.orphans(box)
@@ -181,6 +182,7 @@ def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0
         l["vet"].setdefault("survives", False)
         if ident and l["vet"]["survives"]:
             k = len(l["det"]) // 2
-            l["vet"]["known"] = known.identify(l["det"][k][0], l["det"][k][1], l["det"][k][2], site, half_width=0.5, max_dist=1800)
+            l["vet"]["known"] = known.identify(l["det"][k][0], l["det"][k][1], l["det"][k][2], site, half_width=0.5, max_dist=1800,
+                                                backend=ident_backend)
     doc["vetted"] = dict(static=static, kepler=kepler, ident=ident, survivors=sum(l["vet"]["survives"] for l in doc["links"]))
     return doc
