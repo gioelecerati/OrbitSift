@@ -35,3 +35,6 @@ orbitsift = "orbitsift.cli:main"
 testpaths = ["tests"]
 addopts = "-m 'not network'"
 markers = ["network: needs internet access to Data Lab / JPL / NOIRLab (run with -m network)"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["benchmarks/fixtures"]

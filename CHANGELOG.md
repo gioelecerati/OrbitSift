@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Performance
+
+- `benchmarks/run.py`: offline benchmark on cached NSC DR2 data (quickstart tile, 2014 QX441) that also
+  checks every output bit for bit against golden files.
+
 ## 0.1.0 (unreleased)
 
 First version, distilled from research scripts used on NSC DR2 and archival DECam data.
