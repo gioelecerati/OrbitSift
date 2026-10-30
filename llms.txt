@@ -8,3 +8,4 @@
 - [Method and thresholds](docs/method.md)
 - [Settings](docs/config.md)
 - [Plugins](docs/plugins.md)
+- [Published backends](README.md#using-peer-reviewed-backends): Find_Orb fits (`--backend findorb`), REBOUND libration (`--backend rebound`)

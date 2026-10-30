@@ -39,10 +39,25 @@ match the catalogue the positions were tied to (Gaia2 for NSC DR2 measurements, 
 
 | Command | Output | Notes |
 |---|---|---|
-| `fit OBS.psv [--trk ID] [--samples N]` | `<trk>_orbit.json` | Best bound barycentric orbit, covariance, elements, residuals; with `--samples` the uncertainty cloud and element percentiles. |
+| `fit OBS.psv [--trk ID] [--samples N] [--backend findorb]` | `<trk>_orbit.json` | Best bound barycentric orbit, covariance, elements, residuals; with `--samples` the uncertainty cloud and element percentiles. `--backend findorb`: the fit is made by Find_Orb (below). |
 | `precover OBS.psv [--max-tiles N]` | `<trk>_precovery.json` | Candidates sorted by number of points, then rms; `per_year` gives searched exposures, expected detections and cloud size. |
 | `forced OBS.psv [--start DATE --end DATE --max-ext ARCSEC --plot]` | `<trk>_forced.json`, `<trk>_forced.png` | Downloads CCDs to `<cache>/ccd` (or `--download-dir`). |
-| `libration OBS.psv` or `--elements A E I NODE PERI M --epoch JD` | `<name>_libration.json` | `--kyr 100 --clones 20 --plot`. From observations, clones are orbit samples. |
+| `libration OBS.psv` or `--elements A E I NODE PERI M --epoch JD` | `<name>_libration.json` | `--kyr 100 --clones 20 --plot`. From observations, clones are orbit samples. `--backend rebound`: REBOUND WHFast integration; `--fit-backend findorb`: Find_Orb orbit, clones drawn from its covariance. |
+
+`forced --backend findorb` makes the confirmation refit (arc + accepted measurements) with Find_Orb;
+the predictions stay internal. `precover` always uses the internal fitter.
+
+**External backends.** `findorb` runs Find_Orb's `fo` ($ORBITSIFT_FINDORB, else PATH) in a temporary
+directory with the user's Find_Orb settings (`~/.find_orb/environ.dat`; nothing is passed on fo's
+command line, because fo saves such settings into environ.dat). Weights: each row's rmsRA/rmsDec, else
+`[orbit] sigma`. The orbit JSON gains `backend: "findorb"` and `findorb` = `version`, `ephemeris`,
+`perturbers`, `n_used`, `n_rejected`, `rejected` (row numbers), `rms_used_arcsec`, `weighted_rms`,
+`elements_helio` (Find_Orb's own heliocentric elements and sigmas at the internal epoch, `epoch_jd_tt`).
+`x0`/`v0`/`cov`/`t0_jd_tdb` are at Find_Orb's epoch (TT, within 2 ms of TDB); `rms_arcsec` and
+`residuals_arcsec` cover every row, rejected ones included, like the internal fit. `rebound` (extra
+`rebound`) integrates the same bodies, masses and initial states with WHFast and adds `backend` and
+`rebound` (version) to the result. A backend that is not installed, or Find_Orb without a JPL DE
+ephemeris, exits 2. Without `--backend` nothing changes (the inputs key too).
 
 `--trk` picks a track when the file holds several (trkSub, provID or permID). Observation sigma in fits
 is the config value `[orbit] sigma` (0.15") for every point, because catalogue and forced errors are
@@ -122,10 +137,10 @@ Links (in `link`, `vet`, `run`): `index`, `nights`, `n` (detections), `dist_au`,
 | `fetch` | `fetched` | `region`, `box`, `single_night_objects`, `detections`, `nights`, `exposures`, `nights_covering_centre`, `cache_dir` |
 | `link` | `linked`, `no_links` | `region`, `source`, `detections`, `nights`, `n_links`, `edge_links_dropped`, `links` |
 | `vet`, `run` | `candidates` (a link survives, not known), `known_only`, `no_survivors` | `region`, `n_links`, `survivors`, `vetted`, `complete`, `links` |
-| `fit` | `fitted`, `no_bound_orbit` | `trk`, `n_obs`, `arc_days`, `rms_arcsec`, `r_au`, `bound`, `short_arc`, `frame`, `center`, `t0_jd_tdb`, `elements_bary`, `elements_helio`, `sample_percentiles` |
+| `fit` | `fitted`, `no_bound_orbit` | `trk`, `n_obs`, `arc_days`, `rms_arcsec`, `r_au`, `bound`, `short_arc`, `frame`, `center`, `t0_jd_tdb`, `elements_bary`, `elements_helio`, `sample_percentiles`; `backend`, `findorb` with `--backend findorb` |
 | `precover` | `confirmed`, `not_confirmed`, `no_candidates` | `trk`, `searched_exposures`, `expected_detections`, `tiles`, `tiles_searched`, `n_candidates`, `n_confirmed`, `candidates` (first 50), `confirm_rules` |
 | `forced` | `confirmed`, `not_confirmed:<rules>`, `no_accepted_measurements` | `trk`, `ccds`, `measured`, `validation` `{n, rms_arcsec}`, `accepted`, `checks`, `confirm_rules`, `measurements` `[{file, date_obs, filt, snr, validation, accepted, reason}]` |
-| `libration` | the most common class: `L4`, `L5`, `escaped`, `other` | `name`, `particles`, `kyr`, `fractions`, `centre_median_deg`, `amp_median_deg`, `nominal` |
+| `libration` | the most common class: `L4`, `L5`, `escaped`, `other` | `name`, `particles`, `kyr`, `fractions`, `centre_median_deg`, `amp_median_deg`, `nominal`; `backend`, `rebound` with `--backend rebound` |
 | `export-ades` | `written`, `no_links_to_export`, `no_measurements_to_export` | `output`, `observations`, `blocks`, `tracks`, `astcat`, `warnings` `[{code, trk, message, ...}]`, `validation`, `submitted` (always false) |
 | `plugins` | `listed` | `api_version`, `groups`, `plugins` |
 | any, `--dry-run` | `dry_run` | `fetch` `[{service, what, cached, n, mb}]`, `queries`, `download_mb`, `est_seconds` `[lo, hi]`, `compute`, `would_skip` |

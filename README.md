@@ -196,10 +196,43 @@ proprietary period.
 - **Data Lab load.** The TAP service is shared and is the bottleneck (20-200 s per tile, occasional
   outages).
 - **Orbits.** Two-body barycentric orbits are good to ~0.1" for TNOs over a few years, less so for
-  Centaurs or objects near a giant planet. Short arcs constrain distance and inclination, not a and e.
+  Centaurs or objects near a giant planet (`fit --backend findorb` fits with full perturbations). Short
+  arcs constrain distance and inclination, not a and e.
 - **Known objects.** `--ident` uses JPL's fast two-body pass (~1' a decade from the orbit epoch).
 - **Non-DECam data.** NSC DR2 also has Mosaic3 and 90Prime exposures; linking and vetting assume one
   site (W84 by default), ADES export uses the right station per measurement.
+
+## Using peer-reviewed backends
+
+The internal orbit fitter and integrator are the defaults (the search makes millions of fits). For
+published results, two steps can be handed to established external codes, which OrbitSift only calls:
+
+```bash
+export ORBITSIFT_FINDORB=/path/to/fo           # or put Find_Orb's fo on PATH
+orbitsift fit cand.psv --backend findorb --json                  # orbit, covariance, rejected obs, fo version
+orbitsift forced cand.psv --backend findorb --json               # the confirmation refit with Find_Orb
+pip install "orbitsift[rebound]"
+orbitsift libration cand.psv --backend rebound --fit-backend findorb --json   # WHFast, clones from fo's covariance
+```
+
+- **Find_Orb** (`--backend findorb`): build `fo` from https://github.com/Bill-Gray/find_orb and set
+  `JPL_FILENAME` (and `LINUX_JPL_FILENAME`) in `~/.find_orb/environ.dat` to a JPL DE440 file; OrbitSift
+  refuses a fit made without a DE ephemeris (exit 2). It writes the observations as ADES PSV (each
+  row's rmsRA/rmsDec as weights, else `[orbit] sigma`), runs `fo` in a temporary directory with your
+  Find_Orb settings (outlier rejection, perturbers) and returns the usual orbit JSON with
+  `backend: "findorb"` and `findorb` (version, ephemeris, perturbers, used/rejected observations, its own
+  elements and sigmas at the internal epoch). The state and covariance are at Find_Orb's epoch.
+  `--samples` are linear draws from its covariance. `precover` keeps the internal fitter.
+- **REBOUND** (`libration --backend rebound`): the same bodies, masses, initial states and analysis as
+  the internal integrator, integrated with WHFast (step ~P_Jupiter/25), 30-100x faster here.
+- Both are GPL. OrbitSift (MIT) contains no code of either: `fo` runs as a separate program, REBOUND is
+  an optional import.
+- Agreement on the Neptune Trojan 2005 TN53 (23 MPC observations, 2005-2007): Find_Orb and the internal
+  fit differ by 0.1-0.7 sigma in every element; REBOUND and the internal integrator give the same
+  libration centre and amplitude to 0.01 deg over 100 kyr (`tests/test_external.py`).
+
+Cite them when you use them: Find_Orb, Gray 2022, ascl:2202.016; REBOUND, Rein & Liu 2012, A&A 537,
+A128; WHFast, Rein & Tamayo 2015, MNRAS 452, 376; JPL DE440, Park et al. 2021, AJ 161, 105.
 
 ## Citing
 
@@ -224,6 +257,8 @@ wording from each provider's website**:
 - **Legacy Surveys DR10** (static-source veto): Dey et al. 2019, AJ 157, 168; https://www.legacysurvey.org.
 - **JPL** SBDB / Horizons / sb_ident: https://ssd.jpl.nasa.gov.
 - **Method:** Bernstein & Khushalani 2000, AJ 120, 3323 (linking model).
+- **External backends**, if used: Find_Orb (Gray 2022, ascl:2202.016), REBOUND (Rein & Liu 2012, A&A
+  537, A128) with WHFast (Rein & Tamayo 2015, MNRAS 452, 376), JPL DE440 (Park et al. 2021, AJ 161, 105).
 
 ## Development
 

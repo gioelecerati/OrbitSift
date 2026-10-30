@@ -81,12 +81,17 @@ def mean_longitude(x, v, mu=GMP[0]):
     return a, e, np.degrees(node + peri + E - e * np.sin(E)) % 360
 
 
-def libration(t0, states, kyr=100.0, dt_out=20.0, rtol=1e-10):
+def libration(t0, states, kyr=100.0, dt_out=20.0, rtol=1e-10, backend="internal"):
     """Integrate particles and classify each as 'L4', 'L5', 'escaped' (left the 1:1) or 'other'
     (horseshoe, circulating, or librating with a larger amplitude than the L4/L5 ranges).
+    backend 'rebound': the integration with REBOUND WHFast (``external.rebound_integrate``), same analysis.
     Returns dict(summary, clones=[per particle: cls, centre, amp, lr_min, lr_max], t, lam_rel, a)."""
     t1 = time.time()
-    R = integrate(t0, states, kyr * 1000, dt_out, rtol)
+    if backend == "rebound":
+        from .external import rebound_integrate
+        R = rebound_integrate(t0, states, kyr * 1000, dt_out)
+    else:
+        R = integrate(t0, states, kyr * 1000, dt_out, rtol)
     xs, vs = R["x"] - R["x"][:, :1], R["v"] - R["v"][:, :1]          # heliocentric
     aN, _, lN = mean_longitude(xs[:, 4], vs[:, 4])
     out, LR, A = [], [], []
@@ -107,7 +112,8 @@ def libration(t0, states, kyr=100.0, dt_out=20.0, rtol=1e-10):
     summary = dict(n=len(out), kyr=kyr, **{f"frac_{k}": cls.count(k) / len(cls) for k in ("L4", "L5", "escaped", "other")},
                    centre_median=float(np.median([c["centre"] for c in lib])) if lib else None,
                    amp_median=float(np.median([c["amp"] for c in lib])) if lib else None,
-                   nominal=out[0], seconds=time.time() - t1)
+                   nominal=out[0], seconds=time.time() - t1, backend=backend,
+                   **({"rebound": R["rebound"]} if "rebound" in R else {}))
     return dict(summary=summary, clones=out, t=R["t"], lam_rel=np.array(LR), a=np.array(A), a_neptune=aN)
 
 

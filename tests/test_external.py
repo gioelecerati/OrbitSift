@@ -1,0 +1,78 @@
+"""Optional external backends (Find_Orb, REBOUND) against the internal ones, on the public Neptune Trojan
+2005 TN53. Skipped when the tool is not installed (ORBITSIFT_FINDORB or fo on PATH; pip install rebound)."""
+import json
+import os
+import shutil
+
+import pytest
+from astropy.time import Time
+
+from orbitsift import ades, cli, dynamics, orbit
+
+# 2005 TN53: MPC observations 2005-10-07 .. 2007-09-18 (MPS 147646, 163855, 188726, 246769)
+TN53_OBS = [
+    ("2005-10-07T02:18:54.144", 7.38133, 2.49408, "304"), ("2005-10-07T03:12:10.944", 7.38025, 2.49372, "304"),
+    ("2005-10-07T04:05:45.888", 7.37925, 2.49339, "304"), ("2005-10-08T06:31:18.336", 7.3495, 2.48403, "304"),
+    ("2005-10-08T07:08:11.904", 7.34883, 2.48372, "304"), ("2005-10-25T02:48:52.128", 6.91479, 2.34733, "304"),
+    ("2005-10-25T03:36:16.416", 6.91379, 2.34706, "304"), ("2005-11-03T01:19:06.816", 6.70787, 2.28558, "304"),
+    ("2005-11-03T03:22:53.760", 6.706, 2.28514, "304"), ("2005-11-28T01:10:57.792", 6.27933, 2.17847, "304"),
+    ("2005-11-28T02:28:58.944", 6.27875, 2.17842, "304"), ("2005-11-30T00:50:21.408", 6.25708, 2.17497, "304"),
+    ("2005-11-30T02:16:34.176", 6.25629, 2.17486, "304"), ("2005-12-24T06:53:14.208", 6.14579, 2.20158, "568"),
+    ("2005-12-25T07:38:24.576", 6.14792, 2.20561, "568"), ("2005-12-26T08:23:08.160", 6.15063, 2.20975, "568"),
+    ("2006-07-28T08:34:05.664", 10.38383, 4.61528, "304"), ("2006-07-28T09:55:21.216", 10.38333, 4.61511, "304"),
+    ("2006-11-12T02:51:38.016", 8.0295, 3.91892, "304"), ("2006-11-13T00:44:45.312", 8.01192, 3.91369, "304"),
+    ("2006-11-13T01:04:27.264", 8.01162, 3.91364, "304"), ("2007-09-18T10:16:19.200", 10.95087, 6.05606, "675"),
+    ("2007-09-18T10:57:30.240", 10.95004, 6.05586, "675")]
+SITES = {"304": (289.30858, 0.875513, -0.482346), "568": (204.5278, 0.94171, 0.33725), "675": (243.13746, 0.836357, 0.546831)}
+HAVE_FO = bool(os.environ.get("ORBITSIFT_FINDORB") or shutil.which("fo"))
+
+
+@pytest.fixture
+def tn53(tmp_path, monkeypatch):
+    for k, v in SITES.items():
+        monkeypatch.setitem(orbit.SITES, k, v)
+    monkeypatch.chdir(tmp_path)
+    rows = [ades.row("K05T53N", Time(t, scale="utc").mjd, r, d, None, None, None, None, None, stn=s, ast_cat="UNK")
+            for t, r, d, s in TN53_OBS]
+    ades.write("tn53.psv", [(["# version=2017"], rows)])
+    return "tn53.psv"
+
+
+def fit(capsys, psv, *extra):
+    code = cli.main(["fit", psv, "--json", "--force", *extra])
+    return code, json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.skipif(not HAVE_FO, reason="Find_Orb (fo) not installed")
+def test_findorb_agrees_with_internal_fit(tn53, capsys):
+    _, ref = fit(capsys, tn53)
+    code, doc = fit(capsys, tn53, "--backend", "findorb", "-o", "fo.json")
+    r = doc["result"]
+    assert code == 0 and r["backend"] == "findorb" and r["findorb"]["ephemeris"].startswith("JPL DE")
+    f = r["findorb"]
+    assert f["n_used"] + f["n_rejected"] == r["n_obs"] == len(TN53_OBS) and f["n_rejected"] <= 3
+    el, ours = f["elements_helio"], ref["result"]["elements_helio"]       # both at the internal epoch
+    assert abs(el["epoch_jd_tt"] - ref["result"]["t0_jd_tdb"]) < 1e-5
+    for k in ("a", "e", "i", "node", "peri", "M"):
+        assert abs(ours[k] - el[k]) < 2 * el["sigma"][k], k
+    assert abs(r["rms_arcsec"] - ref["result"]["rms_arcsec"]) < 0.02
+    od = json.load(open("fo.json"))["orbit"]
+    assert od["backend"] == "findorb" and len(od["cov"]) == 6 and od["bound"]
+
+
+def test_missing_findorb_is_bad_input(tn53, capsys, monkeypatch):
+    monkeypatch.setenv("ORBITSIFT_FINDORB", "/nonexistent/fo")
+    code, doc = fit(capsys, tn53, "--backend", "findorb")
+    assert code == cli.EXIT["bad_input"] and "Find_Orb" in doc["error"]["message"]
+
+
+def test_rebound_libration_agrees_with_internal():
+    pytest.importorskip("rebound")
+    EPOCH = 2461200.5                       # 2005 TN53 elements of test_dynamics
+    X = dynamics.clones(orbit.state_from_elements(30.27173372567155, 0.07037824859610423, 24.99960356378421,
+                                                  9.304773057031948, 86.41521750627403, 324.8745321844738, EPOCH), 2)
+    A = dynamics.libration(EPOCH, X, kyr=10)["clones"]
+    B = dynamics.libration(EPOCH, X, kyr=10, backend="rebound")["clones"]
+    for a, b in zip(A, B):
+        assert a["cls"] == b["cls"] == "L4"
+        assert abs(a["centre"] - b["centre"]) < 0.2 and abs(a["amp"] - b["amp"]) < 0.2

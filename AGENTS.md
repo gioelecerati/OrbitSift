@@ -120,6 +120,24 @@ behind them.
 - **Archival data and the MPC.** Reports from archival W84 data need SARC approval: the human who
   submits contacts the archive's SARC member first.
 
+## Published backends (optional)
+
+For results that go into a paper, delegate the orbit fit to Find_Orb and the libration integration to
+REBOUND; the internal ones stay the defaults (and are what the search uses):
+
+```bash
+orbitsift fit cand.psv --backend findorb --json        # needs fo ($ORBITSIFT_FINDORB or PATH) with a JPL DE file
+orbitsift forced cand.psv --backend findorb --json     # confirmation refit with Find_Orb
+orbitsift libration cand.psv --backend rebound --fit-backend findorb --json   # pip install "orbitsift[rebound]"
+```
+
+- Exit 2 if the backend is missing or Find_Orb has no JPL DE ephemeris; set it up, do not fall back silently.
+- Read `result.findorb.n_rejected`: Find_Orb drops 3-sigma outliers; `rms_arcsec` still covers every row.
+- Its state/covariance are at Find_Orb's epoch (`t0_jd_tdb`), not at the internal one.
+- Do not pass settings on fo's command line yourself (`KEY=VALUE`): fo saves them into the user's
+  `~/.find_orb/environ.dat`.
+- Report disagreements between backends to the user (numbers), do not pick the one you like.
+
 ## Extending
 
 Plugins (sources, vetters, commands, exporters) are entry points: [docs/plugins.md](docs/plugins.md).

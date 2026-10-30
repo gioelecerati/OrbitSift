@@ -91,14 +91,27 @@ def _arc(obs, cfg):
                [o["stn"] or cfg["site"] for o in obs])
 
 
-def _fit(arc, cfg, quiet=False):
+def _fit(arc, cfg, quiet=False, backend="internal", obs=None):
+    """Best orbit of arc; backend 'findorb' fits ``obs`` (ades.read rows) with Find_Orb instead (orbit.info
+    holds its details: version, ephemeris, rejected observations, its own elements at arc.t0)."""
     from . import orbit
     t = time.time()
-    o = orbit.fit(arc, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"])
+    if backend == "findorb":
+        from .external import findorb_fit
+        r = findorb_fit(obs, cfg["orbit"]["sigma"], cfg["site"], arc.t0)
+        o = r and r[0]
+        if o is not None:
+            o.info = r[1]
+    else:
+        o = orbit.fit(arc, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"])
     if o is None:
         raise NoResult("no_bound_orbit", "no bound orbit fits these observations")
     if not quiet:
         e, h = o.elements(), orbit.helio_elements(o.x0, o.v0, o.t0)
+        if backend == "findorb":
+            f = o.info["findorb"]
+            print(f"Find_Orb {f['version']} ({f['ephemeris']}): {f['n_rejected']} of {len(arc)} observations rejected, "
+                  f"epoch JD {o.t0:.5f}")
         print(f"{len(arc)} obs, arc {arc.days:.0f} d, rms {o.rms:.3f}\", r {o.r:.2f} AU ({time.time() - t:.0f} s)")
         print(f"  barycentric  a {e['a']:.2f} AU  e {e['e']:.3f}  i {e['i']:.2f} deg")
         print(f"  heliocentric a {h['a']:.2f} AU  e {h['e']:.3f}  i {h['i']:.2f} deg  node {h['node']:.2f}  peri {h['peri']:.2f}  M {h['M']:.2f}")
@@ -259,17 +272,22 @@ def _fit_summary(trk, od, pct=None):
     return dict(verdict="fitted", trk=trk, n_obs=od["n"], arc_days=od["arc_days"], rms_arcsec=od["rms_arcsec"], r_au=od["r_au"],
                 bound=od["bound"], short_arc=od["arc_days"] < 300, frame=od["frame"], center=od["center"],
                 t0_jd_tdb=od["t0_jd_tdb"], elements_bary=od["elements_bary"], elements_helio=od["elements_helio"],
-                sample_percentiles=pct)
+                sample_percentiles=pct, **({k: od[k] for k in ("backend", "findorb")} if "findorb" in od else {}))
+
+
+def _odict(o):
+    """Orbit JSON, with the backend's details when it is not the internal fit."""
+    return {**o.to_dict(), **getattr(o, "info", {})}
 
 
 def cmd_fit(a, cfg):
     from . import orbit
     trk, obs = _obs(a.obs, a.trk)
     arc = _arc(obs, cfg)
-    o = _fit(arc, cfg)
-    out = dict(trk=trk, orbit=o.to_dict())
-    if a.samples:
-        S = orbit.sample(arc, o, a.samples)
+    o = _fit(arc, cfg, backend=a.backend, obs=obs)
+    out = dict(trk=trk, orbit=_odict(o))
+    if a.samples:                                       # Find_Orb: linear draws from its covariance, at its epoch
+        S = orbit.sample(arc, o, a.samples, "linear" if a.backend == "findorb" else "auto")
         el = np.array([[orbit.elements(s[:3], s[3:])[k] for k in ("a", "e", "i")] for s in S])
         pct = {k: np.percentile(el[:, j], [5, 50, 95]).round(3).tolist() for j, k in enumerate(("a", "e", "i"))}
         print(f"  {len(S)} samples, barycentric 5/50/95%: a {pct['a']}  e {pct['e']}  i {pct['i']}")
@@ -371,7 +389,11 @@ def cmd_forced(a, cfg):
     verdict, checks = "no_accepted_measurements", None
     if acc:
         a2 = arc.extend([r["mid"] for r in acc], [r["ra"] for r in acc], [r["dec"] for r in acc], site=cfg["site"])
-        o2 = orbit.fit(a2, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"])
+        try:
+            o2 = _fit(a2, cfg, True, a.backend, obs + [dict(mjd=r["mid"], ra=r["ra"], dec=r["dec"], stn=cfg["site"], astCat="Gaia3")
+                                                     for r in acc])
+        except NoResult:
+            o2 = None
         verdict, checks = _confirm(arc, [(r["mid"], r.get("mag"), r["filt"]) for r in acc], _mags(obs),
                                    o2.rms if o2 else None, bool(o2 and o2.bound))
     summary = dict(verdict=verdict, trk=trk, ccds=len(T), measured=sum("err" not in r for r in R),
@@ -393,10 +415,11 @@ def cmd_libration(a, cfg):
     else:
         trk, obs = _obs(a.obs, a.trk)
         arc = _arc(obs, cfg)
-        o = _fit(arc, cfg)
-        X, t0, name = orbit.sample(arc, o, a.clones + 1), o.t0, trk
-    print(f"integrating {len(X)} particles for {a.kyr:g} kyr (Sun + 4 giants)...")
-    R = dynamics.libration(t0, X, a.kyr)
+        o = _fit(arc, cfg, backend=a.fit_backend, obs=obs)
+        X = dynamics.clones(o.state, a.clones, cov=o.cov) if a.fit_backend == "findorb" else orbit.sample(arc, o, a.clones + 1)
+        t0, name = o.t0, trk
+    print(f"integrating {len(X)} particles for {a.kyr:g} kyr (Sun + 4 giants" + (", REBOUND WHFast" if a.backend == "rebound" else "") + ")...")
+    R = dynamics.libration(t0, X, a.kyr, backend=a.backend)
     s = R["summary"]
     print(f"L4 {s['frac_L4']:.0%}  L5 {s['frac_L5']:.0%}  escaped {s['frac_escaped']:.0%}  other {s['frac_other']:.0%}"
           + (f"; libration centre {s['centre_median']:.1f} deg, amplitude {s['amp_median']:.1f} deg" if s["centre_median"] else "")
@@ -413,7 +436,8 @@ def cmd_libration(a, cfg):
         fig.savefig(f"{name}_libration.png", dpi=110)
     fr = {k: s[f"frac_{k}"] for k in ("L4", "L5", "escaped", "other")}
     summary = dict(verdict=max(fr, key=fr.get), name=name, particles=s["n"], kyr=s["kyr"], fractions=fr,
-                   centre_median_deg=s["centre_median"], amp_median_deg=s["amp_median"], nominal=s["nominal"]["cls"])
+                   centre_median_deg=s["centre_median"], amp_median_deg=s["amp_median"], nominal=s["nominal"]["cls"],
+                   **({k: s[k] for k in ("backend", "rebound")} if a.backend == "rebound" else {}))
     _dump(dict(name=name, t0_jd_tdb=t0, summary=s, clones=R["clones"], result=summary), a.out, a)
     return summary
 
@@ -675,7 +699,7 @@ _NOKEY = {"json", "force", "dry_run", "config", "cache_dir", "output", "outdir",
 
 
 def _key(a, cfg):
-    args = {k: v for k, v in vars(a).items() if k not in _NOKEY}
+    args = {k: v for k, v in vars(a).items() if k not in _NOKEY and not (k.endswith("backend") and v == "internal")}
     files = {k: hashlib.sha256(Path(getattr(a, k)).read_bytes()).hexdigest() for k in ("obs", "links") if getattr(a, k, None)}
     if a.cmd == "forced":
         args["end"] = _forced_end(a, cfg)
@@ -780,8 +804,11 @@ def build_parser():
     vet_opts(p)
     p.add_argument("-o", "--output", help="output JSON (default <tile>_vet.json)")
     p.set_defaults(fn=cmd_vet)
+    fitter = lambda p, flag="--backend": p.add_argument(flag, choices=("internal", "findorb"), default="internal", help=(
+        "orbit fitter: internal (default) or Find_Orb (external 'fo', see README)"))
     p = add("fit", help="fit a barycentric orbit to ADES observations")
     obs_opts(p, 0)
+    fitter(p)
     p.add_argument("-o", "--output", help="output JSON (default <trk>_orbit.json)")
     p.set_defaults(fn=cmd_fit)
     p = add("precover", help="search NSC DR2 for earlier/later detections of an object")
@@ -795,6 +822,7 @@ def build_parser():
     p.add_argument("--start", help="first date (default 2012-09-01)")
     p.add_argument("--end", help="last date (default today)")
     p.add_argument("--min-snr", type=float, help="S/N cut for 'accepted' (default 5)")
+    fitter(p)                                           # the refit with the accepted measurements (confirmation)
     p.add_argument("--download-dir", help="where CCDs are stored (default <cache>/ccd)")
     p.add_argument("--plot", action="store_true", help="save a stamp montage (needs matplotlib)")
     p.add_argument("-o", "--output", help="output JSON (default <trk>_forced.json)")
@@ -808,6 +836,9 @@ def build_parser():
     p.add_argument("--kyr", type=float, default=100.0, help="integration length [kyr] (default 100)")
     p.add_argument("--clones", type=int, default=20, help="clones besides the nominal orbit (default 20)")
     p.add_argument("--plot", action="store_true", help="save lambda_rel vs time (needs matplotlib)")
+    p.add_argument("--backend", choices=("internal", "rebound"), default="internal",
+                   help="integrator: internal (DOP853, default) or REBOUND WHFast (extra 'rebound')")
+    fitter(p, "--fit-backend")
     p.add_argument("-o", "--output", help="output JSON")
     p.set_defaults(fn=cmd_libration)
     p = add("export-ades", help="write vetted links or accepted forced measurements as ADES PSV (never submits)")

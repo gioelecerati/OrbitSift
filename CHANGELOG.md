@@ -12,6 +12,14 @@
 
 ### Added
 
+- Optional published backends (`orbitsift.external`): `fit --backend findorb` and `forced --backend
+  findorb` (confirmation refit) run Find_Orb's `fo` as a separate program (`$ORBITSIFT_FINDORB` or
+  PATH; JPL DE ephemeris required) and return the usual orbit JSON with `backend: "findorb"` and the fo
+  version, ephemeris, used/rejected observations and its own elements; `libration --backend rebound`
+  (extra `rebound`) integrates with REBOUND WHFast, `--fit-backend findorb` draws the clones from Find_Orb's
+  covariance; `dynamics.libration(..., backend=)`. Internal fitter and integrator stay the defaults;
+  default outputs and inputs keys are unchanged. README "Using peer-reviewed backends" (citations).
+
 - Machine interface on every command (human output unchanged): `--json` prints one JSON document
   (`schema: orbitsift/1`) on stdout with explicit verdicts and reasons as fields (links `survives` /
   `known:<name>` / `vetoed:<reasons>` / `unchecked:<why>`; precovery and forced `confirmed` /
