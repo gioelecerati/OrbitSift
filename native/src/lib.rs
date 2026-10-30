@@ -207,9 +207,100 @@ fn py_radec<'py>(
     ))
 }
 
+#[inline]
+fn dot(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    (a[0] * b[0] + a[1] * b[1]) + a[2] * b[2]
+}
+
+#[inline]
+fn cross(a: &[f64; 3], b: &[f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+/// orbit.Arc.state: sky offsets q, distance r, radial velocity vr -> (x0, v0).
+#[pyfunction(name = "arc_state")]
+#[allow(clippy::too_many_arguments)]
+fn py_arc_state<'py>(
+    py: Python<'py>,
+    ra0: f64,
+    dec0: f64,
+    o0: [f64; 3],
+    pole: [f64; 3],
+    q: [f64; 4],
+    r: f64,
+    vr: f64,
+) -> (Bound<'py, numpy::PyArray1<f64>>, Bound<'py, numpy::PyArray1<f64>>) {
+    let rad = std::f64::consts::PI / 180.0;
+    let ra = (ra0 + q[0] / 3600.0 / (dec0 * rad).cos()) * rad;
+    let de = (dec0 + q[1] / 3600.0) * rad;
+    let l = [de.cos() * ra.cos(), de.cos() * black_box(ra).sin(), black_box(de).sin()];
+    let b = dot(&o0, &l);
+    let s = -b + ((b * b - dot(&o0, &o0)) + r * r).sqrt();
+    let x0 = [o0[0] + s * l[0], o0[1] + s * l[1], o0[2] + s * l[2]];
+    let xh = [x0[0] / r, x0[1] / r, x0[2] / r];
+    let mut e1 = cross(&pole, &xh);
+    let n = dot(&e1, &e1).sqrt();
+    e1 = [e1[0] / n, e1[1] / n, e1[2] / n];
+    let e2 = cross(&xh, &e1);
+    let v0: Vec<f64> = (0..3).map(|i| ((vr * xh[i] + q[2] * e1[i]) + q[3] * e2[i]) / 1e3).collect();
+    (numpy::PyArray1::from_slice(py, &x0), numpy::PyArray1::from_vec(py, v0))
+}
+
+/// Body of a simple CSV (no quotes; header already removed) -> (strings of column sc, "any of flag_cols
+/// non-empty" per row, float_cols as (rows, len) with nan for empty), as catalog.orphan_arrays parses it
+/// with csv.reader + float(). None (fall back to Python) on quotes or a field Rust cannot parse.
+#[pyfunction(name = "csv_columns")]
+fn py_csv_columns<'py>(
+    py: Python<'py>,
+    data: &[u8],
+    sc: usize,
+    flag_cols: Vec<usize>,
+    float_cols: Vec<usize>,
+) -> PyResult<Option<(Vec<String>, Bound<'py, numpy::PyArray1<bool>>, Bound<'py, PyArray2<f64>>)>> {
+    if data.contains(&b'"') {
+        return Ok(None);
+    }
+    let txt = match std::str::from_utf8(data) {
+        Ok(t) => t,
+        Err(_) => return Ok(None),
+    };
+    let (mut ids, mut flags, mut vals) = (Vec::new(), Vec::new(), Vec::new());
+    let mut f: Vec<&str> = Vec::new();
+    for line in txt.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() {
+            continue; // csv.reader gives [] for a blank line, which is skipped
+        }
+        f.clear();
+        f.extend(line.split(','));
+        let get = |k: usize| if k < f.len() { f[k] } else { "" }; // short rows: missing fields empty
+        ids.push(get(sc).to_string());
+        flags.push(flag_cols.iter().any(|&k| !get(k).is_empty()));
+        for &k in &float_cols {
+            let x = get(k);
+            vals.push(if x.is_empty() {
+                f64::NAN
+            } else {
+                match x.parse::<f64>() {
+                    Ok(v) => v,
+                    Err(_) => return Ok(None),
+                }
+            });
+        }
+    }
+    let n = ids.len();
+    Ok(Some((
+        ids,
+        numpy::PyArray1::from_vec(py, flags),
+        Array2::from_shape_vec((n, float_cols.len()), vals).unwrap().into_pyarray(py),
+    )))
+}
+
 #[pymodule]
 fn orbitsift_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_kepler, m)?)?;
     m.add_function(wrap_pyfunction!(py_radec, m)?)?;
+    m.add_function(wrap_pyfunction!(py_arc_state, m)?)?;
+    m.add_function(wrap_pyfunction!(py_csv_columns, m)?)?;
     Ok(())
 }

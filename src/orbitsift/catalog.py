@@ -99,17 +99,7 @@ def orphan_arrays(box, maxdt=0.6):
         with np.load(npz) as z:
             if np.array_equal(z["stamp"], stamp):
                 return {k: z[k] for k in z.files if k != "stamp"}
-    with gzip.open(path, "rt", newline="") as f:
-        rd = csv.reader(f)
-        head = next(rd, [])
-        n = len(head)
-        rows = [r if len(r) == n else (r + [""] * n)[:n] for r in rd if r]       # as DictReader: blank rows skipped
-    ix = {k: n for n, k in enumerate(head)}
-    cols = list(zip(*rows)) if rows else [()] * len(head)
-    num = lambda k: np.array([float(x) if x else np.nan for x in cols[ix[k]]], float)
-    out = dict(id=np.array(cols[ix["id"]] if rows else [], str),
-               static=np.array([bool(a or b) for a, b in zip(cols[ix["gaia"]], cols[ix["ls"]])], bool) if rows
-               else np.zeros(0, bool), **{k: num(k) for k in ORPHAN_FLOATS})
+    out = _parse_orphans(path)
     tmp = npz.with_suffix(f".{os.getpid()}.tmp.npz")
     try:                                            # best effort: the CSV stays the reference
         np.savez(tmp, stamp=stamp, **out)
@@ -117,6 +107,26 @@ def orphan_arrays(box, maxdt=0.6):
     except OSError:
         pass
     return out
+
+
+def _parse_orphans(path):
+    with gzip.open(path, "rb") as f:
+        data = f.read()
+    head, _, body = data.partition(b"\n")
+    head = next(csv.reader([head.decode()]), [])
+    ix = {k: n for n, k in enumerate(head)}
+    from . import _native
+    r = _native.lib and _native.lib.csv_columns(body, ix["id"], [ix["gaia"], ix["ls"]], [ix[k] for k in ORPHAN_FLOATS])
+    if r:
+        ids, static, num = r
+        return dict(id=np.array(ids, str), static=static, **{k: num[:, j].copy() for j, k in enumerate(ORPHAN_FLOATS)})
+    n = len(head)
+    rows = [r if len(r) == n else (r + [""] * n)[:n] for r in csv.reader(io.StringIO(body.decode(), newline="")) if r]
+    cols = list(zip(*rows)) if rows else [()] * n                    # as DictReader: blank rows skipped
+    num = lambda k: np.array([float(x) if x else np.nan for x in cols[ix[k]]], float)
+    return dict(id=np.array(cols[ix["id"]] if rows else [], str),
+                static=np.array([bool(a or b) for a, b in zip(cols[ix["gaia"]], cols[ix["ls"]])], bool) if rows
+                else np.zeros(0, bool), **{k: num(k) for k in ORPHAN_FLOATS})
 
 
 def exposures(box, margin=1.6):

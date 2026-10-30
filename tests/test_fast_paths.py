@@ -62,8 +62,14 @@ def test_orphan_arrays_equal_rows(tmp_path, monkeypatch):
             r[7] = "" if k % 7 == 0 else r[7]
             w.writerow(r if k % 50 else r[:12])              # short rows: missing fields
     rows = catalog.orphans(box)
-    for _ in range(2):                                       # parsed, then from the .npz
-        A = catalog.orphan_arrays(box)
+    from orbitsift import _native
+    lib = _native.lib
+    try:
+        _native.lib = None
+        py = catalog._parse_orphans(path)
+    finally:
+        _native.lib = lib
+    for A in (py, catalog.orphan_arrays(box), catalog.orphan_arrays(box)):   # Python, (native) parse, .npz
         assert A["id"].tolist() == [r["id"] for r in rows]
         assert A["static"].tolist() == [bool(r["gaia"] or r["ls"]) for r in rows]
         for k in catalog.ORPHAN_FLOATS:
@@ -96,5 +102,11 @@ def test_native_kernels_match_numpy():
                 lambda r: orbit.kepler(S[:, :3], S[:, 3:], jd - t0, rows=r))]
     finally:
         _native.lib = lib
+    arc = orbit.Arc(58000 + np.array([0, 1, 30.0]), [20.0, 20.01, 20.2], [-10.0, -10.01, -10.1])
+    for name, l in (("numpy", None), ("native", lib)):
+        _native.lib = l
+        out[name] += [np.r_[arc.state(q, r, vr)] for q, r, vr in ((np.array([1.5, -2.0, 30.0, -7.0]), 41.0, 0.3),
+                                                                 ([0, 0, 0, 0], 15.0, 0), (np.zeros(4), 120.0, -2.5))]
+    _native.lib = lib
     a, b = (np.concatenate([np.ravel(v) for v in out[k]]) for k in ("numpy", "native"))
     assert np.array_equal(a, b) if same_libm else np.allclose(a, b, rtol=1e-12, atol=1e-9)

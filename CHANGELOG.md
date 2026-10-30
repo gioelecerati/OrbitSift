@@ -30,10 +30,11 @@
   propagation (scipy >= 1.16 `workers`), as does `Arc.jac6`. `kepler`/`radec(rows=True)` and
   `Arc.residuals_many` propagate many states each exactly as alone. Same results bit for bit; `fit` 1.8x,
   `sample` 1.7x, `vet` 1.7x faster.
-- Optional Rust extension `orbitsift-native` (`native/`, PyO3; `pip install ./native`): `orbit.kepler`
-  and `orbit.radec` in Rust, bit-identical to the numpy code (same operations and libm calls), threaded
-  for large arrays. With it: orbit fit 2.6 -> 0.66 s, 1000 ranging samples 6.3 -> 1.6 s, vet 0.9 ->
-  0.25 s, precovery search 2.6 -> 1.3 s. Without it (default install) the numpy code runs.
+- Optional Rust extension `orbitsift-native` (`native/`, PyO3; `pip install ./native`): `orbit.kepler`,
+  `orbit.radec`, `Arc.state` and the orphan-tile CSV parser in Rust, bit-identical to the numpy code
+  (same operations and libm calls), threaded for large arrays. With it (vs this release without it):
+  orbit fit 2.6 -> 0.25 s, 1000 ranging samples 6.3 -> 0.61 s, vet 0.95 -> 0.15 s, precovery search
+  2.6 -> 0.46 s. Without it (default install) the numpy code runs.
 - `link`: seed and extension fits of many detection sets are stacked (`fit_many`, one LAPACK call per set
   through numpy's lstsq gufunc), extension candidates are fitted speculatively in batches cut at the first
   acceptance, and seed triples are pre-filtered on an occupancy grid before the exact kd-tree test. Same

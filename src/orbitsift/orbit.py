@@ -245,6 +245,8 @@ class Arc:
     def state(self, q, r, vr):
         """q = (dRA cos Dec ", dDec ", two tangential velocity components) at distance r [AU] and radial
         velocity vr [1e-3 AU/d] -> (x0, v0) at t0."""
+        if _native.lib is not None:
+            return _native.lib.arc_state(float(self.ra0), float(self.dec0), self.o0, POLE, q, float(r), float(vr))
         l = unit(self.ra0 + q[0] / 3600 / np.cos(np.radians(self.dec0)), self.dec0 + q[1] / 3600)
         b = self.o0 @ l
         x0 = self.o0 + (-b + np.sqrt(b * b - self.o0 @ self.o0 + r * r)) * l
