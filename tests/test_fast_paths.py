@@ -4,7 +4,7 @@ import gzip
 
 import numpy as np
 
-from orbitsift import catalog, orbit
+from orbitsift import catalog, link, orbit
 
 
 def tno_states(n, seed=0):
@@ -32,6 +32,18 @@ def test_residuals_many_equal_residuals():
     p = arc.to_p6(*arc.from_p6(arc.to_p6(S[0, :3], S[0, 3:])))
     states = [arc.from_p6(p + d) for d in np.random.default_rng(2).normal(0, 1e-3, (9, 6))]
     assert np.array_equal(arc.residuals_many(states), np.array([arc.residuals(*s) for s in states]))
+
+
+def test_fit_many_equals_fit():
+    rng = np.random.default_rng(4)
+    t, E, movers = link.synthetic_movers(rng, 6, 20.0, -10.0, 57000 + np.array([0, 2, 30, 60, 365, 367, 395.0]))
+    th = np.array([m[1] + rng.normal(0, 0.1 * link.AS, m[1].shape) for m in movers])
+    sets = [np.sort(rng.choice(7, 5, replace=False)) for _ in movers]
+    P, R = link.fit_many(np.array([x[s] for x, s in zip(th, sets)]), np.array([t[s] for s in sets]),
+                         np.array([E[s] for s in sets]), 1 / 60, 0.01, 0.2)
+    for x, s, p, r in zip(th, sets, P, R):
+        p1, r1, _ = link.fit(x[s], t[s], E[s], 1 / 60, 0.01, 0.2)
+        assert np.array_equal(p, p1) and r == r1
 
 
 def test_orphan_arrays_equal_rows(tmp_path, monkeypatch):

@@ -18,6 +18,10 @@
   propagation (scipy >= 1.16 `workers`), as does `Arc.jac6`. `kepler`/`radec(rows=True)` and
   `Arc.residuals_many` propagate many states each exactly as alone. Same results bit for bit; `fit` 1.8x,
   `sample` 1.7x, `vet` 1.7x faster.
+- `link`: seed and extension fits of many detection sets are stacked (`fit_many`, one LAPACK call per set
+  through numpy's lstsq gufunc), extension candidates are fitted speculatively in batches cut at the first
+  acceptance, and seed triples are pre-filtered on an occupancy grid before the exact kd-tree test. Same
+  links bit for bit; 57-night tile 12.9 -> 4.7 s, quickstart tile 3.2 -> 1.8 s.
 - `catalog.orphan_arrays`: a cached orphan tile as column arrays, parsed once and kept as an `.npz` next
   to the CSV. `precovery.search` uses it instead of per-row dicts and finds each exposure's objects by
   one sort instead of a scan of all objects per exposure (same candidates).

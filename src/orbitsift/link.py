@@ -83,6 +83,102 @@ def fit(theta, t, E, g0, sig_g=None, sig=0.2, iters=8):
     return p, float(np.sqrt((res ** 2).sum(1).mean()) / AS), np.linalg.pinv(J.T @ J)
 
 
+# Stacked fits: ``fit`` for many detection sets at once, bit for bit the same p and rms (same element-wise
+# operations in the same order, one LAPACK dgelsd per set through the gufunc behind np.linalg.lstsq).
+_DP = np.array([1e-9, 1e-9, 1e-12, 1e-12, 1e-8, 1e-12])
+_DPM = np.diag(_DP)
+_G3I, _G3M = [0, 5, 11], [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 2, 0]   # rows (of 13) with gamma, gamma + dg, gamma - dg
+try:
+    _LSQ = np.linalg._umath_linalg.lstsq
+except AttributeError:                                              # pragma: no cover (private numpy API)
+    _LSQ = None
+
+
+def _lstsq(A, b):
+    """np.linalg.lstsq(A[i], b[i], rcond=None)[0] for every i of a stack."""
+    if _LSQ is None:                                                 # pragma: no cover
+        return np.array([np.linalg.lstsq(a, y, rcond=None)[0] for a, y in zip(A, b)])
+    with np.errstate(over="ignore", divide="ignore", under="ignore", invalid="ignore"):
+        return _LSQ(A, b, np.finfo(float).eps * max(A.shape[-2:]), signature="ddd->ddid")[0]
+
+
+def _cube(g):
+    """g ** 3 element by element as numpy scalars (as ``predict`` computes it for one p)."""
+    return np.array([x ** 3 for x in g.ravel()]).reshape(g.shape)
+
+
+def _predict13(p, t, E):
+    """``predict`` at p (k, 6) and at the 12 central-difference points of ``jacobian`` -> (k, 13, n, 2)."""
+    P = np.concatenate([p[:, None], p[:, None] + _DPM, p[:, None] - _DPM], 1)          # (k, 13, 6)
+    G3 = _cube(P[:, _G3I, 4])[:, _G3M]
+    P = P[..., None]
+    t, E = t[:, None], E[:, None]
+    c = (0.5 * GM_SUN * G3)[..., None] * t ** 2
+    g, omc = P[:, :, 4], 1 - c
+    den = 1 + P[:, :, 5] * t - c - g * E[..., 2]
+    out = np.empty(den.shape + (2,))
+    out[..., 0] = (P[:, :, 0] * omc + P[:, :, 2] * t - g * E[..., 0]) / den
+    out[..., 1] = (P[:, :, 1] * omc + P[:, :, 3] * t - g * E[..., 1]) / den
+    return out
+
+
+def _predict1(p, t, E):
+    """``predict`` for k parameter sets at once -> (k, n, 2)."""
+    a, b, ad, bd, g, gd = (p[:, k:k + 1] for k in range(6))
+    c = (0.5 * GM_SUN * _cube(p[:, 4]))[:, None] * t ** 2
+    den = 1 + gd * t - c - g * E[..., 2]
+    return np.stack([(a * (1 - c) + ad * t - g * E[..., 0]) / den, (b * (1 - c) + bd * t - g * E[..., 1]) / den], -1)
+
+
+def fit_many(theta, t, E, g0, sig_g=None, sig=0.2, iters=8):
+    """``fit`` for k sets of n detections at once: theta (k, n, 2), t (k, n), E (k, n, 3) -> p (k, 6),
+    rms (k,) ["], identical to fitting each set alone (H^-1 is not computed)."""
+    k, n = t.shape
+    u = theta * (1 - g0 * E[..., 2:]) + g0 * E[..., :2]
+    x = _lstsq(np.stack([np.ones_like(t), t], -1), u)
+    p = np.stack([x[:, 0, 0], x[:, 0, 1], x[:, 1, 0], x[:, 1, 1], np.full(k, g0), np.zeros(k)], 1)
+    s = sig * AS
+    pg = 0.0 if sig_g is None else s / sig_g
+    pd = s / (g0 * np.sqrt(2 * GM_SUN * g0) / 2)
+    J = np.zeros((k, 2 * n + 2, 6))
+    J[:, 2 * n, 4], J[:, 2 * n + 1, 5] = pg, pd
+    r = np.empty((k, 2 * n + 2, 1))
+    for _ in range(iters):
+        pr = _predict13(p, t, E)
+        r[:, :2 * n, 0] = (theta - pr[:, 0]).reshape(k, 2 * n)
+        r[:, 2 * n, 0], r[:, 2 * n + 1, 0] = pg * (g0 - p[:, 4]), -pd * p[:, 5]
+        J[:, :2 * n] = ((pr[:, 1:7] - pr[:, 7:13]) / (2 * _DP)[None, :, None, None]).reshape(k, 6, 2 * n).transpose(0, 2, 1)
+        p = p + _lstsq(J, r)[..., 0]
+    res = theta - _predict1(p, t, E)
+    return p, np.sqrt((res ** 2).sum(2).mean(1)) / AS
+
+
+def _occupancy(pts, cell):
+    """Grid of ``cell``-sized squares (origin = min of pts) marking every square next to (3 x 3) one holding a
+    point: anything within ``cell`` of a point lies in a marked square."""
+    if not len(pts):
+        return None
+    o = pts.min(0)
+    ij = ((pts - o) / cell).astype(int) + 1
+    G = np.zeros(tuple(ij.max(0) + 2), bool)
+    for a in (-1, 0, 1):
+        for b in (-1, 0, 1):
+            G[ij[:, 0] + a, ij[:, 1] + b] = True
+    return o, G
+
+
+def _maybe_near(grid, Q, cell):
+    """False where no point of ``_occupancy`` can lie within ``cell`` of Q (a cheap exact pre-filter)."""
+    if grid is None:
+        return np.zeros(len(Q), bool)
+    o, G = grid
+    ij = np.floor((Q - o) / cell) + 1
+    ok = (ij >= 0).all(1) & (ij[:, 0] < G.shape[0]) & (ij[:, 1] < G.shape[1])
+    out = np.zeros(len(Q), bool)
+    out[ok] = G[ij[ok, 0].astype(int), ij[ok, 1].astype(int)]
+    return out
+
+
 def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin=4, rms_max=None, mag=None,
          dmag=1.0, dtmax=40.0, rcap=600.0):
     """All sets of detections on >= nmin distinct nights that fit one bound orbit at 1/gamma in [1/gmax, 1/gmin].
@@ -103,39 +199,72 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
     ttree = {n: cKDTree(theta[by[n]]) for n in nights}
     w = E[:, :2] - theta * E[:, 2:]                     # u = theta + gamma * w   (exact)
     tol = 4 * sig * AS + dgam / 2 * 2.0                 # seed tolerance: astrometry + gamma grid mismatch (|dE| <= 2 AU)
+    cell = tol * 1.001
     gsig = (gmax - gmin) / 2
 
     def ok_g(g):
         return gmin * 0.9 <= g <= gmax * 1.1
 
-    def fitset(ss, g):
-        ss = list(ss)
-        return fit(theta[ss], t[ss], E[ss], g, gsig, sig)
+    def fitsets(sets, g):
+        """``fit`` of many index lists (any sizes) -> [(p, rms)] in input order, stacked by size."""
+        out = [None] * len(sets)
+        bylen = {}
+        for q, ss in enumerate(sets):
+            bylen.setdefault(len(ss), []).append(q)
+        for qs in bylen.values():
+            ix = np.array([sets[q] for q in qs])
+            p, rms = fit_many(theta[ix], t[ix], E[ix], g, gsig, sig)
+            for z, q in enumerate(qs):
+                out[q] = (p[z], float(rms[z]))
+        return out
 
     def extend(ss, p):
+        """Night by night (nearest in time first), add the first of the 10 detections nearest to the
+        prediction (within rcap) that keeps the fit good. Candidates are fitted in stacks of ``budget``
+        tries across nights, cut at the first acceptance (the orbit, and so later predictions, change
+        there); the result is the same as trying them one at a time."""
         ss = set(ss)
         have = set(night[list(ss)])
         tc = t[list(ss)].mean()
-        for n in sorted((n for n in nights if n not in have), key=lambda n: abs(tn[n] - tc)):
-            ix = by[n]
-            pr = predict(p, np.array([tn[n]]), E[ix[:1]])[0]
-            # ponytail: fixed radius, the refit decides; the validated runs used this (a covariance-based
-            # radius was always above the cap)
-            cand = ix[ttree[n].query_ball_point(pr, rcap * AS)]
-            if mag is not None:
-                cand = cand[np.abs(mag[cand] - np.median(mag[list(ss)])) < dmag]
-            for k in cand[np.argsort(np.linalg.norm(theta[cand] - pr, axis=1))][:10]:
-                p2, rms2, _ = fitset(ss | {k}, p[4])
+        todo = sorted((n for n in nights if n not in have), key=lambda n: abs(tn[n] - tc))
+        # ponytail: budget 40 first (most seeds are chance: nothing accepted), 1 after an acceptance (real
+        # movers accept night after night), x4 after a stack with none; tuned on dense survey tiles, not per tile
+        cands, pos, off, budget = {}, 0, 0, 40
+        while pos < len(todo):
+            tries, z, o = [], pos, off
+            while z < len(todo) and len(tries) < budget:
+                if z not in cands:
+                    zz = range(z, min(z + max(1, budget // 4), len(todo)))
+                    pr = predict(p, np.array([tn[todo[y]] for y in zz]), E[[by[todo[y]][0] for y in zz]])
+                    med = np.median(mag[list(ss)]) if mag is not None else None
+                    for y, q in zip(zz, pr):
+                        ix = by[todo[y]]
+                        # ponytail: fixed radius, the refit decides; the validated runs used this (a
+                        # covariance-based radius was always above the cap)
+                        c = ix[ttree[todo[y]].query_ball_point(q, rcap * AS)]
+                        if mag is not None:
+                            c = c[np.abs(mag[c] - med) < dmag]
+                        cands[y] = c[np.argsort(np.linalg.norm(theta[c] - q, axis=1))][:10]
+                c = cands[z][o:o + budget - len(tries)]
+                tries += [(z, k) for k in c]
+                z, o = (z + 1, 0) if o + len(c) >= len(cands[z]) else (z, o + len(c))
+            if not tries:
+                break
+            for (zh, k), (p2, rms2) in zip(tries, fitsets([list(ss | {k}) for _, k in tries], p[4])):
                 if rms2 <= rms_max and ok_g(p2[4]):
                     ss.add(k)
                     p = p2
+                    cands, pos, off, budget = {}, zh + 1, 0, 1
                     break
+            else:
+                pos, off, budget = z, o, budget * 4
         return tuple(sorted(ss)), p
 
     found, tried = {}, set()
     for g in np.arange(gmin + dgam / 2, gmax + dgam / 2, dgam):
         u = theta + g * w
         trees = {n: cKDTree(u[by[n]]) for n in nights}
+        grids = {n: _occupancy(u[by[n]], cell) for n in nights}
         gh = min(g + dgam / 2, gmax)
         vmax = gh * np.sqrt(2 * GM_SUN * gh)            # escape speed / distance [rad/day]
         for ia, A in enumerate(nights):
@@ -154,12 +283,15 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
                 hits = []
                 for C in mids:
                     f = (tn[C] - t[i]) / (t[j] - t[i])
-                    lst = trees[C].query_ball_point(u[i] + f[:, None] * (u[j] - u[i]), tol)
-                    cnt = np.array([len(x) for x in lst])
+                    Q = u[i] + f[:, None] * (u[j] - u[i])
+                    cnt = np.zeros(len(Q), int)
+                    near = np.flatnonzero(_maybe_near(grids[C], Q, cell))            # exact test on these only
+                    if len(near):
+                        cnt[near] = trees[C].query_ball_point(Q[near], tol, return_length=True)
                     if not cnt.sum():
                         continue
                     s_ = np.repeat(np.arange(len(i)), cnt)
-                    k = by[C][np.concatenate([x for x in lst if x]).astype(int)]
+                    k = by[C][np.concatenate(trees[C].query_ball_point(Q[cnt > 0], tol)).astype(int)]
                     fs = f[s_][:, None]
                     R0 = theta[k] - theta[i[s_]] - fs * (theta[j[s_]] - theta[i[s_]])
                     R1 = w[k] - w[i[s_]] - fs * (w[j[s_]] - w[i[s_]])
@@ -176,24 +308,32 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
                     continue
                 S = np.concatenate([h[0] for h in hits])
                 Kk = np.concatenate([h[1] for h in hits])
+                seeds = []
                 for q in cand:
                     sset = tuple(sorted({i[q], j[q], *Kk[S == q]}))
-                    if sset in tried:
-                        continue
-                    tried.add(sset)
-                    p, rms, _ = fitset(sset, g)
-                    if rms > rms_max:                      # one wrong hit: refit without the worst point
-                        sl = list(sset)
-                        r = np.linalg.norm(theta[sl] - predict(p, t[sl], E[sl]), axis=1)
-                        sset = tuple(x for x, rr in zip(sl, r) if rr < r.max())
-                        p, rms, _ = fitset(sset, g)
+                    if sset not in tried:
+                        tried.add(sset)
+                        seeds.append(sset)
+                if not seeds:
+                    continue
+                fits = fitsets([list(s) for s in seeds], g)
+                # one wrong hit: refit without the worst point (a seed of nseed points cannot recover)
+                redo = [z for z, (s, (p, rms)) in enumerate(zip(seeds, fits)) if rms > rms_max and len(s) > nseed]
+                drop = []
+                for z in redo:
+                    sl = list(seeds[z])
+                    r = np.linalg.norm(theta[sl] - predict(fits[z][0], t[sl], E[sl]), axis=1)
+                    drop.append(tuple(x for x, rr in zip(sl, r) if rr < r.max()))
+                for z, s, f2 in zip(redo, drop, fitsets([list(s) for s in drop], g)):
+                    seeds[z], fits[z] = s, f2
+                for sset, (p, rms) in zip(seeds, fits):
                     if rms > rms_max or len(set(night[list(sset)])) < nseed or not ok_g(p[4]):
                         continue
                     if dtmax:
                         sset, p = extend(sset, p)
                         if len(set(night[list(sset)])) < nmin:
                             continue
-                        p, rms, _ = fitset(sset, p[4])
+                        p, rms = fitsets([list(sset)], p[4])[0]
                     found[sset] = (p, rms)
     out = []
     for s_ in sorted(found, key=lambda s_: (-len(s_), found[s_][1])):
