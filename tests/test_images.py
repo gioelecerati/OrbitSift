@@ -11,6 +11,7 @@ from orbitsift import images, net, orbit
 @pytest.fixture(autouse=True)
 def cache(tmp_path, monkeypatch):
     monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path))
+    images._gaia_bulk.clear()
 
 
 def fake_sia(n_rows, calls):
@@ -32,3 +33,50 @@ def test_archive_hdus_not_truncated(monkeypatch):
     rows = images.archive_hdus(18.5, -7.5, 0.6)
     assert len(rows) == 8521 and calls == [5000, 100000]
     assert images.archive_hdus(18.5, -7.5, 0.6) == rows and len(calls) == 2         # cached
+
+
+def test_ccd_targets_parallel_same_as_serial(monkeypatch):
+    t0 = 2458000.5
+    s = orbit.state_from_elements(40.0, 0.1, 8.0, 10.0, 20.0, 30.0, t0)
+    S = s + np.random.default_rng(0).normal(0, 1e-7, (50, 6)) * np.r_[np.ones(3), np.full(3, 1e-3)]
+
+    def fetch(url, data=None, headers=None, timeout=None, retries=None):
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        ra, dec = (float(x) for x in q["POS"][0].split(","))
+        rng = np.random.default_rng(int(abs(ra * 1e4 + dec)))
+        rows = [dict(archive_filename=f"/a/c4d_{e:03d}_ooi_r_v1.fits.fz", hdu_idx=h, file_dateobs=f"2017-09-{1 + e % 28:02d}T05:00:00",
+                     ra_center=ra + rng.uniform(-0.2, 0.2), dec_center=dec + rng.uniform(-0.2, 0.2), file_release_date="2018-01-01")
+                for e in range(30) for h in range(10)]
+        return json.dumps([{"RESULTS": {}}] + rows).encode()
+    monkeypatch.setattr(net, "fetch", fetch)
+    one = images.ccd_targets(S, t0, 57990.0, 58030.0, today="2020-01-01", workers=1)
+    for p in (images.config.cache_dir() / "archive").glob("*.json"):
+        p.unlink()
+    four = images.ccd_targets(S, t0, 57990.0, 58030.0, today="2020-01-01", workers=4)
+    assert one and one == four
+
+
+def test_gaia_prefetch_cuts_the_same_rows(monkeypatch):
+    rng = np.random.default_rng(2)
+    stars = np.c_[30 + rng.uniform(-0.3, 0.3, 4000), -20 + rng.uniform(-0.3, 0.3, 4000), rng.uniform(15, 21, 4000)]
+    head = images.GAIA_COLS.replace(" ", "")
+
+    def fetch(url, data=None, headers=None, timeout=None, retries=None):
+        q = urllib.parse.parse_qs(data.decode())["QUERY"][0]
+        circles = [tuple(map(float, c)) for c in re.findall(r"CIRCLE\('ICRS', ([^,]+), ([^,]+), ([^)]+)\)", q)]
+        keep = [s for s in stars if s[2] < 20.5 and any(images._sep(s[0], s[1], a, d) <= r for a, d, r in circles)]
+        return ("\n".join([head] + [f"{a!r},{d!r},1.0,2.0,{g!r}" for a, d, g in np.array(keep).tolist()]) + "\n").encode()
+    monkeypatch.setattr(net, "fetch", fetch)
+    centres = [(30.0, -20.0), (30.1, -19.9)]
+    direct = [images.gaia_stars(a + 0.004, d - 0.003) for a, d in centres]
+    for p in (images.config.cache_dir() / "gaia").glob("*.csv"):
+        p.unlink()
+    calls = []
+    monkeypatch.setattr(net, "fetch", lambda *a, **k: calls.append(1) or fetch(*a, **k))
+    images.gaia_prefetch(centres)
+    bulk = [images.gaia_stars(a + 0.004, d - 0.003) for a, d in centres]
+    assert len(calls) == 1
+    for x, y in zip(direct, bulk):
+        assert len(x["ra"]) > 50
+        o, p = np.lexsort((x["dec"], x["ra"])), np.lexsort((y["dec"], y["ra"]))
+        assert all(np.array_equal(x[k][o], y[k][p]) for k in x)

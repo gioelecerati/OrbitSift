@@ -10,6 +10,7 @@ import io
 import json
 import os
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -125,15 +126,57 @@ def open_ccd(path):
     return h0, h1, d, TPV(h1), mid
 
 
+GAIA_COLS = "ra, dec, pmra, pmdec, phot_g_mean_mag"
+_gaia_bulk = []                 # (ra, dec, radius, gmax, header, rows, row ra, row dec) from gaia_prefetch
+
+
+def _sep(a, d, a0, d0):
+    """Angular separation [deg]."""
+    a, d, a0, d0 = (np.radians(x) for x in (a, d, a0, d0))
+    return np.degrees(np.arccos(np.clip(np.sin(d) * np.sin(d0) + np.cos(d) * np.cos(d0) * np.cos(a - a0), -1, 1)))
+
+
+def _gaia_query(where, gmax):
+    q = f"SELECT {GAIA_COLS} FROM gaiadr3.gaia_source WHERE ({where}) AND phot_g_mean_mag < {gmax}"
+    data = urllib.parse.urlencode(dict(REQUEST="doQuery", LANG="ADQL", FORMAT="csv", QUERY=q)).encode()
+    return net.fetch(GAIA_TAP, data, timeout=600).decode()
+
+
+def _circle(ra, dec, radius):
+    return f"1 = CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', {ra}, {dec}, {radius}))"
+
+
+def gaia_prefetch(centres, radius=0.09, gmax=20.5, per_query=40):
+    """Fetch Gaia DR3 stars for many CCDs in a few TAP queries (``per_query`` circles each, instead of one
+    ~1 min query per CCD). centres: [(ra, dec)] of the planned ``gaia_stars`` calls; a later
+    ``gaia_stars(ra, dec, r)`` whose circle lies inside one of these is cut from the bulk rows and cached
+    as usual. ``radius`` must exceed 0.07 deg by the centre error. Held in memory for this process."""
+    todo = [(float(a), float(d)) for a, d in centres]
+    for k in range(0, len(todo), per_query):
+        ch = todo[k:k + per_query]
+        txt = _gaia_query(" OR ".join(_circle(a, d, radius) for a, d in ch), gmax)
+        lines = [x for x in txt.splitlines() if x]
+        rows = list(csv.reader(lines[1:]))
+        ra = np.array([float(r[0]) for r in rows])
+        de = np.array([float(r[1]) for r in rows])
+        for a, d in ch:
+            _gaia_bulk.append((a, d, radius, gmax, lines[0], lines[1:], ra, de))
+
+
 def gaia_stars(ra, dec, radius=0.07, gmax=20.5):
     """Gaia DR3 stars (ra, dec, pmra, pmdec, phot_g_mean_mag) within radius deg; cached."""
     path = config.cache_dir() / "gaia" / f"{ra:.4f}_{dec:.4f}_{radius:g}.csv"
     if not path.exists():
-        q = (f"SELECT ra, dec, pmra, pmdec, phot_g_mean_mag FROM gaiadr3.gaia_source WHERE "
-             f"1 = CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', {ra}, {dec}, {radius})) AND phot_g_mean_mag < {gmax}")
-        data = urllib.parse.urlencode(dict(REQUEST="doQuery", LANG="ADQL", FORMAT="csv", QUERY=q)).encode()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(net.fetch(GAIA_TAP, data, timeout=300))
+        bulk = next((b for b in _gaia_bulk if b[3] == gmax and _sep(ra, dec, b[0], b[1]) + radius <= b[2]), None)
+        if bulk:                                    # same rows as the direct query (row order aside)
+            m = np.flatnonzero(_sep(bulk[6], bulk[7], ra, dec) <= radius)
+            txt = "\n".join([bulk[4]] + [bulk[5][i] for i in m]) + "\n"
+        else:
+            txt = _gaia_query(_circle(ra, dec, radius), gmax)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(txt)
+        os.replace(tmp, path)
     rows = list(csv.DictReader(io.StringIO(path.read_text())))
     f = lambda k: np.array([float(r[k]) if r[k] else np.nan for r in rows])
     return dict(ra=f("ra"), dec=f("dec"), pmra=f("pmra"), pmdec=f("pmdec"), g=f("phot_g_mean_mag"))
@@ -275,23 +318,27 @@ def measure(path, pred_fn):
     return out, (im, (px, py), (float(pf[1]), float(pf[2])))
 
 
-def ccd_targets(samples, t0, start_mjd, end_mjd, max_ext=13.0, site="W84", today=None):
+def ccd_targets(samples, t0, start_mjd, end_mjd, max_ext=13.0, site="W84", today=None, workers=None):
     """Archive CCDs that contain the predicted position on dates when the orbit cloud is tight
     (95% extent < 2 x max_ext arcsec). Only CCDs public by ``today`` (ISO date; default: now).
-    Archive queries every >= 6 days along the track, 0.6 deg radius."""
+    Archive queries every >= 6 days along the track, 0.6 deg radius, ``workers`` at a time (default: the
+    net max_concurrent setting)."""
     today = today or str(np.datetime64("today"))
     mj = np.arange(start_mjd, end_mjd, 1.0) + 0.25
     RA, DE = predict(samples[:300], t0, mj, site)
     tight = [k for k in range(len(mj)) if extent(RA[:, k], DE[:, k])[0] < 2 * max_ext]
-    hdus, last = {}, -99.0
+    ks, last = [], -99.0
     for k in tight:
-        if mj[k] - last < 6:
-            continue
-        last = mj[k]
-        for x in archive_hdus(float(RA[0, k]), float(DE[0, k]), 0.6):
-            tm = mjd_of(x["file_dateobs"])
-            if abs(tm - mj[k]) <= 3.5 and x.get("file_release_date", "9999")[:10] <= today:
-                hdus[(x["archive_filename"], x["hdu_idx"])] = dict(x, mjd_arch=tm)
+        if mj[k] - last >= 6:
+            ks.append(k)
+            last = mj[k]
+    hdus = {}
+    with ThreadPoolExecutor(workers or int(net.settings["max_concurrent"])) as P:     # net keeps the host limits
+        for k, recs in zip(ks, P.map(lambda k: archive_hdus(float(RA[0, k]), float(DE[0, k]), 0.6), ks)):
+            for x in recs:
+                tm = mjd_of(x["file_dateobs"])
+                if abs(tm - mj[k]) <= 3.5 and x.get("file_release_date", "9999")[:10] <= today:
+                    hdus[(x["archive_filename"], x["hdu_idx"])] = dict(x, mjd_arch=tm)
     L = list(hdus.values())
     if not L:
         return []

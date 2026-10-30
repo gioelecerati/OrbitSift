@@ -168,6 +168,9 @@ def cmd_forced(a, cfg):
     T = images.ccd_targets(S, o.t0, Time(start).mjd, Time(end).mjd, a.max_ext or f["max_ext"], cfg["site"])
     print(f"{len(T)} public DECam CCDs contain the prediction")
     ddir = Path(a.download_dir) if a.download_dir else config.cache_dir() / "ccd"
+    if T:                                              # Gaia stars of every CCD in a few bulk queries
+        RA, DE = orbit.predict(S[:1], o.t0, np.array([h["mjd_arch"] for h in T]), cfg["site"])
+        images.gaia_prefetch(list(zip(RA[0], DE[0])))
     R, stamps = [], []
     for h in T:
         p = images.retrieve(h, ddir)

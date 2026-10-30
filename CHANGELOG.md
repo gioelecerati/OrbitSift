@@ -13,6 +13,9 @@
 
 - `benchmarks/run.py`: offline benchmark on cached NSC DR2 data (quickstart tile, 2014 QX441) that also
   checks every output bit for bit against golden files.
+- `images.ccd_targets`: archive queries run in parallel (up to the `net` per-host limit; `workers`).
+- `images.gaia_prefetch` (used by `forced`): Gaia stars for all CCDs in a few bulk TAP queries (40
+  circles each) instead of one ~1 min query per CCD; `gaia_stars` cuts each CCD's circle from them.
 
 ## 0.1.0 (unreleased)
 
