@@ -354,6 +354,8 @@ def ccd_targets(samples, t0, start_mjd, end_mjd, max_ext=13.0, site="W84", today
         for (m, ra, dec), recs in zip(Q, P.map(lambda q: archive_hdus(q[1], q[2], 0.6), Q)):
             for x in recs:
                 tm = mjd_of(x["file_dateobs"])
+                if x.get("ra_center") is None or x.get("dec_center") is None:      # some archive rows have no centre
+                    continue
                 if abs(tm - m) <= 3.5 and x.get("file_release_date", "9999")[:10] <= today:
                     hdus[(x["archive_filename"], x["hdu_idx"])] = dict(x, mjd_arch=tm)
     L = list(hdus.values())
