@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- `dynamics.planets` takes the Sun and giant planets from JPL DE440s (via jplephem, downloaded once into
+  the astropy cache) instead of astropy's offline 'builtin' ephemeris, whose velocities are off by
+  0.1-0.4%: enough to shift Neptune's osculating a by up to 0.03 AU and change Trojan libration
+  amplitudes by up to a factor of two. Libration centres and amplitudes from earlier versions are superseded.
+  New dependency: jplephem.
+
 ### Added
 
 - Machine interface on every command (human output unchanged): `--json` prints one JSON document

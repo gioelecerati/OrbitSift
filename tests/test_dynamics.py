@@ -33,3 +33,11 @@ def test_known_trojan_2005_tn53():
 def test_non_trojan_is_not_l4():
     R = dynamics.libration(EPOCH, [orbit.state_from_elements(44.0, 0.05, 2.0, 0.0, 0.0, 0.0, EPOCH)], kyr=5, rtol=1e-9)
     assert R["clones"][0]["cls"] == "escaped"
+
+
+def test_planet_velocities_match_positions():
+    X1, _ = dynamics.planets(EPOCH - 0.5)
+    X2, _ = dynamics.planets(EPOCH + 0.5)
+    _, W = dynamics.planets(EPOCH)
+    err = np.linalg.norm((X2 - X1) - W, axis=1) / np.linalg.norm(W, axis=1)
+    assert err[1:].max() < 1e-5             # astropy 'builtin' gives 1e-3..4e-3 here

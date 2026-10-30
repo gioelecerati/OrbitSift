@@ -59,7 +59,8 @@ Every number here comes from runs that can be repeated with this package and pub
   (only hyperbolic orbits fit them); synthetic injections at 300-1500 AU were recovered 592 of 593 to
   V = 23.5.
 - **Neptune Trojans:** the known L4 Trojans 2005 TN53, 2001 QR322 and 2006 RJ103 librate in 21 of 21
-  clones over 100 kyr, centres 59.7 / 70.1 / 61.9 deg (`examples/trojan_libration.py --all`).
+  clones over 100 kyr, centres 59.1 / 67.0 / 60.4 deg, amplitudes 9.5 / 31.0 / 6.6 deg
+  (`examples/trojan_libration.py --all`; planets from JPL DE440s).
 - **Offline tests** (`pytest`): orbit round trips at 30-150 AU, injected TNOs found by the linker,
   chance links rejected, ADES format, the machine interface on cached real data.
   `pytest -m network` checks a 2011 MV11 fit against JPL.

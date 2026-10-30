@@ -1,7 +1,10 @@
 """N-body integration of test particles under the Sun and the four giant planets, and the
 Neptune-Trojan (1:1 resonance) libration test.
 
-Planet states at the start epoch come from astropy's built-in ephemeris (offline). Integration: scipy
+Planet states at the start epoch come from JPL DE440s through astropy and jplephem (the kernel, ~32 MB, is
+downloaded once into the astropy cache). Astropy's offline 'builtin' ephemeris is not used: its velocities are
+off by 0.1-0.4%, enough to shift Neptune's osculating a by up to 0.03 AU and halve a Trojan's libration
+amplitude. Integration: scipy
 DOP853 in the ecliptic J2000 frame centred on the barycentre of the 5 massive bodies (the inner planets'
 mass is added to the Sun). Libration angle: lambda_rel = mean longitude of the particle minus Neptune's
 (heliocentric osculating elements), sampled every ``dt_out`` years.
@@ -20,13 +23,14 @@ L5_RANGE = (240.0, 340.0)
 ESCAPE_DA = 1.5                 # AU: |a - a_Neptune| above this at any sample = left the 1:1 resonance
 
 
-def planets(t0):
+def planets(t0, ephemeris="de440s"):
     """Ecliptic barycentric positions and velocities (5, 3) of Sun + giants at t0 (JD TDB)."""
-    from astropy.coordinates import get_body_barycentric_posvel
+    from astropy.coordinates import get_body_barycentric_posvel, solar_system_ephemeris
     from astropy.time import Time
     X, W = [], []
     for b in BODIES:
-        p, w = get_body_barycentric_posvel(b, Time(t0, format="jd", scale="tdb"))
+        with solar_system_ephemeris.set(ephemeris):
+            p, w = get_body_barycentric_posvel(b, Time(t0, format="jd", scale="tdb"))
         X.append(ECL @ p.xyz.to("au").value)
         W.append(ECL @ w.xyz.to("au/d").value)
     X, W = np.array(X), np.array(W)
