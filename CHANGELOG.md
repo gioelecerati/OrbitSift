@@ -18,6 +18,9 @@
   propagation (scipy >= 1.16 `workers`), as does `Arc.jac6`. `kepler`/`radec(rows=True)` and
   `Arc.residuals_many` propagate many states each exactly as alone. Same results bit for bit; `fit` 1.8x,
   `sample` 1.7x, `vet` 1.7x faster.
+- `catalog.orphan_arrays`: a cached orphan tile as column arrays, parsed once and kept as an `.npz` next
+  to the CSV. `precovery.search` uses it instead of per-row dicts and finds each exposure's objects by
+  one sort instead of a scan of all objects per exposure (same candidates).
 - `images.ccd_targets`: archive queries run in parallel (up to the `net` per-host limit; `workers`).
 - `images.gaia_prefetch` (used by `forced`): Gaia stars for all CCDs in a few bulk TAP queries (40
   circles each) instead of one ~1 min query per CCD; `gaia_stars` cuts each CCD's circle from them.

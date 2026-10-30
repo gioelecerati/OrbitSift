@@ -83,19 +83,20 @@ def search(arc, samples, mags, site="W84", min_p=0.02, radius=5.0, link_radius=4
     todo = sorted(want.values(), key=lambda x: -x[1])
     if len(todo) > max_tiles:
         log(f"cloud touches {len(todo)} tiles; searching the {max_tiles} with the most expected detections (--max-tiles)")
-    rows = {}
-    for t, _ in todo[:max_tiles]:
-        for r in catalog.orphans(t["box"]):
-            rows[r["id"]] = r
-    keep = [r for r in catalog.clean(rows.values()) if not (r["gaia"] or r["ls"])]
-    f = lambda r, k: float(r[k]) if r[k] else np.nan
-    om = np.array([f(r, "mjd") for r in keep])
-    ora = np.array([f(r, "ra") for r in keep]) % 360
-    ode = np.array([f(r, "dec") for r in keep])
+    parts = [catalog.orphan_arrays(t["box"]) for t, _ in todo[:max_tiles]]
+    O = {k: np.concatenate([q[k] for q in parts]) for k in parts[0]} if parts else \
+        dict(id=np.zeros(0, str), static=np.zeros(0, bool), **{k: np.zeros(0) for k in catalog.ORPHAN_FLOATS})
+    ix = np.fromiter(dict(zip(O["id"].tolist(), range(len(O["id"])))).values(), int)   # dict by id: first seen, last values
+    ix = ix[(0.7 <= O["fwhm"][ix]) & (O["fwhm"][ix] <= 3.0) & (O["flags"][ix] < 4) & ~O["static"][ix]]   # = catalog.clean
+    keep = {k: v[ix] for k, v in O.items()}
+    om, ora, ode = keep["mjd"], keep["ra"] % 360, keep["dec"]
     exm = ex["mjd"][cov["ix"]]
+    so = np.argsort(om, kind="stable")
+    oms = om[so]
     cands = []
     for k in sel:
-        j = np.flatnonzero(np.abs(om - exm[k]) < 0.003)        # objects whose (start) time is this exposure's
+        w = so[np.searchsorted(oms, exm[k] - 0.004):np.searchsorted(oms, exm[k] + 0.004, "right")]
+        j = np.sort(w[np.abs(om[w] - exm[k]) < 0.003])          # objects whose (start) time is this exposure's
         if not len(j):
             continue
         U = unit(cov["RA"][:, k], cov["DE"][:, k])
@@ -104,14 +105,15 @@ def search(arc, samples, mags, site="W84", min_p=0.02, radius=5.0, link_radius=4
         sp, _ = tr.query(U[ii], k=2)
         lim = np.maximum(radius, 2 * np.degrees(sp[:, 1]) * 3600 + 2)
         band = str(ex["filt"][cov["ix"][k]])
+        mcol = keep[catalog.MAG_COLUMNS.get(band, "rmag")]
         for jj, d1, i1, l1 in zip(j, np.degrees(dd) * 3600, ii, lim):
-            m = f(keep[jj], catalog.MAG_COLUMNS.get(band, "rmag"))
+            m = float(mcol[jj])
             if d1 > l1 or not abs(m - mag_in(mags, band)) < 1.0:
                 continue
-            cands.append(dict(id=keep[jj]["id"], k=int(k), exposure=str(ex["name"][cov["ix"][k]]), mid=float(cov["mid"][k]),
+            cands.append(dict(id=str(keep["id"][jj]), k=int(k), exposure=str(ex["name"][cov["ix"][k]]), mid=float(cov["mid"][k]),
                               ra=float(ora[jj]), dec=float(ode[jj]), mag=m, band=band, dist=float(d1), sample=int(i1),
                               p=float(p[k])))
-    log(f"single-night objects in the searched tiles: {len(keep)}, inside the cloud: {len(cands)}")
+    log(f"single-night objects in the searched tiles: {len(om)}, inside the cloud: {len(cands)}")
     byk = {}
     for c in cands:
         byk.setdefault(c["k"], []).append(c)

@@ -1,7 +1,10 @@
 """The batched / array code paths give the same bits as the one-at-a-time code they replace."""
+import csv
+import gzip
+
 import numpy as np
 
-from orbitsift import orbit
+from orbitsift import catalog, orbit
 
 
 def tno_states(n, seed=0):
@@ -29,3 +32,28 @@ def test_residuals_many_equal_residuals():
     p = arc.to_p6(*arc.from_p6(arc.to_p6(S[0, :3], S[0, 3:])))
     states = [arc.from_p6(p + d) for d in np.random.default_rng(2).normal(0, 1e-3, (9, 6))]
     assert np.array_equal(arc.residuals_many(states), np.array([arc.residuals(*s) for s in states]))
+
+
+def test_orphan_arrays_equal_rows(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path))
+    box = (10.0, 11.0, -5.0, -4.0)
+    head = ["id", "ra", "dec", "mjd", "deltamjd", "ndet", "gmag", "rmag", "imag", "zmag", "ymag", "vrmag", "class_star",
+            "fwhm", "flags", "gaia", "ls"]
+    rng = np.random.default_rng(5)
+    path = tmp_path / "nsc" / f"orphans_{catalog._tag(box)}_0.6.csv.gz"
+    path.parent.mkdir()
+    with gzip.open(path, "wt", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(head)
+        for k in range(300):
+            r = [f"o{k}"] + [repr(float(x)) for x in rng.uniform(0, 30, 14)] + [rng.choice(["", "123"]), rng.choice(["", "9"])]
+            r[7] = "" if k % 7 == 0 else r[7]
+            w.writerow(r if k % 50 else r[:12])              # short rows: missing fields
+    rows = catalog.orphans(box)
+    for _ in range(2):                                       # parsed, then from the .npz
+        A = catalog.orphan_arrays(box)
+        assert A["id"].tolist() == [r["id"] for r in rows]
+        assert A["static"].tolist() == [bool(r["gaia"] or r["ls"]) for r in rows]
+        for k in catalog.ORPHAN_FLOATS:
+            ref = np.array([float(r[k]) if r[k] else np.nan for r in rows])
+            assert np.array_equal(A[k], ref, equal_nan=True), k

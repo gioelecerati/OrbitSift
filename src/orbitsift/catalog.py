@@ -80,6 +80,45 @@ def orphans(box, maxdt=0.6):
     return cached(f"orphans_{_tag(box)}_{maxdt:g}", q)
 
 
+ORPHAN_FLOATS = ("ra", "dec", "mjd", "deltamjd", "ndet", "gmag", "rmag", "imag", "zmag", "ymag", "vrmag", "class_star",
+                 "fwhm", "flags")
+
+
+def orphan_arrays(box, maxdt=0.6):
+    """``orphans`` as columns: dict(id (str array), static (bool: Gaia or Legacy Survey counterpart), and
+    the ORPHAN_FLOATS as float64, nan where empty), in row order. The parsed columns are kept as an .npz
+    next to the cached CSV (re-made if the CSV changes), so a tile is parsed once."""
+    name = f"orphans_{_tag(box)}_{maxdt:g}"
+    path = config.cache_dir() / "nsc" / f"{name}.csv.gz"
+    if not path.exists():
+        orphans(box, maxdt)
+    st = path.stat()
+    stamp = np.array([st.st_size, st.st_mtime_ns], np.int64)
+    npz = path.with_name(f"{name}.npz")
+    if npz.exists():
+        with np.load(npz) as z:
+            if np.array_equal(z["stamp"], stamp):
+                return {k: z[k] for k in z.files if k != "stamp"}
+    with gzip.open(path, "rt", newline="") as f:
+        rd = csv.reader(f)
+        head = next(rd, [])
+        n = len(head)
+        rows = [r if len(r) == n else (r + [""] * n)[:n] for r in rd if r]       # as DictReader: blank rows skipped
+    ix = {k: n for n, k in enumerate(head)}
+    cols = list(zip(*rows)) if rows else [()] * len(head)
+    num = lambda k: np.array([float(x) if x else np.nan for x in cols[ix[k]]], float)
+    out = dict(id=np.array(cols[ix["id"]] if rows else [], str),
+               static=np.array([bool(a or b) for a, b in zip(cols[ix["gaia"]], cols[ix["ls"]])], bool) if rows
+               else np.zeros(0, bool), **{k: num(k) for k in ORPHAN_FLOATS})
+    tmp = npz.with_suffix(f".{os.getpid()}.tmp.npz")
+    try:                                            # best effort: the CSV stays the reference
+        np.savez(tmp, stamp=stamp, **out)
+        os.replace(tmp, npz)
+    except OSError:
+        pass
+    return out
+
+
 def exposures(box, margin=1.6):
     """NSC DR2 DECam exposures whose centre lies within ``margin`` deg of box -> dict of arrays
     (name, mjd = start UTC, ra, dec, filt, exptime, depth = 95% completeness mag, fwhm ["], nmeas)."""
