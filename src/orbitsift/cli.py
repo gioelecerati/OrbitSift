@@ -138,7 +138,7 @@ def cmd_fit(a, cfg):
         el = np.array([[orbit.elements(s[:3], s[3:])[k] for k in ("a", "e", "i")] for s in S])
         pct = {k: np.percentile(el[:, j], [5, 50, 95]).round(3).tolist() for j, k in enumerate(("a", "e", "i"))}
         print(f"  {len(S)} samples, barycentric 5/50/95%: a {pct['a']}  e {pct['e']}  i {pct['i']}")
-        out.update(samples=np.round(S, 10).tolist(), sample_percentiles=pct)
+        out.update(samples=np.round(S, 10).tolist(), samples_frame=[o.frame, o.center], sample_percentiles=pct)
     _dump(out, a.output or f"{trk}_orbit.json")
 
 

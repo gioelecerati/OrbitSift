@@ -8,6 +8,7 @@ positions in AU, velocities in AU/day, times in JD (TDB) inside, MJD (UTC) at th
 """
 import inspect
 from dataclasses import dataclass
+from typing import ClassVar
 
 import numpy as np
 from scipy.optimize import least_squares
@@ -25,6 +26,10 @@ R_EARTH_AU = 6378.137 / AU_KM
 EPS = np.radians(23.4392911)                        # J2000 obliquity
 ECL = np.array([[1, 0, 0], [0, np.cos(EPS), np.sin(EPS)], [0, -np.sin(EPS), np.cos(EPS)]])  # ICRS -> ecliptic
 POLE = ECL[2]                                        # ecliptic pole in ICRS
+# Frame labels. States here are barycentric equatorial (ICRS axes) unless stated; elements are always
+# referred to the ecliptic J2000 (obliquity EPS). ``convert`` moves states between frames and centres.
+EQUATORIAL, ECLIPTIC = "equatorial", "ecliptic"
+BARYCENTRIC, HELIOCENTRIC = "barycentric", "heliocentric"
 OBSCODES_URL = "https://minorplanetcenter.net/iau/lists/ObsCodes.html"
 
 # MPC parallax constants: east longitude [deg], rho cos(phi'), rho sin(phi') [Earth radii]
@@ -313,7 +318,10 @@ class Arc:
 
 @dataclass
 class Orbit:
-    """Best-fit barycentric state at epoch t0 (JD TDB), Cartesian covariance (6, 6) and fit statistics."""
+    """Best-fit state at epoch t0 (JD TDB), Cartesian covariance (6, 6) and fit statistics. The state and
+    covariance are barycentric equatorial (ICRS axes): see ``frame``, ``center`` and ``convert``."""
+    frame: ClassVar[str] = EQUATORIAL
+    center: ClassVar[str] = BARYCENTRIC
     x0: np.ndarray
     v0: np.ndarray
     t0: float
@@ -339,8 +347,12 @@ class Orbit:
     def elements(self):
         return elements(self.x0, self.v0)
 
+    def state_in(self, frame=ECLIPTIC, center=BARYCENTRIC):
+        """The state (6,) in another frame / centre."""
+        return convert(self.state, self.t0, frame, center)
+
     def to_dict(self):
-        return dict(t0_jd_tdb=self.t0, x0=self.x0.tolist(), v0=self.v0.tolist(), cov=self.cov.tolist(),
+        return dict(frame=self.frame, center=self.center, t0_jd_tdb=self.t0, x0=self.x0.tolist(), v0=self.v0.tolist(), cov=self.cov.tolist(),
                     chi2=self.chi2, n=self.n, rms_arcsec=self.rms, arc_days=self.days, r_au=self.r,
                     bound=self.bound, elements_bary=self.elements(), elements_helio=helio_elements(self.x0, self.v0, self.t0),
                     residuals_arcsec=np.round(self.residuals, 3).tolist())
@@ -385,7 +397,8 @@ def fit(arc, r_min=15.0, r_max=200.0, nv=7, r_guess=None):
 
 
 def sample(arc, orb, n=1000, method="auto", seed=1, grid=21):
-    """Orbit uncertainty samples (m, 6) at orb.t0, bound orbits only; row 0 = best fit.
+    """Orbit uncertainty samples (m, 6) at orb.t0 (barycentric equatorial, like orb), bound orbits only;
+    row 0 = best fit.
 
     'linear': Gaussian draws from the fit covariance (good for arcs over about a year).
     'ranging': nodes on a distance x radial-velocity grid around the best fit, weighted by
@@ -427,9 +440,15 @@ def sample(arc, orb, n=1000, method="auto", seed=1, grid=21):
     return np.array(out)
 
 
-def elements(x, v, gm=GM_BARY):
-    """Osculating ecliptic J2000 elements of a state (ICRS, AU, AU/d): dict a [AU], e, i, node, peri, M [deg]."""
-    x, v = ECL @ np.asarray(x, float), ECL @ np.asarray(v, float)
+def elements(x, v, gm=GM_BARY, frame=EQUATORIAL, center=BARYCENTRIC):
+    """Osculating ecliptic J2000 elements of a state (AU, AU/d) given in ``frame`` (equatorial = ICRS axes,
+    or ecliptic): dict a [AU], e, i, node, peri, M [deg], frame='ecliptic' and ``center`` (a label: pass
+    the GM that goes with it, GM_SUN for heliocentric)."""
+    _check(frame, center)
+    if frame == EQUATORIAL:
+        x, v = ECL @ np.asarray(x, float), ECL @ np.asarray(v, float)
+    else:
+        x, v = np.asarray(x, float), np.asarray(v, float)
     r = np.linalg.norm(x)
     h = np.cross(x, v)
     hn = h / np.linalg.norm(h)
@@ -444,7 +463,7 @@ def elements(x, v, gm=GM_BARY):
     else:
         M = float("nan")
     return dict(a=a, e=e, i=float(np.degrees(np.arccos(hn[2]))), node=float(np.degrees(np.arctan2(n[1], n[0])) % 360),
-                peri=float(np.degrees(np.arctan2(np.cross(n, ev) @ hn, n @ ev)) % 360), M=M)
+                peri=float(np.degrees(np.arctan2(np.cross(n, ev) @ hn, n @ ev)) % 360), M=M, frame=ECLIPTIC, center=center)
 
 
 def helio_elements(x, v, t0):
@@ -452,12 +471,42 @@ def helio_elements(x, v, t0):
     from astropy.coordinates import get_body_barycentric_posvel
     from astropy.time import Time
     p, w = get_body_barycentric_posvel("sun", Time(t0, format="jd", scale="tdb"))
-    return elements(np.asarray(x) - p.xyz.to("au").value, np.asarray(v) - w.xyz.to("au/d").value, GM_SUN)
+    return elements(np.asarray(x) - p.xyz.to("au").value, np.asarray(v) - w.xyz.to("au/d").value, GM_SUN,
+                    center=HELIOCENTRIC)
 
 
-def state_from_elements(a, e, i, node, peri, M, t0, helio=True):
-    """Barycentric ICRS state (6,) from ecliptic J2000 elements [AU, deg] at t0 (JD TDB); heliocentric
-    elements (JPL/MPC style) by default."""
+def _check(frame, center):
+    if frame not in (EQUATORIAL, ECLIPTIC) or center not in (BARYCENTRIC, HELIOCENTRIC):
+        raise ValueError(f"frame must be '{EQUATORIAL}' or '{ECLIPTIC}', center '{BARYCENTRIC}' or '{HELIOCENTRIC}'")
+
+
+def _sun(t0):
+    """Barycentric ICRS state (6,) of the Sun at t0 (JD TDB)."""
+    from astropy.coordinates import get_body_barycentric_posvel
+    from astropy.time import Time
+    p, w = get_body_barycentric_posvel("sun", Time(t0, format="jd", scale="tdb"))
+    return np.r_[p.xyz.to("au").value, w.xyz.to("au/d").value]
+
+
+def convert(states, t0, frame=ECLIPTIC, center=BARYCENTRIC, from_frame=EQUATORIAL, from_center=BARYCENTRIC):
+    """Cartesian states (6,) or (n, 6) [AU, AU/d] at t0 (JD TDB) from (from_frame, from_center) to (frame,
+    center). Frames: 'equatorial' (ICRS axes) or 'ecliptic' (J2000, obliquity EPS); centres: 'barycentric'
+    or 'heliocentric'. OrbitSift's own states are equatorial barycentric (the defaults of from_*)."""
+    _check(frame, center)
+    _check(from_frame, from_center)
+    s = np.array(states, float)
+    if from_frame == ECLIPTIC:
+        s[..., :3], s[..., 3:] = s[..., :3] @ ECL, s[..., 3:] @ ECL
+    if from_center != center:
+        s += _sun(t0) if from_center == HELIOCENTRIC else -_sun(t0)
+    if frame == ECLIPTIC:
+        s[..., :3], s[..., 3:] = s[..., :3] @ ECL.T, s[..., 3:] @ ECL.T
+    return s
+
+
+def state_from_elements(a, e, i, node, peri, M, t0, helio=True, frame=EQUATORIAL, center=BARYCENTRIC):
+    """State (6,) from ecliptic J2000 elements [AU, deg] at t0 (JD TDB); heliocentric elements (JPL/MPC
+    style) by default. The state is barycentric equatorial (ICRS axes) unless frame / center say otherwise."""
     i, node, peri, M = np.radians([i, node, peri, M])
     gm = GM_SUN if helio else GM_BARY
     E = M
@@ -477,7 +526,8 @@ def state_from_elements(a, e, i, node, peri, M, t0, helio=True):
         from astropy.time import Time
         p, w = get_body_barycentric_posvel("sun", Time(t0, format="jd", scale="tdb"))
         x, v = x + p.xyz.to("au").value, v + w.xyz.to("au/d").value
-    return np.r_[x, v]
+    s = np.r_[x, v]
+    return s if (frame, center) == (EQUATORIAL, BARYCENTRIC) else convert(s, t0, frame, center)
 
 
 def kepler_test(arc, kepler_rms_max=0.2, r_guess=None, **fit_kw):

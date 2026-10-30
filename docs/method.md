@@ -84,6 +84,16 @@ test removes the chance links that only that model, or only a hyperbolic orbit, 
   dchi2 < 16 region), node weights exp(-dchi2/2/s), and a Gaussian draw of the other four parameters
   per node; unbound samples are dropped.
 - Elements: osculating ecliptic J2000, barycentric and heliocentric (the latter compare with JPL/MPC).
+- Frames: every state OrbitSift produces or takes (`Orbit.x0/v0/cov`, `sample`, `predict`,
+  `state_from_elements`, `dynamics.integrate` input) is **barycentric equatorial**: ICRS axes, origin
+  at the solar-system barycentre, AU and AU/day, epoch in JD TDB. Elements are always referred to the
+  ecliptic J2000 (obliquity 23.4392911 deg). Outputs say so: `Orbit.frame` / `Orbit.center` (and the
+  `frame`, `center` keys of `to_dict` and of every elements dict), `samples_frame` in `fit` output.
+  `orbit.convert(states, t0, frame, center, from_frame, from_center)` changes axes ('equatorial' /
+  'ecliptic') and origin ('barycentric' / 'heliocentric'); `Orbit.state_in(...)`,
+  `state_from_elements(..., frame=, center=)` and `elements(..., frame=)` accept the same labels. Code
+  that expects ecliptic states must convert: feeding ICRS vectors to it as ecliptic ones tilts the
+  orbit by the obliquity (a track near the ecliptic lands ~23 deg away in declination).
 
 ## 5. Precovery (`precovery`)
 

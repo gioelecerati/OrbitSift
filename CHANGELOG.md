@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- Explicit frames: `orbit.EQUATORIAL`/`ECLIPTIC`, `BARYCENTRIC`/`HELIOCENTRIC`; `orbit.convert` between
+  them; `Orbit.frame`, `Orbit.center`, `Orbit.state_in`; `frame`/`center` arguments of `elements` and
+  `state_from_elements`; `frame`/`center` keys in `Orbit.to_dict`, in every elements dict and
+  (`samples_frame`) in `fit` output. Defaults unchanged (barycentric equatorial states).
+
 ### Fixed
 
 - `orbit.Arc`: the starting tangential velocity of the distance scan came from the first and last

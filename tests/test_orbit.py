@@ -73,3 +73,24 @@ def test_fit_unsorted_arc():
     o = np.argsort(mjd)
     b = orbit.fit(orbit.Arc(np.array(mjd)[o], np.array(ra)[o], np.array(dec)[o]))
     assert a is not None and a.rms < 0.05 and abs(a.r - b.r) < 0.5
+
+
+def test_frames_round_trip():
+    """convert between equatorial/ecliptic and barycentric/heliocentric, and elements agree in every frame."""
+    t0 = 2459000.5
+    s = orbit.state_from_elements(42.0, 0.1, 7.0, 120.0, 250.0, 33.0, t0)          # barycentric equatorial
+    for frame in (orbit.EQUATORIAL, orbit.ECLIPTIC):
+        for center in (orbit.BARYCENTRIC, orbit.HELIOCENTRIC):
+            c = orbit.convert(s, t0, frame, center)
+            assert np.allclose(orbit.convert(c, t0, orbit.EQUATORIAL, orbit.BARYCENTRIC, frame, center), s, rtol=0, atol=1e-13)
+            assert np.allclose(orbit.state_from_elements(42.0, 0.1, 7.0, 120.0, 250.0, 33.0, t0, frame=frame, center=center), c,
+                               rtol=0, atol=1e-13)
+    ecl = orbit.convert(s, t0, orbit.ECLIPTIC)
+    assert abs(np.degrees(np.arcsin(ecl[2] / np.linalg.norm(ecl[:3])))) < 7.5          # ecliptic latitude <= i
+    a, b = orbit.elements(s[:3], s[3:]), orbit.elements(ecl[:3], ecl[3:], frame=orbit.ECLIPTIC)
+    assert all(np.isclose(a[k], b[k], atol=1e-9) for k in ("a", "e", "i", "node", "peri", "M"))
+    h = orbit.convert(s, t0, orbit.ECLIPTIC, orbit.HELIOCENTRIC)
+    el = orbit.elements(h[:3], h[3:], orbit.GM_SUN, orbit.ECLIPTIC, orbit.HELIOCENTRIC)
+    assert el["center"] == "heliocentric" and el["frame"] == "ecliptic"
+    assert np.allclose([el[k] for k in ("a", "e", "i", "node", "peri", "M")], [42.0, 0.1, 7.0, 120.0, 250.0, 33.0], atol=1e-6)
+    assert orbit.helio_elements(s[:3], s[3:], t0)["center"] == "heliocentric"
