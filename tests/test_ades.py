@@ -50,3 +50,13 @@ def test_header_and_row_checks():
     with pytest.raises(ValueError):
         ades.row("TOOLONG01", 58363.0, 1, 1, 0.1, 0.1, 21, 0.1, "r")
     assert ades.initials("Jane Q Public") == "J. Q. Public" and ades.initials("J. Public") == "J. Public"
+
+
+def test_lint_singletons_and_astcat(tmp_path):
+    p = make(tmp_path)                              # two nights, one observation each, astCat Gaia2
+    w = ades.lint(p, "Gaia2")
+    assert [x["code"] for x in w] == ["singleton_night", "singleton_night"] and w[0]["night"] == "2018-09-01"
+    rows = [ades.row("OS0001", 58363.39231 + k / 96, 18.6, -7.5, 0.1, 0.1, 21, 0.1, "r", ast_cat=c)
+            for k, c in enumerate(("Gaia2", "Gaia3"))]
+    ades.write(p, [(ades.header("J. Smith", ["A. Observer"]), rows)])
+    assert [x["code"] for x in ades.lint(p, "Gaia3")] == ["mixed_astcat", "astcat_mismatch"]

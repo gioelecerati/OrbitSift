@@ -3,6 +3,7 @@
 orbitsift never submits to the MPC. Validate your file, review it, and submit it yourself
 (see README, "Reporting to the MPC").
 """
+import math
 import re
 import urllib.error
 import uuid
@@ -74,7 +75,7 @@ def write(path, blocks):
 
 
 def read(path):
-    """ADES PSV -> {track id: [dict(mjd, ra, dec, rmsRA, rmsDec, mag, band, stn), ...]} sorted by time.
+    """ADES PSV -> {track id: [dict(mjd, ra, dec, rmsRA, rmsDec, mag, band, stn, astCat), ...]} sorted by time.
     Track id = trkSub, else provID, else permID. Header lines are ignored; any column order works."""
     from astropy.time import Time
     out, cols = {}, None
@@ -93,8 +94,42 @@ def read(path):
         num = lambda k, d=None: float(r[k]) if r.get(k) else d
         out.setdefault(trk, []).append(dict(mjd=float(Time(r["obsTime"].rstrip("Z"), scale="utc").mjd), ra=float(r["ra"]),
                                              dec=float(r["dec"]), rmsRA=num("rmsRA"), rmsDec=num("rmsDec"),
-                                             mag=num("mag"), band=r.get("band", ""), stn=r.get("stn", "W84")))
+                                             mag=num("mag"), band=r.get("band", ""), stn=r.get("stn", "W84"),
+                                             astCat=r.get("astCat", "")))
     return {k: sorted(v, key=lambda o: o["mjd"]) for k, v in out.items()}
+
+
+# astCat that matches the reference catalogue of each kind of measurement written by orbitsift
+AST_CAT = {"nsc": "Gaia2", "forced": "Gaia3"}
+
+
+def lint(path, expect_astcat=None):
+    """Warnings about an ADES file before a human submits it: [dict(code, trk, message, ...)].
+
+    singleton_night: a night with one observation of a track (the MPC asks for >= 2 per night, and
+    single observations are rarely linked); mixed_astcat: one track with positions reduced against
+    different catalogues; astcat_mismatch: astCat differs from ``expect_astcat`` (the catalogue the
+    positions were actually tied to: Gaia2 for NSC DR2, Gaia3 for forced measurements)."""
+    out = []
+    for trk, obs in read(path).items():
+        per = {}
+        for o in obs:                   # ponytail: nights split at 12 UT (right for the Americas), local noon if needed
+            per.setdefault(math.floor(o["mjd"] - 0.5), []).append(o)
+        for n, os_ in sorted(per.items()):
+            if len(os_) == 1:
+                d = obs_time(n)[:10]
+                out.append(dict(code="singleton_night", trk=trk, night=d,
+                                message=f"{trk}: one observation in the night starting {d}; the MPC discourages single "
+                                        "observations per night (drop it or add a second measurement)"))
+        cats = sorted({o["astCat"] for o in obs})
+        if len(cats) > 1:
+            out.append(dict(code="mixed_astcat", trk=trk, astcat=cats,
+                            message=f"{trk}: astCat {', '.join(cats)} in one track; each row must name the catalogue "
+                                    "its own position was reduced against"))
+        if expect_astcat and any(c != expect_astcat for c in cats):
+            out.append(dict(code="astcat_mismatch", trk=trk, astcat=cats, expected=expect_astcat,
+                            message=f"{trk}: astCat {', '.join(cats)} but these positions are tied to {expect_astcat}"))
+    return out
 
 
 def validate(path, email, obj_type="TNO", ack="orbitsift validation"):
