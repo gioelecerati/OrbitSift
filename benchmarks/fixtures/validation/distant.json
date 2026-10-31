@@ -1,0 +1,33 @@
+{
+ "summary": "One-line: of 307 known objects observed at r > 55 AU, 27 have >= 4 good NSC DR2 nights (testable); 11 of them are linked blind and survive the vetoes, out to 96 AU. None of the objects beyond 100 AU (sednoids included) is testable in NSC DR2: too faint or too few nights.\n\nMethod (measured separately on the project's sky runs, same pipeline and defaults, plus the 120-day far mode): every JPL SBDB object whose distance during the NSC DR2 era exceeds 55 AU, JPL Horizons positions on the DECam exposures that cover it, NSC single-night objects within 2\"; testable = >= 4 such nights that survive the catalogue cuts. Losses by cause, all objects / testable ones: too faint: < 4 NSC nights deep enough 220 / 2; coverage: < 4 NSC nights 39 / 0; JPL orbit too uncertain (arc < 500 d): not testable 15 / 0; linked, survives the vetoes 11 / 11; lost in the catalogue cuts (single-night, shape, Gaia/LS veto) 5 / 0; cadence: 3 nights only within 120 d (below the far search's distance) 4 / 4; NSC: < 4 nights with a detection within 2\" of JPL 3 / 0; tiling: nights split over several tiles 2 / 2; linked, vetoed: crtrail 2 / 2; cadence: never 3 nights within 120 d 2 / 2; linked, vetoed: crtrail,miss 2 / 2; linked, vetoed: miss 1 / 1; not linked (short seed, extension) 1 / 1.\n\nFound: 136199 Eris (2003 UB313) (96 AU), (2014 UZ224) (93 AU), 225088 Gonggong (2007 OR10) (88 AU), 532037 Chiminigagua (2013 FY27) (81 AU), (2015 KF172) (65 AU), 620074 (2013 AT183) (63 AU), 528381 (2008 ST291) (62 AU), 574372 (2010 JO179) (59 AU), 768325 Geyagugv (2015 BP519) (57 AU), (2015 HB195) (56 AU), (2014 HP208) (55 AU).",
+ "columns": [
+  "distance at observation",
+  "known objects",
+  "testable (>= 4 good nights)",
+  "linked and surviving",
+  "farthest found (AU)"
+ ],
+ "rows": [
+  [
+   "55-70 AU",
+   235,
+   20,
+   7,
+   65.4
+  ],
+  [
+   "70-100 AU",
+   67,
+   7,
+   4,
+   96.5
+  ],
+  [
+   "100-∞ AU",
+   5,
+   0,
+   0,
+   "-"
+  ]
+ ]
+}

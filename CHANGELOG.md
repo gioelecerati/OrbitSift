@@ -12,6 +12,13 @@
 
 ### Added
 
+- Validation suite on known objects: `benchmarks/validate.py` (offline on `benchmarks/fixtures/validation`,
+  ~30 MB of public NSC DR2 tiles plus JPL Horizons truth; `--refresh`, `--select`, `--forced` use the
+  network) writes `docs/VALIDATION.md`: blind linking recall with the reason for every miss, false links
+  in rotated controls, archival-only orbits against JPL by arc length, NSC and forced astrometry against
+  JPL, precovery, Trojan/plutino libration against the literature, calibration of the sample clouds, and a
+  hook for distant objects. `tests/test_validation.py` runs a quick subset against regression floors
+  (`THRESHOLDS`). The README's validation prose is replaced by the key numbers.
 - `forced --measure photutils` (extra `photutils`, `images.measure_photutils`): the forced measurement made
   entirely with photutils (PSFPhotometry, circular Gaussian PRF, LocalBackground, Background2D errors,
   aperture correction) and astropy.wcs, including the Gaia DR3 field-star centroids of the astrometric
