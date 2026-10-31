@@ -1,0 +1,103 @@
+"""extend: the stack along the clones, the per-cutout measurement on a synthetic image, the benchmark on its offline
+fixtures (benchmarks/validate.py, the Centaur 2015 BH518 from a 27-day arc) and, with -m network, a real SSOIS search."""
+import importlib.util
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from orbitsift import archives, extend, net, orbit
+
+FIX = Path(__file__).resolve().parents[1] / "benchmarks" / "fixtures" / "validation"
+
+
+def test_stack_beats_controls_only_on_the_object():
+    rng = np.random.default_rng(3)
+    e, n, j = 6, 4000, 1234
+    s = np.full(e, 0.2)
+    F = rng.normal(0, 0.2, (e, n)).astype(np.float32)
+    C = rng.normal(0, 0.2, (e, 32, n)).astype(np.float32)
+    assert not extend.stack(F, C, s)["detected"]          # noise: the best clone does not beat all 32 controls
+    F[:, j] += 0.6                                         # S/N 3 per exposure, ~7 stacked
+    r = extend.stack(F, C, s)
+    assert r["detected"] and r["best"] == j and r["n"] == e
+
+
+def _synthetic(tmp_path, monkeypatch, g_obj=22.0):
+    """600 x 600 px TAN image, 0.26"/px, Gaia-like stars and a source at (ra0, dec0) of G = g_obj (zp 30)."""
+    from astropy.wcs import WCS
+    rng = np.random.default_rng(5)
+    w = WCS(naxis=2)
+    w.wcs.ctype, w.wcs.crval, w.wcs.crpix = ["RA---TAN", "DEC--TAN"], [150.0, 10.0], [300.5, 300.5]
+    w.wcs.cd = np.array([[-0.26, 0], [0, 0.26]]) / 3600
+    yy, xx = np.mgrid[:600, :600]
+    img = 100 + rng.normal(0, 10, (600, 600))
+    s = 1.6
+
+    def add(x, y, g):
+        img[:] += 10 ** (-0.4 * (g - 30)) / (2 * np.pi * s * s) * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * s * s))
+    sx, sy, sg = rng.uniform(20, 580, 90), rng.uniform(20, 580, 90), rng.uniform(17.5, 19.5, 90)
+    far = np.hypot(sx - 310, sy - 290) > 80                   # no star (or star mask) on the source
+    sx, sy, sg = sx[far], sy[far], sg[far]
+    for x, y, g in zip(sx, sy, sg):
+        add(x, y, g)
+    gra, gde = w.all_pix2world(sx + 0.3, sy - 0.2, 0)      # header WCS off by a fraction of a pixel: the Gaia tie fixes it
+    add(310.0, 290.0, g_obj)
+    ra0, dec0 = (float(v) for v in w.all_pix2world(310.3, 289.8, 0))   # its true (Gaia-frame) position
+    monkeypatch.setattr(extend, "_gaia", lambda *a: (gra, gde, sg))
+    ls = [dict(ra=str(a), dec=str(d), mag_r=str(g), mag_g="") for a, d, g in zip(gra, gde, sg)]   # the static sky: the stars
+    monkeypatch.setattr(extend, "_ls10", lambda *a: ls)
+    p = archives.write_cut(tmp_path / "syn.fits.fz", img, w.to_header(), 57000.5, 60, "r", "W84", "test", "synthetic", saturate=60000)
+    return p, ra0, dec0
+
+
+def test_frame_measures_a_synthetic_source(tmp_path, monkeypatch):
+    p, ra0, dec0 = _synthetic(tmp_path, monkeypatch)
+    fr = extend.Frame(p, ra0, dec0)
+    assert fr.nstar >= 30 and abs(fr.zp - 30) < 0.05 and fr.wcs_rms < 0.05
+    ra = ra0 + np.r_[0, np.linspace(-5, 5, 99)] / 3600
+    f, c, ferr = fr.stack_fluxes(ra, np.full(100, dec0))
+    assert abs(f[0] / 10 ** (-0.4 * (22 - 23)) - 1) < 0.1   # G = 22 in units of G = 23
+    assert np.nanmax(np.abs(c)) < 6 * ferr                  # nothing at the control tracks
+    q = extend.point(fr, ra0 + 0.5 / 3600, dec0, 2.0)        # start 0.5" off: the fit finds the source
+    assert q["snr"] > 20 and q["offset"] < 0.6 and 0.8 < q["shape"] < 1.2 and abs(q["mag"] - 22) < 0.1
+    assert abs((q["ra"] - ra0) * np.cos(np.radians(dec0)) * 3600) < 0.05 and abs((q["dec"] - dec0) * 3600) < 0.05
+
+
+@pytest.mark.skipif(not (FIX / "extend.json").exists(), reason="extend benchmark fixtures not present")
+def test_extend_benchmark_offline(monkeypatch, tmp_path):
+    monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path))
+    monkeypatch.setattr(net, "fetch", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("offline test: no network")))
+    spec = importlib.util.spec_from_file_location("validate", FIX.parents[1] / "validate.py")
+    v = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(v)
+    m = v.extend_metric(json.loads((FIX / "extend.json").read_text()))
+    bad = v.extend_fails(m)
+    assert not bad, bad
+
+
+@pytest.mark.network
+def test_ssois_orbel_lists_decam_exposures():
+    from astropy.time import Time
+    jd = 2461200.5                                             # 2014 FU71 (472231): JPL SBDB elements (rounded) at this epoch
+    el = dict(a=43.5, e=0.0796, i=2.91, node=253.0, peri=330.0, M=4.14)
+    S = orbit.state_from_elements(el["a"], el["e"], el["i"], el["node"], el["peri"], el["M"], jd)
+    epoch, (e0,) = extend.clone_elements(np.array([S]), jd, 1)
+    rows = archives.ssois(e0, epoch, "2014-01-01", "2014-12-31")
+    assert Time(epoch).jd == jd and rows and all(set(r) == set(archives.COLUMNS) for r in rows)
+
+
+def test_cli_dry_run_lists_the_ssois_searches(tmp_path, monkeypatch, capsys):
+    from orbitsift import ades, cli
+    a = json.loads((FIX.parent / "qx441_arc.json").read_text())
+    psv = tmp_path / "qx441.psv"
+    psv.write_text("\n".join(["# version=2017", ades.column_line()] + [ades.row("OS0001", m, r, d, 0.1, 0.1, 21.3, 0.1, "r")
+                                                                       for m, r, d in zip(a["mjd"], a["ra"], a["dec"])]) + "\n")
+    monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path / "cache"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(net, "fetch", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("offline test: no network")))
+    code = cli.main(["extend", str(psv), "--dry-run", "--samples", "300", "--ssois-clones", "5", "--json"])
+    doc = json.loads(capsys.readouterr().out)
+    assert code == 0 and doc["result"]["verdict"] == "dry_run"
+    assert sum(i["service"] == "cadc_ssois" and not i["cached"] for i in doc["result"]["fetch"]) == 5

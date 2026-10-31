@@ -12,6 +12,17 @@
 
 ### Added
 
+- `orbitsift extend`: grows a short arc with images from several archives. Orbit clones are sent as
+  orbital elements (never observations) to CADC SSOIS; small connectors in `orbitsift.archives` (one
+  module per archive, one protocol: `INSTRUMENTS`, `exposures(rows, V)`, `fetch(exp, pos, outdir)`) cut
+  the CCDs where the clones fall: CADC CFHT MegaCam (server cutouts), NOIRLab DECam, ESO raw VST,
+  MAST Pan-STARRS1 warps (V <= 23.5); Subaru/SMOKA, Gemini and ING exposures are only listed with
+  instructions. Shift-and-stack along the clones against 32 control tracks, PSF fit per exposure, static
+  test, refit, repeated while new nights come in, then a second forced pass at the final orbit.
+  Benchmark in `validate.py --extend` / docs/VALIDATION.md section 9 (the Centaur 2015 BH518 from a
+  27-day arc: 7 new nights, 0 false, abs(Δa)/a 2.0% -> 0.005% against JPL).
+  Existing commands, their outputs and inputs keys are unchanged (`orbit.SITES` gains 568, 309, F51).
+
 - Validation suite on known objects: `benchmarks/validate.py` (offline on `benchmarks/fixtures/validation`,
   ~30 MB of public NSC DR2 tiles plus JPL Horizons truth; `--refresh`, `--select`, `--forced` use the
   network) writes `docs/VALIDATION.md`: blind linking recall with the reason for every miss, false links

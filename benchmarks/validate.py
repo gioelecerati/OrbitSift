@@ -6,6 +6,7 @@ orbits, astrometry, precovery and dynamics are, and whether its uncertainties ar
     python benchmarks/validate.py --refresh   # re-download the NSC DR2 fixtures and the JPL truth (network)
     python benchmarks/validate.py --select    # re-pick tiles and objects from JPL SBDB + the NSC DR2 exposure list
     python benchmarks/validate.py --forced    # forced measurements on DECam CCDs vs JPL (network, CCDs not kept)
+    python benchmarks/validate.py --extend    # extend from a short arc with archival images (network; keeps the cutouts)
 
 Inputs are public: NSC DR2 single-night objects and exposures (Astro Data Lab), and for designated objects
 only, JPL SBDB elements and JPL Horizons positions and osculating elements (the truth). Tiles and objects
@@ -703,6 +704,90 @@ def dynamics_metric(truth, kyr=100.0):
     return out
 
 
+# ---------------------------------------------------------------- extend: a short arc grown with archival images
+EXTEND = dict(name="(2015 BH518)", pdes="2015 BH518", arc=[57810, 57841], start="2009-01-01", end="2026-10-01",
+              run=dict(names=["cadc", "noirlab", "eso", "listing"], samples=20000, ssois_clones=12, max_exposures=8, per_night=2,
+                       max_iter=3))
+EXT_CACHE = FIX / "extend"            # what the offline run reads: SSOIS answers, archive selections, cutouts, Gaia and LS DR10 stars
+EXTEND_THRESHOLDS = dict(extend_nights=5, extend_false_nights=0, extend_da_rel=0.01)
+FALSE_ARCSEC = 1.0                    # a point farther than this from JPL Horizons is not the object
+
+
+def extend_start(truth):
+    """The start: the object's NSC DR2 detections in a 27-day window of 2017 (4 nights) and its expected V."""
+    dets = [d for d in truth["objects"][EXTEND["name"]]["dets"] if EXTEND["arc"][0] < d["mid"] < EXTEND["arc"][1]]
+    mags = {}
+    for d in dets:
+        for b, m in d["mag"].items():
+            mags.setdefault(b, []).append(m)
+    return make_arc(dets, range(len(dets))), precovery.mag_in({b: float(np.median(m)) for b, m in mags.items()}, "r") + 0.3
+
+
+def extend_run(truth):
+    from orbitsift import extend
+    arc, V = extend_start(truth)
+    return arc, extend.run(arc, V, EXTEND["start"], EXTEND["end"], **EXTEND["run"])
+
+
+def _key(p):
+    return f"{p['origin']}|{p['mid']:.6f}"
+
+
+def extend_refresh():
+    """Network: run extend from the short arc in an empty cache, keep what it read as fixtures, and JPL Horizons
+    positions at every measured point and elements at the orbit epochs (the truth)."""
+    truth = load("truth.json")
+    tmp = Path(tempfile.mkdtemp(prefix="orbitsift-val-ext-"))
+    with use_cache(tmp):
+        arc, R = extend_run(truth)
+        pts = R["points"] + R["rejected"]
+        pos = {}
+        for site in {p["site"] for p in pts}:
+            ps = [p for p in pts if p["site"] == site]
+            for p, h in zip(ps, known.horizons(hz_target(EXTEND["pdes"]), [p["mid"] for p in ps], site)):
+                pos[_key(p)] = [float(h[0]), float(h[1])]
+        o0 = orbit.fit(arc)
+        t0s = sorted({o0.t0, R["orbit"].t0})
+        jpl = {f"{t:.6f}": e for t, e in zip(t0s, horizons_elements(hz_target(EXTEND["pdes"]), t0s))}
+    shutil.rmtree(EXT_CACHE, ignore_errors=True)
+    for sub in ("extend/cut", "extend/ssois", "extend/noirlab", "extend/cfht", "extend/eso", "nsc"):   # nsc: Gaia DR3 and LS DR10 stars
+        if (tmp / sub).exists():
+            shutil.copytree(tmp / sub, EXT_CACHE / sub)
+    shutil.rmtree(tmp, ignore_errors=True)
+    save("extend.json", dict(run=time.strftime("%Y-%m-%d"), config=EXTEND, jpl_elements=jpl, truth=pos))
+    print(f"extend: {len(R['points'])} points, fixtures in {EXT_CACHE}")
+
+
+def extend_metric(doc):
+    """Offline: extend from the short arc on the fixtures, scored against JPL."""
+    fresh_cache(EXT_CACHE)
+    arc, R = extend_run(load("truth.json"))
+    o, o0 = R["orbit"], orbit.fit(arc)
+    T = doc["truth"]
+    off = lambda p: float(np.hypot(*sep(p["ra"], p["dec"], *T[_key(p)])))
+    pts = R["points"]
+    false = {p["night"] for p in pts if off(p) > FALSE_ARCSEC}
+    real_rej = [p for p in R["rejected"] if _key(p) in T and off(p) <= FALSE_ARCSEC]
+
+    def da(orb):
+        h, j = orbit.helio_elements(orb.x0, orb.v0, orb.t0), doc["jpl_elements"][f"{orb.t0:.6f}"]
+        return h, j, abs(h["a"] - j["a"]) / j["a"]
+    h, j, d = da(o)
+    h0, j0, d0 = da(o0)
+    return dict(nights=len({p["night"] for p in pts}), points=len(pts), false_nights=len(false), da_rel=d, da_rel_start=d0,
+                a=h["a"], a_jpl=j["a"], e=h["e"], e_jpl=j["e"], i=h["i"], i_jpl=j["i"], a_start=h0["a"], a_start_jpl=j0["a"],
+                rms=o.rms, days_start=arc.days, days=R["arc"].days, second_pass=f"{sum(s['ok'] for s in R['second_pass'])}/{len(R['second_pass'])}",
+                offsets=[off(p) for p in pts], rejected=len(R["rejected"]), rejected_real=len(real_rej), listed=len(R["listed"]),
+                iterations=R["iterations"], frames=R["frames"], run=doc["run"],
+                by_archive={k: sum(p["inst"] == k for p in pts) for k in sorted({p["inst"] for p in pts})})
+
+
+def extend_fails(m):
+    N = dict(extend_nights=m["nights"], extend_false_nights=m["false_nights"], extend_da_rel=m["da_rel"])
+    return [f"{k} = {f(N[k], '{:.4g}')} (threshold {t})" for k, t in EXTEND_THRESHOLDS.items()
+            if (N[k] > t if k != "extend_nights" else N[k] < t)]
+
+
 # ---------------------------------------------------------------- report
 def f(x, fmt="{:.3f}"):
     return "-" if x is None or (isinstance(x, float) and not np.isfinite(x)) else fmt.format(x)
@@ -735,7 +820,9 @@ def summarize(R):
     q = [o[f"q{k}"] for o in O for k in "aei"]
     N["calib_1sigma"] = float(np.mean([0.1587 < x < 0.8413 for x in q])) if q else None
     N["calib_3sigma"] = float(np.mean([0.00135 < x < 0.99865 for x in q])) if q else None
-    fails = []
+    fails = extend_fails(R["extend"]) if R.get("extend") else []
+    if R.get("extend"):
+        N.update(extend_nights=R["extend"]["nights"], extend_false_nights=R["extend"]["false_nights"], extend_da_rel=R["extend"]["da_rel"])
     for k, t in THRESHOLDS.items():
         v = N.get(k)
         bad = v is None or (v > t if k.startswith(("control", "orbit", "astrometry")) else v < t)
@@ -764,7 +851,11 @@ def markdown(R, N, fails, truth):
         ["NSC DR2 astrometry vs JPL, rms per coordinate", f(N["astrometry_rms"], '{:.3f}"'), f"≤ {THRESHOLDS['astrometry_rms']}\""],
         ["precovery: true archival nights recovered", f(N["precovery_found"], "{:.0%}"), f"≥ {THRESHOLDS['precovery_found']:.0%}"],
         ["calibration: JPL a, e, i inside the 68% / 99.7% sample interval", f"{f(N['calib_1sigma'], '{:.0%}')} / {f(N['calib_3sigma'], '{:.0%}')}",
-         f"99.7%: ≥ {THRESHOLDS['calib_3sigma']:.0%}"]]), ""]
+         f"99.7%: ≥ {THRESHOLDS['calib_3sigma']:.0%}"]] + ([
+        ["extend from a 27-day arc: new nights (false)", f"{R['extend']['nights']} ({R['extend']['false_nights']})",
+         f"≥ {EXTEND_THRESHOLDS['extend_nights']} (≤ {EXTEND_THRESHOLDS['extend_false_nights']} false)"],
+        ["extend: abs(Δa)/a vs JPL, start arc → extended", f"{R['extend']['da_rel_start']:.1%} → {R['extend']['da_rel']:.2%}",
+         f"≤ {EXTEND_THRESHOLDS['extend_da_rel']:.0%}"]] if R.get("extend") else [])), ""]
     L += [("**All thresholds met.**" if not fails else "**Below threshold:** " + "; ".join(fails)), ""]
     # 1 recall
     rec = R["recall"]["objects"]
@@ -912,6 +1003,30 @@ def markdown(R, N, fails, truth):
         L += [dd.get("summary", ""), "", table(dd["columns"], dd["rows"]) if dd.get("rows") else "", ""]
     else:
         L += ["Pending: measured separately (hook: `benchmarks/fixtures/validation/distant.json` with `summary`, `columns`, `rows`).", ""]
+    E = R.get("extend")
+    L += ["## 9. Extending a short arc (`extend`)", ""]
+    if E:
+        L += [f"One-line: from a {E['days_start']:.0f}-day NSC DR2 arc of the Centaur {EXTEND['name']} (4 nights), `extend` added {E['points']} points on "
+              f"{E['nights']} new nights ({E['false_nights']} false) from {', '.join(f'{k} {n}' for k, n in E['by_archive'].items())}; "
+              f"the arc grew to {E['days']:.0f} days and abs(Δa)/a against JPL went from {E['da_rel_start']:.1%} to {E['da_rel']:.2%}.", "",
+              f"Start: its NSC DR2 detections between MJD {EXTEND['arc'][0]} and {EXTEND['arc'][1]} (truth.json). Run (`--extend`, "
+              f"{E['run']}): {', '.join(f'{k}={v}' for k, v in EXTEND['run'].items())}, dates {EXTEND['start']} to {EXTEND['end']}; "
+              "the offline run replays it from the fixtures (SSOIS answers, archive selections, RICE-compressed cutouts, Gaia and "
+              f"Legacy Survey stars). False = a point more than {FALSE_ARCSEC:g}\" from JPL Horizons. Points rejected by the rules: "
+              f"{E['rejected']} ({E['rejected_real']} of them within {FALSE_ARCSEC:g}\" of JPL, i.e. real but below the cuts); "
+              f"exposures only listed (login archives): {E['listed']}; frames measured: {E['frames']}.", "",
+              table(["", "a (AU)", "JPL a (AU)", "abs(Δa)/a", "e / JPL", "i (°) / JPL", "arc (d)", "rms (\")"],
+                    [["start arc", f(E["a_start"], "{:.2f}"), f(E["a_start_jpl"], "{:.2f}"), f(E["da_rel_start"], "{:.1%}"), "", "",
+                      f(E["days_start"], "{:.0f}"), ""],
+                     ["after extend", f(E["a"], "{:.3f}"), f(E["a_jpl"], "{:.3f}"), f(E["da_rel"], "{:.3%}"),
+                      f"{E['e']:.4f} / {E['e_jpl']:.4f}", f"{E['i']:.3f} / {E['i_jpl']:.3f}", f(E["days"], "{:.0f}"), f(E["rms"])]]), "",
+              table(["iteration", "exposures stacked", "clones", "best clone S/N", "max of 32 controls", "new nights"],
+                    [[i["iteration"], i["exposures"], i["clones"], f((i["stack"] or {}).get("snr"), "{:.1f}"),
+                      f((i["stack"] or {}).get("ctl_max"), "{:.1f}"), len(i["new_nights"])] for i in E["iterations"]]), "",
+              f"Offsets of the accepted points from JPL: median {f(np.median(E['offsets']) if E['offsets'] else None)}\", "
+              f"max {f(max(E['offsets'], default=None))}\". Second forced pass: {E['second_pass']} found again.", ""]
+    else:
+        L += ["Not run (`python benchmarks/validate.py --extend` makes the fixtures).", ""]
     L += ["## Limits", "",
           "- Small samples: the numbers above come from a handful of tiles and objects chosen to keep the fixtures small; "
           "treat percentages as estimates with wide binomial errors.",
@@ -936,6 +1051,8 @@ def report(quick=False):
     R["precovery"] = precover_metric(pre, truth)
     if not quick:
         R["dynamics"] = dynamics_metric(truth)
+        if (FIX / "extend.json").exists():
+            R["extend"] = extend_metric(load("extend.json"))      # last: it replaces the cache
     N, fails = summarize(R)
     for k, v in N.items():
         print(f"{k:30s} {f(v, '{:.4g}')}")
@@ -1006,6 +1123,7 @@ def main():
                     help="re-download fixtures and JPL truth (network)")
     ap.add_argument("--select", action="store_true", help="re-pick tiles and objects (network; rewrites manifest.json)")
     ap.add_argument("--forced", action="store_true", help="forced measurements on DECam CCDs vs JPL (network)")
+    ap.add_argument("--extend", action="store_true", help="extend from a short arc with archival images; rewrites its fixtures (network)")
     ap.add_argument("--net-cache", default=None, help="cache for downloads that are not fixtures (default: $ORBITSIFT_CACHE, else a temp dir)")
     a = ap.parse_args()
     nc = a.net_cache or USER_CACHE or str(Path(tempfile.gettempdir()) / "orbitsift-validation-net")
@@ -1018,6 +1136,9 @@ def main():
         return
     if a.forced:
         forced(nc)
+        return
+    if a.extend:
+        extend_refresh()
         return
     offline()
     sys.exit(1 if report(quick=a.quick)[2] else 0)

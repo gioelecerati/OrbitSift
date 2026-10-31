@@ -409,6 +409,60 @@ def cmd_forced(a, cfg):
     return summary
 
 
+def cmd_extend(a, cfg):
+    from astropy.time import Time
+
+    from . import extend, orbit
+    from .precovery import mag_in
+    trk, obs = _obs(a.obs, a.trk)
+    arc = _arc(obs, cfg)
+    mags = _mags(obs)
+    names = [x.strip() for x in a.archives.split(",") if x.strip()]
+    bad = set(names) - set(extend.ARCHIVES)
+    if bad:
+        raise BadInput(f"unknown archive(s) {', '.join(sorted(bad))} (choose from {', '.join(extend.ARCHIVES)})")
+    V = mag_in(mags, "r") + 0.3                                  # TNO V - r ~ 0.3
+    start, end = a.start, a.end or str(np.datetime64("today"))
+    R = extend.run(arc, V, start, end, names, a.samples, a.ssois_clones, a.max_ext, a.max_exposures, a.per_night, a.max_iter,
+                   a.min_snr, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"])
+    pts = R["points"]
+    o = R["orbit"]
+    if a.backend == "findorb" and pts:                          # the reported fit (the search itself uses the internal one)
+        o = _fit(R["arc"], cfg, True, "findorb", obs + [dict(mjd=p["mid"], ra=p["ra"], dec=p["dec"], rmsRA=max(p["sig"], 0.05),
+                                                           rmsDec=max(p["sig"], 0.05), stn=p["site"], astCat="Gaia3") for p in pts])
+    nights = sorted({p["night"] for p in pts})
+    dm = [p["mag"] - (V - 0.3) for p in pts if p["mag"] is not None]      # Gaia-G zero points; TNO G - r ~ 0
+    dmag = float(np.median(dm)) if dm else None
+    sp = R["second_pass"]
+    checks = dict(new_nights=len(nights), nights_ok=len(nights) >= CONFIRM["nights"], rms_arcsec=o.rms if o else None,
+                  rms_ok=bool(o and o.bound and o.rms <= CONFIRM["rms_arcsec"]), bound=bool(o and o.bound), dmag=dmag,
+                  mag_ok=dmag is not None and abs(dmag) <= CONFIRM["dmag"], second_pass=sum(s["ok"] for s in sp),
+                  second_pass_ok=bool(sp) and all(s["ok"] for s in sp), known_checked=False)
+    bad = [k for k in ("nights", "rms", "mag", "second_pass") if not checks[f"{k}_ok"]]
+    verdict = "confirmed" if pts and not bad else ("not_confirmed:" + ",".join(bad) if pts else "no_new_nights")
+    for p in pts:
+        print(f"  {Time(p['mid'], format='mjd').iso[:16]} {p['inst']:8s} {p['filt']:3s} S/N {p['snr']:5.1f}  shape {p['shape']:.2f}  "
+              f"G {p['mag']:.2f}  sigma {p['sig']:.3f}\"")
+    if o:
+        h = orbit.helio_elements(o.x0, o.v0, o.t0)
+        print(f"{len(pts)} new points on {len(nights)} new nights; arc {arc.days:.0f} -> {R['arc'].days:.0f} d, rms {o.rms:.3f}\", "
+              f"a {h['a']:.2f} AU e {h['e']:.3f} i {h['i']:.2f} deg")
+    for inst in sorted({x["inst"] for x in R["listed"]}):                 # login archives: what to request, by hand
+        L = [x for x in R["listed"] if x["inst"] == inst]
+        print(f"  listed only: {len(L)} {inst} exposures ({Time(L[0]['mjd'], format='mjd').iso[:10]} .. "
+              f"{Time(L[-1]['mjd'], format='mjd').iso[:10]}, ids in the output) -> {L[0]['listed']}")
+    print(f"verdict {verdict}")
+    keep = ("origin", "archive", "inst", "site", "filt", "mid", "exptime", "ra", "dec", "sig", "snr", "mag", "shape", "offset", "night",
+            "iteration", "zp", "psf_fwhm", "wcs_rms", "nstar", "static_snr")
+    out = lambda L: [{k: p.get(k) for k in keep + ("reject",)} for p in L]
+    summary = dict(verdict=verdict, trk=trk, arc_days=[arc.days, R["arc"].days], new_nights=len(nights), n_points=len(pts),
+                   checks=checks, confirm_rules=CONFIRM, rules=extend.RULES, iterations=R["iterations"], frames_measured=R["frames"],
+                   archives=names, listed=len(R["listed"]), elements_helio=orbit.helio_elements(o.x0, o.v0, o.t0) if o else None)
+    _dump(dict(trk=trk, orbit=_odict(o) if o else None, points=out(pts), rejected=out(R["rejected"]), second_pass=sp,
+               listed=R["listed"], summary=summary), a.out, a)
+    return summary
+
+
 def cmd_libration(a, cfg):
     from . import dynamics, orbit
     if a.elements:
@@ -674,6 +728,18 @@ def dry_forced(a, cfg):
     return _plan(items, "orbit fit and samples (done), forced photometry: ~1 s per CCD", (1, 10), **extra)
 
 
+def dry_extend(a, cfg):
+    from . import archives, extend
+    trk, obs, arc, o, S = _cloud(a, cfg)
+    epoch, els = extend.clone_elements(S, o.t0, a.ssois_clones)
+    end = a.end or str(np.datetime64("today"))
+    items = [dict(service="cadc_ssois", what=f"SSOIS orbel search, clone {k} (elements only)",
+                  cached=archives.ssois_query(el, epoch, a.start, end)[1].exists(), s=(20, 120)) for k, el in enumerate(els)]
+    items.append(dict(service="archives", what=f"cutouts of up to {a.max_exposures} exposures per iteration (known after SSOIS)",
+                      cached=False, n=None))
+    return _plan(items, f"{a.samples} clones, stack + PSF fits: ~2 s per CCD, up to {a.max_iter} iterations", (10, 60), trk=trk)
+
+
 def dry_libration(a, cfg):
     n = a.clones + 1
     s = a.kyr * (0.24 + 0.027 * n)                    # measured on a laptop core, DOP853 rtol 1e-10
@@ -694,7 +760,7 @@ def dry_export(a, cfg):
 
 
 DRY = {"fetch": dry_fetch, "link": dry_link, "vet": dry_vet, "run": dry_run, "fit": dry_fit, "precover": dry_precover,
-       "forced": dry_forced, "libration": dry_libration, "export-ades": dry_export}
+       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "export-ades": dry_export}
 
 
 # ---- inputs key: an output whose stored key matches is up to date and is not recomputed ----
@@ -722,8 +788,8 @@ def _out(a):
         return a.output or str(Path(a.links).with_name(Path(a.links).stem.replace("_links", "") + "_vet.json"))
     if c == "run":
         return str(Path(a.outdir) / f"{tiles.tile(*a.tile)['id']}_vet.json")
-    if c in ("fit", "precover", "forced"):
-        return a.output or f"{_obs(a.obs, a.trk)[0]}_{dict(fit='orbit', precover='precovery', forced='forced')[c]}.json"
+    if c in ("fit", "precover", "forced", "extend"):
+        return a.output or f"{_obs(a.obs, a.trk)[0]}_{dict(fit='orbit', precover='precovery', forced='forced', extend='extend')[c]}.json"
     if c == "libration":
         return a.output or f"{'elements' if a.elements else _obs(a.obs, a.trk)[0]}_libration.json"
     return None
@@ -833,6 +899,27 @@ def build_parser():
     p.add_argument("--plot", action="store_true", help="save a stamp montage (needs matplotlib)")
     p.add_argument("-o", "--output", help="output JSON (default <trk>_forced.json)")
     p.set_defaults(fn=cmd_forced)
+    p = add("extend", help="extend a short-arc orbit with images from several archives (SSOIS + shift-and-stack)",
+            description="Extend a short arc with archival images: orbit clones -> CADC SSOIS 'orbel' search (only the clones' "
+            "elements are sent) -> CCD cutouts from the archives -> shift-and-stack along the clones against 32 control tracks -> "
+            "PSF fit per exposure and static test -> refit; repeated while the smaller cloud reaches new nights. Archives: cadc "
+            "(CFHT MegaCam), noirlab (DECam), eso (VST raw), ps1 (Pan-STARRS1 warps, V <= 23.5), listing (Subaru/SMOKA, Gemini, "
+            "INT: listed with instructions, never downloaded). Confirmed = >= 2 new nights, refit rms <= 0.12\", consistent "
+            "magnitudes, every point found again by a second forced pass at the final orbit; do the known-object check yourself.")
+    obs_opts(p, 20000)
+    p.add_argument("--archives", default=",".join(("cadc", "noirlab", "eso", "ps1", "listing")),
+                   help="comma-separated archives (default: all: cadc,noirlab,eso,ps1,listing)")
+    p.add_argument("--start", default="2003-01-01", help="first date searched (default 2003-01-01)")
+    p.add_argument("--end", help="last date searched (default today)")
+    p.add_argument("--ssois-clones", type=int, default=24, help="orbit clones sent to SSOIS per iteration (default 24)")
+    p.add_argument("--max-ext", type=float, default=600.0, help="use exposures where the 95%% clone cloud is shorter than this [arcsec] (default 600)")
+    p.add_argument("--max-exposures", type=int, default=40, help="exposures measured per iteration (default 40)")
+    p.add_argument("--per-night", type=int, default=4, help="exposures per night and site per iteration (default 4)")
+    p.add_argument("--max-iter", type=int, default=6, help="max iterations (default 6)")
+    p.add_argument("--min-snr", type=float, default=5.0, help="S/N of an accepted point (default 5)")
+    fitter(p)                                           # the reported refit; the search loop uses the internal fitter
+    p.add_argument("-o", "--output", help="output JSON (default <trk>_extend.json)")
+    p.set_defaults(fn=cmd_extend)
     p = add("libration", help="N-body test for Neptune-Trojan libration (orbit clones)")
     p.add_argument("obs", nargs="?", help="ADES PSV file (orbit is fitted, clones drawn from its uncertainty)")
     p.add_argument("--trk", help="track id if the file holds several")

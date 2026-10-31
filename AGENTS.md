@@ -63,6 +63,10 @@ orbitsift precover cand.psv --json
 orbitsift forced cand.psv --dry-run --json
 orbitsift forced cand.psv --plot --json
 
+# 5b. Other archives (CFHT, VST, PS1; SMOKA/Gemini listed only): grow a short arc; SSOIS gets clone elements only.
+orbitsift extend cand.psv --dry-run --json
+orbitsift extend cand.psv --json
+
 # 6. Neptune-Trojan candidates (a near 30.1 AU): libration of the orbit clones.
 orbitsift libration cand.psv --json
 
@@ -85,6 +89,7 @@ behind them.
 | NOIRLab Astro Data Archive | `forced` | 5-120 s per CCD search; ~32 MB per CCD download |
 | Gaia archive TAP | `forced` | one bulk query per 40 CCDs |
 | JPL sb_ident | `vet --ident` | seconds to minutes per field, one request at a time (`[vet] ident_backend = "skybot"` is faster) |
+| CADC SSOIS, CADC data, ESO archive, MAST PS1 | `extend` | 20-120 s per SSOIS search (one per clone, 24 per iteration); cutouts of 0.2-2 MB, VST raw frames ~250 MB (deleted once cut) |
 | MPC validator | `export-ades --validate` | only when the user asks |
 
 - OrbitSift spaces requests to each host (1 s) and runs at most 2 at a time per host, 1 for JPL

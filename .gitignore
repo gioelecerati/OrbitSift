@@ -16,3 +16,4 @@ build/
 orbitsift.toml
 target/
 *.so
+*_extend.json

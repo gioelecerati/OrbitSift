@@ -52,6 +52,8 @@ The key numbers:
   |Δi| = 0.0002° from JPL; arcs under 70 days miss a by a median 20% (worst 81%).
 - **Astrometry:** NSC DR2 positions are 0.13" rms per coordinate from JPL; forced measurements on the
   DECam images 0.031" (12 CCDs).
+- **Short arc + other archives:** `extend` grows a 27-day NSC DR2 arc of the Centaur 2015 BH518 to 1217
+  days with 7 new DECam and VST nights (0 false); |Δa|/a against JPL 2.0% -> 0.005%.
 - **Uncertainties:** JPL's a, e, i fall inside OrbitSift's 68% sample interval in 68% of 111 cases, and
   inside the 99.7% interval in only 93% (multi-year arcs are overconfident).
 
@@ -123,11 +125,40 @@ flowchart LR
 | Orbit | `fit` | Barycentric two-body fit from any MPC site, light time, covariance; samples by statistical ranging (short arcs) or linear draws. |
 | Precovery | `precover` | Exposures the orbit cloud crosses, weighted by detection probability; catalogue objects inside the cloud are refit with the arc and grown with companions. |
 | Images | `forced` | Public archive CCDs that contain the prediction, one CCD at a time; Gaia-tied forced PSF photometry; static check on other nights; stamp montage. |
+| Extend | `extend` | A short arc grown with other archives: CADC SSOIS lists the CFHT, DECam, VST, Pan-STARRS1, Subaru and Gemini exposures of the orbit clones; cutouts are stacked along the clones against 32 control tracks; PSF fits and a refit, repeated while the cloud shrinks. |
 | Dynamics | `libration` | Sun + 4 giants N-body of the orbit clones for 100 kyr: L4 / L5 librator, escaped, or other. |
 | Report | `export-ades` | ADES PSV with mid-exposure times and the right station per instrument; warnings for single-observation nights and astCat. |
 
 Details and thresholds: [docs/method.md](docs/method.md). Settings: [docs/config.md](docs/config.md).
 All commands: [docs/cli.md](docs/cli.md).
+
+## Extending a short arc
+
+```bash
+orbitsift extend cand.psv --dry-run          # the SSOIS searches it would make
+orbitsift extend cand.psv --json             # all archives; --archives cadc,noirlab to choose
+```
+
+`extend` takes an arc of days to weeks and looks for the object in other archives. Each iteration draws
+orbit clones from the fit, asks CADC SSOIS which images may hold them (only the clones' orbital elements
+are sent, never the observations), and cuts the CCDs where the clones fall from the archives that allow
+anonymous access: **CADC** (CFHT MegaCam, server-side cutouts), **NOIRLab** (DECam CP CCDs), **ESO**
+(raw VST/OmegaCAM, overscan-corrected here) and **MAST** (Pan-STARRS1 warps, only if the predicted V is
+<= 23.5; points from single warps only if V <= 22). Subaru (SMOKA), Gemini and ING exposures are listed
+with instructions, never downloaded: no login is attempted and no credentials are read.
+
+The cutouts are stacked along every clone (PSF matched filter, Gaia-tied WCS, Legacy Survey DR10 sources
+masked) and the best clone must beat 32 control tracks (the whole cloud shifted by 60-120"). On that
+track each exposure gets a PSF fit; a point is kept at S/N >= 5, PSF width ratio 0.6-1.6, a magnitude
+within 1 mag of the others and nothing at that sky position on other nights. The refit shrinks the
+cloud, the next iteration reaches farther dates, and the loop ends when no new night comes in. A second
+forced pass at the final orbit must find every point again. `confirmed` needs >= 2 new nights, rms <=
+0.12", consistent magnitudes and the second pass; the known-object check stays yours.
+
+Benchmark ([docs/VALIDATION.md](docs/VALIDATION.md), section 9, offline on ~11 MB of fixtures): from a 27-day,
+4-night NSC DR2 arc of the Centaur 2015 BH518, three iterations add 7 new nights (6 DECam, 1 VST), none false;
+the arc grows to 1217 days and abs(Δa)/a against JPL drops from 2.0% to 0.005% (rms 0.046", every point found
+again by the second pass, all within 0.21" of JPL).
 
 ## For agents
 
@@ -192,6 +223,10 @@ proprietary period.
   Centaurs or objects near a giant planet (`fit --backend findorb` fits with full perturbations). Short
   arcs constrain distance and inclination, not a and e.
 - **Known objects.** `--ident` uses JPL's fast two-body pass (~1' a decade from the orbit epoch).
+- **`extend`.** It needs the archives' coverage (SSOIS) and anonymous access; VST raw frames are not
+  flat-fielded, PS1 warps are shallow, HSC/Suprime-Cam (often the deepest) are only listed, and DECam CCDs
+  missing from the NOIRLab HDU index are skipped. The stack needs a clone near the true track: clouds
+  longer than `--max-ext` (600") wait for a refit, so an arc must first reach nights within a few months.
 - **Non-DECam data.** NSC DR2 also has Mosaic3 and 90Prime exposures; linking and vetting assume one
   site (W84 by default), ADES export uses the right station per measurement.
 
