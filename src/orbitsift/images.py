@@ -6,6 +6,7 @@ PV distortion terms were lost in our tests, a 20" error). Positions are tied to 
 same CCD; on 59 NSC DR2 detections the forced positions agree with the catalogue to 0.068" rms.
 """
 import csv
+import inspect
 import io
 import json
 import os
@@ -242,24 +243,35 @@ def stamp(d, x, y, h=25):
     return d[yi - h:yi + h + 1, xi - h:xi + h + 1].astype(float), (xi - h, yi - h)
 
 
-def star_calibration(h1, d, wcs, mid, ra, dec):
-    """Gaia stars (G 17-20.3, unsaturated) near (ra, dec) on this CCD: median WCS offset (measured -
-    Gaia) ["], PSF sigma [px] and aperture correction."""
+def _gaia_at(ra, dec, mid):
+    """Gaia DR3 stars near (ra, dec) at epoch ``mid`` (proper motions applied): ra, dec, G."""
     G = gaia_stars(ra, dec)
     yr = 2016.0 + (mid - 57388.5) / 365.25
     gra = G["ra"] + np.nan_to_num(G["pmra"]) * (yr - 2016) / 3.6e6 / np.cos(np.radians(G["dec"]))
     gde = G["dec"] + np.nan_to_num(G["pmdec"]) * (yr - 2016) / 3.6e6
+    return gra, gde, G["g"]
+
+
+def _clean_star(h1, d, x, y, g):
+    """Calibration star: G 17-20.3, its 25 px stamp on the CCD, finite and below 0.7 x SATURATE."""
+    if not 17.0 <= g <= 20.3:
+        return False
+    st, o = stamp(d, x, y, 12)
+    return not (st is None or st.max() > 0.7 * h1.get("SATURATE", 40000) or not np.isfinite(st).all())
+
+
+def star_calibration(h1, d, wcs, mid, ra, dec):
+    """Gaia stars (G 17-20.3, unsaturated) near (ra, dec) on this CCD: median WCS offset (measured -
+    Gaia) ["], PSF sigma [px] and aperture correction."""
+    gra, gde, g = _gaia_at(ra, dec, mid)
     if not len(gra):
         return dict(n=0)
     x, y = wcs.world2pix(gra, gde)
-    sat = h1.get("SATURATE", 40000)
     rows = []
     for k in range(len(gra)):
-        if not 17.0 <= G["g"][k] <= 20.3:
+        if not _clean_star(h1, d, x[k], y[k], g[k]):
             continue
         st, o = stamp(d, x[k], y[k], 12)
-        if st is None or st.max() > 0.7 * sat or not np.isfinite(st).all():
-            continue
         bg, sg = background(st, 8)
         im = st - bg
         p, e, _ = gauss_fit(im, x[k] - o[0], y[k] - o[1], 2.0, sg, free_s=True, R=7)
@@ -302,30 +314,128 @@ def measure(path, pred_fn):
     f0, e0 = psf_flux(im, px, py, s, sg)
     out.update(bg=bg, sig=sg, flux_forced=f0, snr_forced=f0 / e0)
     Ci = np.linalg.inv(np.asarray(C) + np.eye(2) * (s * PIX) ** 2)
+    xi, yi = _peak(im, o, w.pix2world, a0, d0, Ci, s)
+    pf, ef, c2 = gauss_fit(im, xi, yi, s, sg)
+    pfs, _, _ = gauss_fit(im, pf[1], pf[2], s, sg, free_s=True)
+    f1, e1 = psf_flux(im, pf[1], pf[2], s, sg)
+    ra_raw, dec_raw = (float(v) for v in w.pix2world(pf[1] + o[0], pf[2] + o[1]))
+    flux = pf[0] * S.get("apc", 1.0)
+    zp = out["magzero"]
+    out.update(x=float(pf[1] + o[0]), y=float(pf[2] + o[1]), **_tie(ra_raw, dec_raw, S, a0, d0, C, Ci),
+               sx=float(ef[1] * PIX), sy=float(ef[2] * PIX), snr_fit=f1 / e1, flux=float(flux), chi2=c2,
+               mag=float(zp - 2.5 * np.log10(flux)) if flux > 0 and zp else None,
+               magerr=float(1.0857 * ef[0] / pf[0]) if pf[0] > 0 else None, s_ratio=float(pfs[3] / s))
+    return out, (im, (px, py), (float(pf[1]), float(pf[2])))
+
+
+def _peak(im, o, pix2world, a0, d0, Ci, s):
+    """Start of the target fit: matched-filter peak of stamp ``im`` (origin ``o``) inside the 3-sigma ellipse
+    (inverse covariance Ci ["^-2]) around the prediction (a0, d0) -> stamp pixel (x, y)."""
     yy, xx = np.mgrid[:im.shape[0], :im.shape[1]]
-    rr, dd = w.pix2world(xx.ravel() + o[0], yy.ravel() + o[1])
+    rr, dd = pix2world(xx.ravel() + o[0], yy.ravel() + o[1])
     off = np.c_[((rr - a0 + 180) % 360 - 180) * np.cos(np.radians(d0)) * 3600, (dd - d0) * 3600]
     dm = np.sqrt(np.einsum("ij,jk,ik->i", off, Ci, off)).reshape(im.shape)
     mf = gaussian_filter(im, s)
     mf[dm > 3] = -np.inf
     yi, xi = np.unravel_index(np.argmax(mf), mf.shape)
-    pf, ef, c2 = gauss_fit(im, xi, yi, s, sg)
-    pfs, _, _ = gauss_fit(im, pf[1], pf[2], s, sg, free_s=True)
-    f1, e1 = psf_flux(im, pf[1], pf[2], s, sg)
-    ra_raw, dec_raw = (float(v) for v in w.pix2world(pf[1] + o[0], pf[2] + o[1]))
+    return xi, yi
+
+
+def _tie(ra_raw, dec_raw, S, a0, d0, C, Ci):
+    """Raw WCS position -> Gaia-tied ra, dec (minus the CCD's star offset S, if >= 3 stars), offset from the
+    prediction ["] and its Mahalanobis distances (prediction covariance C; Ci = inverse of C + PSF)."""
     ra, de = ra_raw, dec_raw
     if S.get("n", 0) >= 3:
         ra -= S["dra"] / 3600 / np.cos(np.radians(de))
         de -= S["ddec"] / 3600
     o_ = np.array([((ra - a0 + 180) % 360 - 180) * np.cos(np.radians(d0)) * 3600, (de - d0) * 3600])
-    flux = pf[0] * S.get("apc", 1.0)
+    return dict(ra=ra, dec=de, ra_raw=ra_raw, dec_raw=dec_raw, offset=o_.tolist(),
+                dmah=float(np.sqrt(o_ @ np.linalg.inv(C) @ o_)), dmah_psf=float(np.sqrt(o_ @ Ci @ o_)))
+
+
+def _psf_phot(d, err, x, y, fwhm, n, bkg, free_fwhm=False, fixed_xy=False):
+    """photutils PSFPhotometry of sources at pixel (x, y) arrays: circular Gaussian PRF (fwhm [px] fixed unless
+    ``free_fwhm``), fit box n x n px, local background ``bkg``, pixel errors ``err`` -> results table."""
+    from astropy.table import Table
+    from photutils.psf import CircularGaussianPRF, PSFPhotometry
+    m = CircularGaussianPRF(fwhm=fwhm)
+    m.fwhm.fixed, m.x_0.fixed, m.y_0.fixed = not free_fwhm, fixed_xy, fixed_xy
+    kw = "local_bkg_estimator" if "local_bkg_estimator" in inspect.signature(PSFPhotometry).parameters else "localbkg_estimator"  # < 3.0
+    ph = PSFPhotometry(m, (n, n), aperture_radius=fwhm, **{kw: bkg})
+    return ph(d, error=err, init_params=Table(dict(x=np.atleast_1d(x), y=np.atleast_1d(y))))
+
+
+def measure_photutils(path, pred_fn):
+    """``measure`` with every measurement made by photutils (Bradley et al., doi:10.5281/zenodo.596036) and the
+    WCS evaluated by astropy.wcs: pixel errors from Background2D (rms, 64 px boxes), local backgrounds from
+    annuli (LocalBackground, MMM), PSF fits with PSFPhotometry (circular Gaussian PRF) of the Gaia field stars
+    (free FWHM: median WCS offset, FWHM, aperture correction with aperture_photometry in 3 FWHM) and of the
+    target (FWHM fixed to the stars'; forced flux at the prediction, then free position from the same start as
+    ``measure``). Same fields as ``measure`` plus ``backend`` and ``photutils`` (version)."""
+    from astropy.io import fits
+    from astropy.stats import SigmaClip
+    from astropy.wcs import WCS
+    try:
+        import photutils
+        from photutils.aperture import CircularAperture, aperture_photometry
+        from photutils.background import Background2D, LocalBackground, MedianBackground, MMMBackground
+    except ImportError:
+        raise ValueError("photutils is not installed: pip install 'orbitsift[photutils]'") from None
+    h0, h1, d, _, mid = open_ccd(path)
+    w = WCS(fits.Header({k: v for k, v in h1.items() if k not in ("HISTORY", "COMMENT", "")}))
+    p2w = lambda x, y: w.all_pix2world(x, y, 0)
+    a0, d0, C = pred_fn(mid)
+    err = Background2D(d, 64, filter_size=3, sigma_clip=SigmaClip(3.0), bkg_estimator=MedianBackground()).background_rms
+    gra, gde, g = _gaia_at(a0, d0, mid)
+    S = dict(n=0)
+    if len(gra):
+        gx, gy = w.all_world2pix(gra, gde, 0)
+        k = np.array([i for i in range(len(gra)) if _clean_star(h1, d, gx[i], gy[i], g[i])], int)
+        if len(k):
+            t = _psf_phot(d, err, gx[k], gy[k], 2.0 * 2.355, 15, LocalBackground(8, 15, bkg_estimator=MMMBackground()), free_fwhm=True)
+            xf, yf, ff, sf = (np.asarray(t[c], float) for c in ("x_fit", "y_fit", "flux_fit", "fwhm_fit"))
+            sf = sf / 2.355
+            ok = ((0.8 < sf) & (sf < 6) & (ff > 30 * err[np.round(yf).astype(int).clip(0, d.shape[0] - 1),
+                                                                 np.round(xf).astype(int).clip(0, d.shape[1] - 1)] * sf)
+                  & (np.asarray(t["x_err"], float) < 0.1) & np.isfinite(xf + yf + ff))
+            if ok.sum() >= 3:
+                xf, yf, ff, sf, bk, k = xf[ok], yf[ok], ff[ok], sf[ok], np.asarray(t["local_bkg"], float)[ok], k[ok]
+                aps = [CircularAperture((a, b), r=3 * 2.355 * c) for a, b, c in zip(xf, yf, sf)]
+                apc = [(float(aperture_photometry(d, ap)["aperture_sum"][0]) - b * ap.area) / f for ap, b, f in zip(aps, bk, ff)]
+                r_, d_ = p2w(xf, yf)
+                S = dict(n=int(ok.sum()), dra=float(np.median(((r_ - gra[k] + 180) % 360 - 180) * np.cos(np.radians(gde[k])) * 3600)),
+                         ddec=float(np.median((d_ - gde[k]) * 3600)), s=float(np.median(sf)), apc=float(np.median(apc)))
+            else:
+                S = dict(n=int(ok.sum()))
+    s = S.get("s", (h1.get("FWHM", 4.5) or 4.5) / 2.355)
+    out = dict(file=Path(path).name, mid=mid, date_obs=h0["DATE-OBS"], exptime=h0["EXPTIME"],
+               filt=str(h0.get("FILTER", "")).split()[0] if h0.get("FILTER") else "", magzero=h0.get("MAGZERO"),
+               observer=h0.get("OBSERVER"), propid=h0.get("PROPID"), pred=[a0, d0], pred_cov=np.asarray(C).tolist(),
+               stars=S, fwhm=float(s * 2.355 * PIX), backend="photutils", photutils=photutils.__version__)
+    x, y = (float(v) for v in w.all_world2pix(a0, d0, 0))
+    st, o = stamp(d, x, y)
+    if st is None or not np.isfinite(st).all():
+        out["err"] = "edge or bad pixels"
+        return out, None
+    bkg = LocalBackground(12, 25, bkg_estimator=MMMBackground())
+    bg, sg = float(np.ravel(bkg(d, x, y))[0]), float(err[int(round(y)), int(round(x))])
+    fw, n = s * 2.355, 2 * int(max(2.5 * s * 2.355, 6)) + 1
+    t0 = _psf_phot(d, err, x, y, fw, n, bkg, fixed_xy=True)[0]
+    out.update(bg=bg, sig=sg, flux_forced=float(t0["flux_fit"]), snr_forced=float(t0["flux_fit"] / t0["flux_err"]))
+    im = st - bg
+    Ci = np.linalg.inv(np.asarray(C) + np.eye(2) * (s * PIX) ** 2)
+    xi, yi = _peak(im, o, p2w, a0, d0, Ci, s)
+    t = _psf_phot(d, err, xi + o[0], yi + o[1], fw, n, bkg)[0]
+    tf = _psf_phot(d, err, t["x_fit"], t["y_fit"], fw, n, bkg, free_fwhm=True)[0]
+    xf, yf, f, ef = (float(t[c]) for c in ("x_fit", "y_fit", "flux_fit", "flux_err"))
+    ra_raw, dec_raw = (float(v) for v in p2w(xf, yf))
+    flux = f * S.get("apc", 1.0)
     zp = out["magzero"]
-    out.update(x=float(pf[1] + o[0]), y=float(pf[2] + o[1]), ra=ra, dec=de, ra_raw=ra_raw, dec_raw=dec_raw,
-               sx=float(ef[1] * PIX), sy=float(ef[2] * PIX), snr_fit=f1 / e1, flux=float(flux), chi2=c2,
+    out.update(x=xf, y=yf, **_tie(ra_raw, dec_raw, S, a0, d0, C, Ci), sx=float(t["x_err"] * PIX), sy=float(t["y_err"] * PIX),
+               snr_fit=f / ef, flux=float(flux), chi2=float(t["reduced_chi2"]) if "reduced_chi2" in t.colnames else None,
                mag=float(zp - 2.5 * np.log10(flux)) if flux > 0 and zp else None,
-               magerr=float(1.0857 * ef[0] / pf[0]) if pf[0] > 0 else None, s_ratio=float(pfs[3] / s),
-               offset=o_.tolist(), dmah=float(np.sqrt(o_ @ np.linalg.inv(C) @ o_)), dmah_psf=float(np.sqrt(o_ @ Ci @ o_)))
-    return out, (im, (px, py), (float(pf[1]), float(pf[2])))
+               magerr=float(1.0857 * ef / f) if f > 0 else None, s_ratio=float(tf["fwhm_fit"] / fw))
+    return out, (im, (x - o[0], y - o[1]), (xf - o[0], yf - o[1]))
 
 
 def target_queries(samples, t0, start_mjd, end_mjd, max_ext=13.0, site="W84"):

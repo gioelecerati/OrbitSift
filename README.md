@@ -204,8 +204,9 @@ proprietary period.
 
 ## Using peer-reviewed backends
 
-The internal orbit fitter and integrator are the defaults (the search makes millions of fits). For
-published results, two steps can be handed to established external codes, which OrbitSift only calls:
+The internal orbit fitter, integrator and forced measurement are the defaults (the search makes millions
+of fits). For published results, three steps can be handed to established external codes, which
+OrbitSift only calls:
 
 ```bash
 export ORBITSIFT_FINDORB=/path/to/fo           # or put Find_Orb's fo on PATH
@@ -213,6 +214,8 @@ orbitsift fit cand.psv --backend findorb --json                  # orbit, covari
 orbitsift forced cand.psv --backend findorb --json               # the confirmation refit with Find_Orb
 pip install "orbitsift[rebound]"
 orbitsift libration cand.psv --backend rebound --fit-backend findorb --json   # WHFast, clones from fo's covariance
+pip install "orbitsift[photutils]"
+orbitsift forced cand.psv --measure photutils --backend findorb --json      # positions and fluxes by photutils
 ```
 
 - **Find_Orb** (`--backend findorb`): build `fo` from https://github.com/Bill-Gray/find_orb and set
@@ -225,15 +228,24 @@ orbitsift libration cand.psv --backend rebound --fit-backend findorb --json   # 
   `--samples` are linear draws from its covariance. `precover` keeps the internal fitter.
 - **REBOUND** (`libration --backend rebound`): the same bodies, masses, initial states and analysis as
   the internal integrator, integrated with WHFast (step ~P_Jupiter/25), 30-100x faster here.
-- Both are GPL. OrbitSift (MIT) contains no code of either: `fo` runs as a separate program, REBOUND is
-  an optional import.
+- **photutils** (`forced --measure photutils`): every forced measurement is made by photutils
+  (PSFPhotometry with a circular Gaussian PRF, LocalBackground, Background2D errors, aperture correction)
+  with the WCS from astropy.wcs: target centroid and flux, and the Gaia DR3 field-star centroids that tie
+  the position to Gaia; same output fields plus `backend: "photutils"` and its version. On 40 archival
+  CCDs (the 5 NSC DR2 detections of 2014 QX441 and 35 other forced measurements) it agrees with the
+  internal measurement to <= 0.015" (median 0.0002") and 0.90-1.06 in flux (median 1.01); on QX441 to
+  <= 0.005" and 0.2-0.7% (`tests/test_photutils.py`).
+- Find_Orb and REBOUND are GPL. OrbitSift (MIT) contains no code of either: `fo` runs as a separate
+  program, REBOUND is an optional import. photutils (BSD-3) is an optional import too.
 - Agreement on the Neptune Trojan 2005 TN53 (23 MPC observations, 2005-2007): Find_Orb and the internal
   fit differ by 0.1-0.7 sigma in every element; REBOUND and the internal integrator give the same
   libration centre and amplitude to 0.01 deg over 100 kyr (`tests/test_external.py`), and clones from
   either fit give the same libration (centre 59.1 deg, amplitude 10.0 vs 9.9 deg).
 
 Cite them when you use them: Find_Orb, Gray 2022, ascl:2202.016; REBOUND, Rein & Liu 2012, A&A 537,
-A128; WHFast, Rein & Tamayo 2015, MNRAS 452, 376; JPL DE440, Park et al. 2021, AJ 161, 105.
+A128; WHFast, Rein & Tamayo 2015, MNRAS 452, 376; JPL DE440, Park et al. 2021, AJ 161, 105; photutils,
+Bradley et al., doi:10.5281/zenodo.596036 (cite the version you used); Astropy, Astropy Collaboration
+2022, ApJ 935, 167.
 
 ## Citing
 
@@ -259,7 +271,8 @@ wording from each provider's website**:
 - **JPL** SBDB / Horizons / sb_ident: https://ssd.jpl.nasa.gov.
 - **Method:** Bernstein & Khushalani 2000, AJ 120, 3323 (linking model).
 - **External backends**, if used: Find_Orb (Gray 2022, ascl:2202.016), REBOUND (Rein & Liu 2012, A&A
-  537, A128) with WHFast (Rein & Tamayo 2015, MNRAS 452, 376), JPL DE440 (Park et al. 2021, AJ 161, 105).
+  537, A128) with WHFast (Rein & Tamayo 2015, MNRAS 452, 376), JPL DE440 (Park et al. 2021, AJ 161, 105),
+  photutils (Bradley et al., doi:10.5281/zenodo.596036).
 
 ## Development
 

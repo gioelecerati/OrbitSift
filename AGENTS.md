@@ -122,13 +122,15 @@ behind them.
 
 ## Published backends (optional)
 
-For results that go into a paper, delegate the orbit fit to Find_Orb and the libration integration to
-REBOUND; the internal ones stay the defaults (and are what the search uses):
+For results that go into a paper, delegate the orbit fit to Find_Orb, the libration integration to
+REBOUND and the forced measurements to photutils; the internal ones stay the defaults (and are what the
+search uses):
 
 ```bash
 orbitsift fit cand.psv --backend findorb --json        # needs fo ($ORBITSIFT_FINDORB or PATH) with a JPL DE file
 orbitsift forced cand.psv --backend findorb --json     # confirmation refit with Find_Orb
 orbitsift libration cand.psv --backend rebound --fit-backend findorb --json   # pip install "orbitsift[rebound]"
+orbitsift forced cand.psv --measure photutils --backend findorb --json   # pip install "orbitsift[photutils]"
 ```
 
 - Exit 2 if the backend is missing or Find_Orb has no JPL DE ephemeris; set it up, do not fall back silently.
@@ -136,6 +138,8 @@ orbitsift libration cand.psv --backend rebound --fit-backend findorb --json   # 
 - Its state/covariance are at Find_Orb's epoch (`t0_jd_tdb`), not at the internal one.
 - Do not pass settings on fo's command line yourself (`KEY=VALUE`): fo saves them into the user's
   `~/.find_orb/environ.dat`.
+- Forced measurements from `--measure photutils` carry `backend: "photutils"`; do not mix them with
+  internal ones in a result you call photutils-only.
 - Report disagreements between backends to the user (numbers), do not pick the one you like.
 
 ## Extending

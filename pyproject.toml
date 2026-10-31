@@ -31,6 +31,7 @@ test = ["pytest>=7"]
 native = ["orbitsift-native"]   # compiled kernels, same results (build: pip install ./native)
 mcp = ["mcp>=1.2"]              # orbitsift-mcp: the commands as MCP tools
 rebound = ["rebound>=4"]        # libration --backend rebound (GPL; REBOUND WHFast)
+photutils = ["photutils>=2.0"]   # forced --measure photutils (BSD; Bradley et al.)
 
 [project.scripts]
 orbitsift = "orbitsift.cli:main"

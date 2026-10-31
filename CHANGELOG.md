@@ -12,6 +12,12 @@
 
 ### Added
 
+- `forced --measure photutils` (extra `photutils`, `images.measure_photutils`): the forced measurement made
+  entirely with photutils (PSFPhotometry, circular Gaussian PRF, LocalBackground, Background2D errors,
+  aperture correction) and astropy.wcs, including the Gaia DR3 field-star centroids of the astrometric
+  tie; same fields plus `backend` and the photutils version. On 40 archival CCDs it agrees with the
+  internal measurement to <= 0.015" and within 0.90-1.06 in flux. Default measurement, outputs and inputs
+  key unchanged (`measure` now shares its peak search and Gaia tie with it; identical values on 40 CCDs).
 - Optional published backends (`orbitsift.external`): `fit --backend findorb` and `forced --backend
   findorb` (confirmation refit) run Find_Orb's `fo` as a separate program (`$ORBITSIFT_FINDORB` or
   PATH; JPL DE ephemeris required) and return the usual orbit JSON with `backend: "findorb"` and the fo

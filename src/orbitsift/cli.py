@@ -329,7 +329,11 @@ def _forced_end(a, cfg):
 
 
 def cmd_forced(a, cfg):
+    import importlib.util
     from . import images, orbit
+    if a.measure_backend == "photutils" and importlib.util.find_spec("photutils") is None:
+        raise BadInput("photutils is not installed: pip install 'orbitsift[photutils]'")
+    measure = images.measure_photutils if a.measure_backend == "photutils" else images.measure
     trk, obs = _obs(a.obs, a.trk)
     arc = _arc(obs, cfg)
     o = _fit(arc, cfg)
@@ -358,7 +362,7 @@ def cmd_forced(a, cfg):
             m = ((xy >= lo) & (xy <= hi)).all(1)
             return float(RA[0, 0]), float(DE[0, 0]), np.cov(xy[m].T) + np.eye(2) * 1e-4
         try:
-            r, st = images.measure(p, pred)
+            r, st = measure(p, pred)
         except Exception as e:
             r, st = dict(file=p.name, err=repr(e)), None
         r["validation"] = any(abs(x["mjd"] - r.get("mid", 0)) < 30 / 86400 for x in rep)
@@ -823,6 +827,8 @@ def build_parser():
     p.add_argument("--end", help="last date (default today)")
     p.add_argument("--min-snr", type=float, help="S/N cut for 'accepted' (default 5)")
     fitter(p)                                           # the refit with the accepted measurements (confirmation)
+    p.add_argument("--measure", dest="measure_backend", choices=("internal", "photutils"), default="internal",
+                   help="forced PSF measurement: internal (default) or photutils (extra 'photutils', see README)")
     p.add_argument("--download-dir", help="where CCDs are stored (default <cache>/ccd)")
     p.add_argument("--plot", action="store_true", help="save a stamp montage (needs matplotlib)")
     p.add_argument("-o", "--output", help="output JSON (default <trk>_forced.json)")

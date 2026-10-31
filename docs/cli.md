@@ -41,7 +41,7 @@ match the catalogue the positions were tied to (Gaia2 for NSC DR2 measurements, 
 |---|---|---|
 | `fit OBS.psv [--trk ID] [--samples N] [--backend findorb]` | `<trk>_orbit.json` | Best bound barycentric orbit, covariance, elements, residuals; with `--samples` the uncertainty cloud and element percentiles. `--backend findorb`: the fit is made by Find_Orb (below). |
 | `precover OBS.psv [--max-tiles N]` | `<trk>_precovery.json` | Candidates sorted by number of points, then rms; `per_year` gives searched exposures, expected detections and cloud size. |
-| `forced OBS.psv [--start DATE --end DATE --max-ext ARCSEC --plot]` | `<trk>_forced.json`, `<trk>_forced.png` | Downloads CCDs to `<cache>/ccd` (or `--download-dir`). |
+| `forced OBS.psv [--start DATE --end DATE --max-ext ARCSEC --plot] [--measure photutils]` | `<trk>_forced.json`, `<trk>_forced.png` | Downloads CCDs to `<cache>/ccd` (or `--download-dir`). `--measure photutils`: the measurements are made by photutils (below). |
 | `libration OBS.psv` or `--elements A E I NODE PERI M --epoch JD` | `<name>_libration.json` | `--kyr 100 --clones 20 --plot`. From observations, clones are orbit samples. `--backend rebound`: REBOUND WHFast integration; `--fit-backend findorb`: Find_Orb orbit, clones drawn from its covariance. |
 
 `forced --backend findorb` makes the confirmation refit (arc + accepted measurements) with Find_Orb;
@@ -58,6 +58,17 @@ command line, because fo saves such settings into environ.dat). Weights: each ro
 `rebound`) integrates the same bodies, masses and initial states with WHFast and adds `backend` and
 `rebound` (version) to the result. A backend that is not installed, or Find_Orb without a JPL DE
 ephemeris, exits 2. Without `--backend` nothing changes (the inputs key too).
+
+`forced --measure photutils` (extra `photutils`, `images.measure_photutils`) replaces every measurement
+on the CCD with photutils and astropy: astropy.wcs for the TPV WCS; Background2D rms (64 px boxes) as
+pixel errors; LocalBackground (MMM) in 8-15 px annuli for the Gaia DR3 field stars (G 17-20.3,
+unsaturated) and 12-25 px for the target; PSFPhotometry with a circular Gaussian PRF, free FWHM for
+the stars (median offset measured - Gaia, FWHM, aperture correction in 3 FWHM with
+aperture_photometry) and the stars' FWHM for the target (forced flux at the prediction, then a free
+position from the same matched-filter start as the internal fit). The measurements have the same
+fields (`snr_fit` = flux / flux_err of the fit, `chi2` = photutils' reduced chi2) plus
+`backend: "photutils"` and `photutils` (version); the acceptance cuts are unchanged. It is ~6x slower
+(~0.7 s per CCD). Combine with `--backend findorb` for a refit made by published software only.
 
 `--trk` picks a track when the file holds several (trkSub, provID or permID). Observation sigma in fits
 is the config value `[orbit] sigma` (0.15") for every point, because catalogue and forced errors are
