@@ -50,7 +50,10 @@ def predict(p, t, E):
     gd = p[5] if len(p) > 5 else 0.0
     c = 0.5 * GM_SUN * g ** 3 * t ** 2
     den = 1 + gd * t - c - g * E[:, 2]
-    return np.c_[(a * (1 - c) + ad * t - g * E[:, 0]) / den, (b * (1 - c) + bd * t - g * E[:, 1]) / den]
+    out = np.empty((len(den), 2))                     # (np.c_ costs more than the arithmetic)
+    out[:, 0] = (a * (1 - c) + ad * t - g * E[:, 0]) / den
+    out[:, 1] = (b * (1 - c) + bd * t - g * E[:, 1]) / den
+    return out
 
 
 def jacobian(p, t, E):
@@ -181,7 +184,7 @@ def _maybe_near(grid, Q, cell):
 
 
 def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin=4, rms_max=None, mag=None,
-         dmag=1.0, dtmax=40.0, rcap=600.0):
+         dmag=1.0, dtmax=40.0, rcap=600.0, gate=None):
     """All sets of detections on >= nmin distinct nights that fit one bound orbit at 1/gamma in [1/gmax, 1/gmin].
 
     theta, t (days from the frame epoch), night (int), E: from to_plane. sig: astrometric sigma [arcsec].
@@ -191,6 +194,10 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
     by night along the fitted orbit: the 10 detections nearest to the prediction (within rcap ") are
     tried in order and the first that keeps rms <= rms_max is added.
     mag (optional): magnitudes; detections in a set must agree within dmag.
+    gate (optional, e.g. 4): extension candidates farther from the prediction at their own epoch than
+    gate * sqrt((rms_max / sig)^2 (n + 1) + 12) * sig * sqrt(1 + lambda_max(J H J^T)) (H: the set's fit covariance
+    / sig^2 with the priors, n: set size) are not fitted. The linearised refit could not bring them under
+    rms_max, so the links are the same (gate 3 and 4: identical on the dense test tiles; 2 was not).
     Returns [(sorted detection indices, p, rms ["])], longest first, no two sharing >= 2 detections."""
     rms_max = rms_max or 2.5 * sig
     nseed = 3 if dtmax else nmin
@@ -219,7 +226,39 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
                 out[q] = (p[z], float(rms[z]))
         return out
 
-    def extend(ss, p):
+    def radii(todo, ss, p, g0):
+        """Gate radius [rad] per night of todo for the set ss at p (fit prior centre g0): one finite-difference
+        evaluation (jacobian's steps) at the set's epochs and the nights' mean epochs."""
+        sl = sorted(ss)
+        m = len(sl)
+        tt = np.r_[t[sl], [tn[n] for n in todo]]
+        EE = np.r_[E[sl], E[[by[n][0] for n in todo]]]
+        pr = _predict13(np.asarray(p, float)[None], tt[None], EE[None])[0]
+        J = ((pr[1:7] - pr[7:13]) / (2 * _DP)[:, None, None]).transpose(1, 2, 0)        # (epochs, 2, 6)
+        s_ = sig * AS
+        Js = J[:m].reshape(2 * m, 6)
+        A = Js.T @ Js
+        A[4, 4] += (s_ / gsig) ** 2
+        A[5, 5] += (s_ / (g0 * np.sqrt(2 * GM_SUN * g0) / 2)) ** 2
+        try:
+            H = np.linalg.inv(A)
+        except np.linalg.LinAlgError:
+            H = np.linalg.pinv(A)
+        M = np.eye(2) + J[m:] @ H @ J[m:].transpose(0, 2, 1)       # prediction + measurement covariance / sig^2
+        K2 = gate ** 2 * ((rms_max / sig) ** 2 * (len(ss) + 1) + 12) * s_ ** 2
+        return np.sqrt(K2 * np.linalg.eigvalsh(M).max(1))
+
+    def pycands(n, q, med):
+        """The 10 detections of night n nearest to q within rcap (|mag - med| < dmag), nearest first."""
+        ix = by[n]
+        # ponytail: fixed radius, the refit decides; the validated runs used this (a
+        # covariance-based radius was always above the cap)
+        c = ix[ttree[n].query_ball_point(q, rcap * AS)]
+        if mag is not None:
+            c = c[np.abs(mag[c] - med) < dmag]
+        return c[np.argsort(np.linalg.norm(theta[c] - q, axis=1))][:10]
+
+    def extend(ss, p, g0):
         """Night by night (nearest in time first), add the first of the 10 detections nearest to the
         prediction (within rcap) that keeps the fit good. Candidates are fitted in stacks of ``budget``
         tries across nights, cut at the first acceptance (the orbit, and so later predictions, change
@@ -231,21 +270,40 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
         # ponytail: budget 40 first (most seeds are chance: nothing accepted), 1 after an acceptance (real
         # movers accept night after night), x4 after a stack with none; tuned on dense survey tiles, not per tile
         cands, pos, off, budget = {}, 0, 0, 40
+        R = med = None                                # per (ss, p): gate radii, median magnitude
         while pos < len(todo):
             tries, z, o = [], pos, off
             while z < len(todo) and len(tries) < budget:
                 if z not in cands:
                     zz = range(z, min(z + max(1, budget // 4), len(todo)))
                     pr = predict(p, np.array([tn[todo[y]] for y in zz]), E[[by[todo[y]][0] for y in zz]])
-                    med = np.median(mag[list(ss)]) if mag is not None else None
-                    for y, q in zip(zz, pr):
-                        ix = by[todo[y]]
-                        # ponytail: fixed radius, the refit decides; the validated runs used this (a
-                        # covariance-based radius was always above the cap)
-                        c = ix[ttree[todo[y]].query_ball_point(q, rcap * AS)]
-                        if mag is not None:
-                            c = c[np.abs(mag[c] - med) < dmag]
-                        cands[y] = c[np.argsort(np.linalg.norm(theta[c] - q, axis=1))][:10]
+                    if med is None and mag is not None:
+                        med = np.median(mag[list(ss)])
+                    if grid is not None:                    # native search; -1: a query left to numpy (ties, edge of rcap)
+                        flat, cnt = grid.cands(pr, np.array([npos[todo[y]] for y in zz], np.int64),
+                                               None if mag is None else float(med), dmag, 10)
+                        o_ = 0
+                        for y, q, c_ in zip(zz, pr, cnt):
+                            if c_ >= 0:
+                                cands[y] = flat[o_:o_ + c_]
+                                o_ += c_
+                            else:
+                                cands[y] = pycands(todo[y], q, med)
+                    else:
+                        for y, q in zip(zz, pr):
+                            cands[y] = pycands(todo[y], q, med)
+                    if gate is not None:
+                        if R is None:
+                            R = radii(todo, ss, p, g0)
+                        gy = [y for y in zz if R[y] < rcap * AS and len(cands[y])]
+                        if gy:
+                            cat = np.concatenate([cands[y] for y in gy])
+                            d2 = ((theta[cat] - predict(p, t[cat], E[cat])) ** 2).sum(1)
+                            o_ = 0
+                            for y in gy:
+                                n_ = len(cands[y])
+                                cands[y] = cands[y][d2[o_:o_ + n_] <= R[y] ** 2]
+                                o_ += n_
                 c = cands[z][o:o + budget - len(tries)]
                 tries += [(z, k) for k in c]
                 z, o = (z + 1, 0) if o + len(c) >= len(cands[z]) else (z, o + len(c))
@@ -254,8 +312,9 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
             for (zh, k), (p2, rms2) in zip(tries, fitsets([list(ss | {k}) for _, k in tries], p[4])):
                 if rms2 <= rms_max and ok_g(p2[4]):
                     ss.add(k)
-                    p = p2
+                    g0, p = p[4], p2
                     cands, pos, off, budget = {}, zh + 1, 0, 1
+                    R = med = None
                     break
             else:
                 pos, off, budget = z, o, budget * 4
@@ -264,6 +323,8 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
     nat = _native.lib
     theta, w, t = (np.ascontiguousarray(x, float) for x in (theta, w, t))
     mag = None if mag is None else np.ascontiguousarray(mag, float)
+    grid = nat.NightGrid(theta, mag, [by[n].astype(np.int64) for n in nights], rcap * AS) if hasattr(nat, "NightGrid") else None
+    npos = {n: z for z, n in enumerate(nights)}
     found, tried = {}, set()
     for g in np.arange(gmin + dgam / 2, gmax + dgam / 2, dgam):
         u = theta + g * w
@@ -322,8 +383,11 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
                     S = np.concatenate([h[0] for h in hits])
                     Kk = np.concatenate([h[1] for h in hits])
                 seeds = []
-                for q in cand:
-                    sset = tuple(sorted({i[q], j[q], *Kk[S == q]}))
+                o_ = np.argsort(S, kind="stable")             # hits grouped by pair (Kk[S == q] per q was quadratic)
+                Ss, Ks = S[o_], Kk[o_]
+                lo, hi = np.searchsorted(Ss, cand, "left"), np.searchsorted(Ss, cand, "right")
+                for q, l_, h_ in zip(cand, lo, hi):
+                    sset = tuple(sorted({i[q], j[q], *Ks[l_:h_]}))
                     if sset not in tried:
                         tried.add(sset)
                         seeds.append(sset)
@@ -343,14 +407,20 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
                     if rms > rms_max or len(set(night[list(sset)])) < nseed or not ok_g(p[4]):
                         continue
                     if dtmax:
-                        sset, p = extend(sset, p)
+                        sset, p = extend(sset, p, g)
                         if len(set(night[list(sset)])) < nmin:
                             continue
                         p, rms = fitsets([list(sset)], p[4])[0]
                     found[sset] = (p, rms)
-    out = []
+    out, own = [], {}                                 # own: detection -> kept links holding it
     for s_ in sorted(found, key=lambda s_: (-len(s_), found[s_][1])):
-        if not any(len(set(s_) & set(o[0])) >= 2 for o in out):
+        hit = {}
+        for x in s_:
+            for o in own.get(x, ()):
+                hit[o] = hit.get(o, 0) + 1
+        if not any(v >= 2 for v in hit.values()):
+            for x in s_:
+                own.setdefault(x, []).append(len(out))
             out.append((s_, *found[s_]))
     return out
 

@@ -61,3 +61,18 @@ def test_kepler_test_rejects_chance_links():
     line_ra = ra_a[0, 0] + (mjd - mjd[0]) * 0.002
     line_dec = dec_a[0, 0] + (mjd - mjd[0]) * 0.0007
     assert not orbit.kepler_test(orbit.Arc(mjd, line_ra, line_dec))["passed"]
+
+
+def test_gate_and_native_candidates_keep_the_links():
+    """gate=4 (extension candidates outside the linearised reach are not fitted) and the native candidate search
+    (orbitsift_native.NightGrid, when installed) give the same links, bit for bit, as the plain search."""
+    from orbitsift import _native
+    rng = np.random.default_rng(3)
+    d, _, _ = synthetic_field(rng, n_movers=4, n_background=900)
+    ref = link.link_detections(d, RA0, DEC0, sig=0.15, dtmax=40)
+    assert link.link_detections(d, RA0, DEC0, sig=0.15, dtmax=40, gate=4) == ref
+    lib, _native.lib = _native.lib, None
+    try:
+        assert link.link_detections(d, RA0, DEC0, sig=0.15, dtmax=40) == ref
+    finally:
+        _native.lib = lib

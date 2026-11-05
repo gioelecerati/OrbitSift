@@ -423,6 +423,112 @@ fn py_seed_hits<'py>(
     Ok((numpy::PyArray1::from_vec(py, npass), numpy::PyArray1::from_vec(py, hs), numpy::PyArray1::from_vec(py, hk), ambiguous))
 }
 
+/// One night's detections binned on a square grid (counting sort), cells >= the query radius.
+struct Grid {
+    o0: f64,
+    o1: f64,
+    cl: f64,
+    nx: i64,
+    ny: i64,
+    start: Vec<usize>,
+    pts: Vec<usize>,
+}
+
+/// The extension candidate search of link.link: for a predicted position q on night n, the detections of n
+/// within r of q (dx^2 + dy^2 <= r^2), with |mag - med| < dmag, nearest first (np.linalg.norm distances), at most
+/// kmax. A query whose answer could differ from the numpy code (a distance within 1e-9 relative of r, where
+/// scipy's kd-tree may decide either way, or two equal distances among the first kmax + 1, where the unstable
+/// np.argsort may order them differently) gets count -1: the caller then runs the numpy code for it.
+#[pyclass(name = "NightGrid")]
+struct NightGrid {
+    th: Vec<f64>,
+    mag: Option<Vec<f64>>,
+    g: Vec<Grid>,
+    r: f64,
+}
+
+#[pymethods]
+impl NightGrid {
+    #[new]
+    #[pyo3(signature = (theta, mag, groups, r))]
+    fn new(theta: PyReadonlyArray2<'_, f64>, mag: Option<PyReadonlyArray1<'_, f64>>, groups: Vec<PyReadonlyArray1<'_, i64>>, r: f64) -> PyResult<Self> {
+        let th = theta.as_slice()?.to_vec();
+        let mag = match &mag { Some(m) => Some(m.as_slice()?.to_vec()), None => None };
+        let mut g = Vec::with_capacity(groups.len());
+        for idx in &groups {
+            let idx = idx.as_slice()?;
+            let (mut o0, mut o1, mut m0, mut m1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for &k in idx {
+                let k = k as usize;
+                o0 = o0.min(th[2 * k]); o1 = o1.min(th[2 * k + 1]);
+                m0 = m0.max(th[2 * k]); m1 = m1.max(th[2 * k + 1]);
+            }
+            if idx.is_empty() {
+                g.push(Grid { o0: 0.0, o1: 0.0, cl: 1.0, nx: 0, ny: 0, start: vec![0], pts: vec![] });
+                continue;
+            }
+            let cl = r.max((m0 - o0).max(m1 - o1) / 512.0) * 1.001;
+            let (nx, ny) = (((m0 - o0) / cl).floor() as i64 + 1, ((m1 - o1) / cl).floor() as i64 + 1);
+            let cid = |k: usize| (((th[2 * k] - o0) / cl).floor() as i64 * ny + ((th[2 * k + 1] - o1) / cl).floor() as i64) as usize;
+            let mut start = vec![0usize; (nx * ny) as usize + 1];
+            for &k in idx { start[cid(k as usize) + 1] += 1; }
+            for c in 0..(nx * ny) as usize { start[c + 1] += start[c]; }
+            let mut fill = start.clone();
+            let mut pts = vec![0usize; idx.len()];
+            for &k in idx {
+                let c = cid(k as usize);
+                pts[fill[c]] = k as usize;
+                fill[c] += 1;
+            }
+            g.push(Grid { o0, o1, cl, nx, ny, start, pts });
+        }
+        Ok(NightGrid { th, mag, g, r })
+    }
+
+    /// qs (m, 2) predicted positions, gid (m,) night positions in ``groups`` -> (flat indices, count per query).
+    #[pyo3(signature = (qs, gid, med, dmag, kmax))]
+    fn cands<'py>(&self, py: Python<'py>, qs: PyReadonlyArray2<'py, f64>, gid: PyReadonlyArray1<'py, i64>, med: Option<f64>, dmag: f64,
+                  kmax: usize) -> PyResult<(Bound<'py, numpy::PyArray1<i64>>, Bound<'py, numpy::PyArray1<i64>>)> {
+        let (q, gid) = (qs.as_slice()?, gid.as_slice()?);
+        let r2 = self.r * self.r;
+        let (mut flat, mut cnt) = (Vec::new(), Vec::with_capacity(gid.len()));
+        let mut c: Vec<(f64, usize)> = Vec::new();
+        for (s, &n) in gid.iter().enumerate() {
+            let gr = &self.g[n as usize];
+            let (q0, q1) = (q[2 * s], q[2 * s + 1]);
+            c.clear();
+            let mut amb = false;
+            let (c0, c1) = (((q0 - gr.o0) / gr.cl).floor(), ((q1 - gr.o1) / gr.cl).floor());
+            if gr.nx > 0 && c0 >= -1.0 && c0 <= gr.nx as f64 && c1 >= -1.0 && c1 <= gr.ny as f64 {
+                let (c0, c1) = (c0 as i64, c1 as i64);
+                for x in (c0 - 1).max(0)..=(c0 + 1).min(gr.nx - 1) {
+                    let (y0, y1) = ((c1 - 1).max(0), (c1 + 1).min(gr.ny - 1));
+                    if y0 > y1 { continue; }
+                    for &k in &gr.pts[gr.start[(x * gr.ny + y0) as usize]..gr.start[(x * gr.ny + y1) as usize + 1]] {
+                        let (dx, dy) = (self.th[2 * k] - q0, self.th[2 * k + 1] - q1);
+                        let d2 = dx * dx + dy * dy;
+                        if (d2 - r2).abs() <= 1e-9 * r2 { amb = true; }
+                        if !(d2 <= r2) { continue; }
+                        if let (Some(m), Some(md)) = (&self.mag, med) {
+                            if !((m[k] - md).abs() < dmag) { continue; }
+                        }
+                        c.push((d2.sqrt(), k));
+                    }
+                }
+            } else if !(c0 == c0 && c1 == c1) {
+                amb = true; // NaN prediction: let numpy decide
+            }
+            c.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            let m = c.len().min(kmax);
+            if c.len() > 1 && (0..(m + 1).min(c.len()) - 1).any(|z| c[z].0 == c[z + 1].0) { amb = true; }
+            if amb { cnt.push(-1); continue; }
+            cnt.push(m as i64);
+            flat.extend(c[..m].iter().map(|x| x.1 as i64));
+        }
+        Ok((numpy::PyArray1::from_vec(py, flat), numpy::PyArray1::from_vec(py, cnt)))
+    }
+}
+
 #[pymodule]
 fn orbitsift_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_kepler, m)?)?;
@@ -430,5 +536,6 @@ fn orbitsift_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_arc_state, m)?)?;
     m.add_function(wrap_pyfunction!(py_csv_columns, m)?)?;
     m.add_function(wrap_pyfunction!(py_seed_hits, m)?)?;
+    m.add_class::<NightGrid>()?;
     Ok(())
 }
