@@ -76,3 +76,8 @@ def test_gate_and_native_candidates_keep_the_links():
         assert link.link_detections(d, RA0, DEC0, sig=0.15, dtmax=40) == ref
     finally:
         _native.lib = lib
+    chunk, link._PAIRCHUNK = link._PAIRCHUNK, 1.0                  # every night pair in blocks
+    try:
+        assert link.link_detections(d, RA0, DEC0, sig=0.15, dtmax=40) == ref
+    finally:
+        link._PAIRCHUNK = chunk

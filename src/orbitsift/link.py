@@ -98,6 +98,9 @@ except AttributeError:                                              # pragma: no
     _LSQ = None
 
 
+_PAIRCHUNK = 1e7      # link(): expected night-pair matches per block (one 82 MB catalogue tile asked for > 30 GB in one)
+
+
 def _lstsq(A, b):
     """np.linalg.lstsq(A[i], b[i], rcond=None)[0] for every i of a stack."""
     if _LSQ is None:                                                 # pragma: no cover
@@ -320,12 +323,31 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
                 pos, off, budget = z, o, budget * 4
         return tuple(sorted(ss)), p
 
+    def pairs(A, B, r, u):
+        """Detection pairs (i of night A, j of night B) within r of each other in u, mag-consistent: one block in the
+        kd-tree's own order or, when the expected count exceeds _PAIRCHUNK, blocks of A's detections (the same pairs
+        in another order, same links; memory stays bounded on dense tiles)."""
+        nA = len(by[A])
+        k = 1 + int(4 * nA * len(by[B]) * min(1.0, np.pi * r * r / area) / _PAIRCHUNK)
+        for blk in [None] if k == 1 else np.array_split(np.arange(nA), k):
+            pr = trees[B].sparse_distance_matrix(trees[A] if blk is None else cKDTree(u[by[A][blk]]), r, output_type="ndarray")
+            if not len(pr):
+                continue
+            j, i = by[B][pr["i"]], by[A][pr["j"] if blk is None else blk[pr["j"]]]
+            del pr
+            if mag is not None:
+                keep = np.abs(mag[i] - mag[j]) < dmag
+                i, j = i[keep], j[keep]
+            yield i, j
+
     nat = _native.lib
     theta, w, t = (np.ascontiguousarray(x, float) for x in (theta, w, t))
     mag = None if mag is None else np.ascontiguousarray(mag, float)
     grid = nat.NightGrid(theta, mag, [by[n].astype(np.int64) for n in nights], rcap * AS) if hasattr(nat, "NightGrid") else None
     npos = {n: z for z, n in enumerate(nights)}
     found, tried = {}, set()
+    bits = (len(theta) + 1).bit_length()
+    area = float(np.prod(np.ptp(theta, axis=0))) or 1.0       # tangent-plane area [rad^2], for pairs()
     for g in np.arange(gmin + dgam / 2, gmax + dgam / 2, dgam):
         u = theta + g * w
         trees = {n: cKDTree(u[by[n]]) for n in nights}
@@ -337,81 +359,78 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
                 if dtmax and tn[B] - tn[A] > dtmax:
                     break
                 mids = [C for C in nights if A < C < B]
-                pr = trees[B].sparse_distance_matrix(trees[A], vmax * (tn[B] - tn[A]) + 2 * tol, output_type="ndarray")
-                if not len(pr):
-                    continue
-                j, i = by[B][pr["i"]], by[A][pr["j"]]
-                if mag is not None:
-                    keep = np.abs(mag[i] - mag[j]) < dmag
-                    i, j = i[keep], j[keep]
-                exact = nat is not None
-                if exact:                                   # same hits; near-tol distances go to the kd-tree
-                    npass, S, Kk, amb = nat.seed_hits(theta, w, u, t, mag, i, j, [(tn[C], by[C]) for C in mids], tol, cell,
-                                                      3.5 * sig * AS, gmin * 0.9, gmax * 1.1, dmag)
-                    exact = not amb
-                hits = []
-                if not exact:
-                    npass = np.zeros(len(i), int)
-                for C in mids if not exact else []:
-                    if C not in grids:
-                        grids[C] = _occupancy(u[by[C]], cell)
-                    f = (tn[C] - t[i]) / (t[j] - t[i])
-                    Q = u[i] + f[:, None] * (u[j] - u[i])
-                    cnt = np.zeros(len(Q), int)
-                    near = np.flatnonzero(_maybe_near(grids[C], Q, cell))            # exact test on these only
-                    if len(near):
-                        cnt[near] = trees[C].query_ball_point(Q[near], tol, return_length=True)
-                    if not cnt.sum():
-                        continue
-                    s_ = np.repeat(np.arange(len(i)), cnt)
-                    k = by[C][np.concatenate(trees[C].query_ball_point(Q[cnt > 0], tol)).astype(int)]
-                    fs = f[s_][:, None]
-                    R0 = theta[k] - theta[i[s_]] - fs * (theta[j[s_]] - theta[i[s_]])
-                    R1 = w[k] - w[i[s_]] - fs * (w[j[s_]] - w[i[s_]])
-                    gs = np.clip(-(R0 * R1).sum(1) / np.maximum((R1 ** 2).sum(1), 1e-30), gmin * 0.9, gmax * 1.1)
-                    res = np.linalg.norm(R0 + gs[:, None] * R1, axis=1)
-                    good = res < 3.5 * sig * AS * np.sqrt(1 + fs[:, 0] ** 2 + (1 - fs[:, 0]) ** 2)
-                    if mag is not None:
-                        good &= np.abs(mag[k] - mag[i[s_]]) < dmag
-                    s_, k = s_[good], k[good]
-                    npass += np.bincount(np.unique(s_), minlength=len(i))
-                    hits.append((s_, k))
-                cand = np.flatnonzero(npass >= nseed - 2)
-                if not len(cand):
-                    continue
-                if not exact:
-                    S = np.concatenate([h[0] for h in hits])
-                    Kk = np.concatenate([h[1] for h in hits])
-                seeds = []
-                o_ = np.argsort(S, kind="stable")             # hits grouped by pair (Kk[S == q] per q was quadratic)
-                Ss, Ks = S[o_], Kk[o_]
-                lo, hi = np.searchsorted(Ss, cand, "left"), np.searchsorted(Ss, cand, "right")
-                for q, l_, h_ in zip(cand, lo, hi):
-                    sset = tuple(sorted({i[q], j[q], *Ks[l_:h_]}))
-                    if sset not in tried:
-                        tried.add(sset)
-                        seeds.append(sset)
-                if not seeds:
-                    continue
-                fits = fitsets([list(s) for s in seeds], g)
-                # one wrong hit: refit without the worst point (a seed of nseed points cannot recover)
-                redo = [z for z, (s, (p, rms)) in enumerate(zip(seeds, fits)) if rms > rms_max and len(s) > nseed]
-                drop = []
-                for z in redo:
-                    sl = list(seeds[z])
-                    r = np.linalg.norm(theta[sl] - predict(fits[z][0], t[sl], E[sl]), axis=1)
-                    drop.append(tuple(x for x, rr in zip(sl, r) if rr < r.max()))
-                for z, s, f2 in zip(redo, drop, fitsets([list(s) for s in drop], g)):
-                    seeds[z], fits[z] = s, f2
-                for sset, (p, rms) in zip(seeds, fits):
-                    if rms > rms_max or len(set(night[list(sset)])) < nseed or not ok_g(p[4]):
-                        continue
-                    if dtmax:
-                        sset, p = extend(sset, p, g)
-                        if len(set(night[list(sset)])) < nmin:
+                for i, j in pairs(A, B, vmax * (tn[B] - tn[A]) + 2 * tol, u):
+                    exact = nat is not None
+                    if exact:                                   # same hits; near-tol distances go to the kd-tree
+                        npass, S, Kk, amb = nat.seed_hits(theta, w, u, t, mag, i, j, [(tn[C], by[C]) for C in mids], tol, cell,
+                                                          3.5 * sig * AS, gmin * 0.9, gmax * 1.1, dmag)
+                        exact = not amb
+                    hits = []
+                    if not exact:
+                        npass = np.zeros(len(i), int)
+                    for C in mids if not exact else []:
+                        if C not in grids:
+                            grids[C] = _occupancy(u[by[C]], cell)
+                        f = (tn[C] - t[i]) / (t[j] - t[i])
+                        Q = u[i] + f[:, None] * (u[j] - u[i])
+                        cnt = np.zeros(len(Q), int)
+                        near = np.flatnonzero(_maybe_near(grids[C], Q, cell))            # exact test on these only
+                        if len(near):
+                            cnt[near] = trees[C].query_ball_point(Q[near], tol, return_length=True)
+                        if not cnt.sum():
                             continue
-                        p, rms = fitsets([list(sset)], p[4])[0]
-                    found[sset] = (p, rms)
+                        s_ = np.repeat(np.arange(len(i)), cnt)
+                        k = by[C][np.concatenate(trees[C].query_ball_point(Q[cnt > 0], tol)).astype(int)]
+                        fs = f[s_][:, None]
+                        R0 = theta[k] - theta[i[s_]] - fs * (theta[j[s_]] - theta[i[s_]])
+                        R1 = w[k] - w[i[s_]] - fs * (w[j[s_]] - w[i[s_]])
+                        gs = np.clip(-(R0 * R1).sum(1) / np.maximum((R1 ** 2).sum(1), 1e-30), gmin * 0.9, gmax * 1.1)
+                        res = np.linalg.norm(R0 + gs[:, None] * R1, axis=1)
+                        good = res < 3.5 * sig * AS * np.sqrt(1 + fs[:, 0] ** 2 + (1 - fs[:, 0]) ** 2)
+                        if mag is not None:
+                            good &= np.abs(mag[k] - mag[i[s_]]) < dmag
+                        s_, k = s_[good], k[good]
+                        npass += np.bincount(np.unique(s_), minlength=len(i))
+                        hits.append((s_, k))
+                    cand = np.flatnonzero(npass >= nseed - 2)
+                    if not len(cand):
+                        continue
+                    if not exact:
+                        S = np.concatenate([h[0] for h in hits])
+                        Kk = np.concatenate([h[1] for h in hits])
+                    seeds = []
+                    o_ = np.argsort(S, kind="stable")             # hits grouped by pair (Kk[S == q] per q was quadratic)
+                    Ss, Ks = S[o_], Kk[o_]
+                    lo, hi = np.searchsorted(Ss, cand, "left"), np.searchsorted(Ss, cand, "right")
+                    for q, l_, h_ in zip(cand, lo, hi):
+                        sset = tuple(sorted({i[q], j[q], *Ks[l_:h_]}))
+                        kk = 0                                  # tried holds an exact int key per set, not the tuple:
+                        for x in reversed(sset):                # (index + 1) in its own bits-wide field; ~2.6x less memory
+                            kk = (kk << bits) | (int(x) + 1)
+                        if kk not in tried:
+                            tried.add(kk)
+                            seeds.append(sset)
+                    if not seeds:
+                        continue
+                    fits = fitsets([list(s) for s in seeds], g)
+                    # one wrong hit: refit without the worst point (a seed of nseed points cannot recover)
+                    redo = [z for z, (s, (p, rms)) in enumerate(zip(seeds, fits)) if rms > rms_max and len(s) > nseed]
+                    drop = []
+                    for z in redo:
+                        sl = list(seeds[z])
+                        r = np.linalg.norm(theta[sl] - predict(fits[z][0], t[sl], E[sl]), axis=1)
+                        drop.append(tuple(x for x, rr in zip(sl, r) if rr < r.max()))
+                    for z, s, f2 in zip(redo, drop, fitsets([list(s) for s in drop], g)):
+                        seeds[z], fits[z] = s, f2
+                    for sset, (p, rms) in zip(seeds, fits):
+                        if rms > rms_max or len(set(night[list(sset)])) < nseed or not ok_g(p[4]):
+                            continue
+                        if dtmax:
+                            sset, p = extend(sset, p, g)
+                            if len(set(night[list(sset)])) < nmin:
+                                continue
+                            p, rms = fitsets([list(sset)], p[4])[0]
+                        found[sset] = (p, rms)
     out, own = [], {}                                 # own: detection -> kept links holding it
     for s_ in sorted(found, key=lambda s_: (-len(s_), found[s_][1])):
         hit = {}
