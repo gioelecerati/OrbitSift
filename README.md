@@ -314,3 +314,10 @@ python benchmarks/run.py   # offline timings; every output checked bit for bit a
 ## License
 
 MIT, see [LICENSE](LICENSE). Changes: [CHANGELOG.md](CHANGELOG.md).
+
+## Workflow foundations
+
+For integrations with worker fleets, the experimental [workflow library](docs/workflow.md)
+provides versioned candidate/job/result records and a local SQLite coordinator with
+exclusive leases, dependency tracking and atomic followup creation. It does not run
+workers or promote completed jobs to scientific confirmations.
