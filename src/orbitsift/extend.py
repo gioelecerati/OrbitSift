@@ -498,7 +498,7 @@ def run(arc, V, start, end, names=ARCHIVES, samples=20000, ssois_clones=24, max_
                 try:
                     h0 = fits.getheader(p, 0)
                     ra, dec = pos(h0["MJD-MID"], h0["SITE"])
-                    fr = frames.get(str(p)) or Frame(p, float(np.median(ra)), float(np.median(dec)))
+                    fr = frames.get(str(p)) or Frame(p, orbit.centre_ra(ra, np.median), float(np.median(dec)))
                     f, c, s = fr.stack_fluxes(ra, dec)
                     fr.drop_maps()
                     frames[str(p)] = fr

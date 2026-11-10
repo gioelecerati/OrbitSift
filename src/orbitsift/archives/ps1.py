@@ -5,7 +5,7 @@ import io
 
 import numpy as np
 
-from .. import net
+from .. import net, orbit
 from . import PAD, stale, write_cut
 
 INSTRUMENTS = ("Pan-STARRS1",)
@@ -39,7 +39,7 @@ def _cell(cell, exp, pos, outdir):
     path = outdir / f"ps1_{cell.split('skycell.')[-1]}.fits.fz"
     ra, dec = pos(exp["mjd"] + exp["exptime"] / 2 / 86400, SITE)
     if stale(path, ra, dec, PAD / PIX):
-        a0 = float(np.median(ra))
+        a0 = orbit.centre_ra(ra, np.median)
         dx = ((ra - a0 + 180) % 360 - 180) * np.cos(np.radians(dec)) * 3600
         x0, x1, y0, y1 = dx.min(), dx.max(), dec.min() * 3600, dec.max() * 3600
         c_ra = a0 + (x0 + x1) / 2 / 3600 / np.cos(np.radians((y0 + y1) / 7200))

@@ -27,7 +27,7 @@ import numpy as np
 
 from . import catalog, known, orbit, tiles
 from .link import AS, fit, from_plane, jacobian, predict, to_plane
-from .orbit import unit
+from .orbit import centre_ra, unit
 
 
 def mid_times(det, ex):
@@ -51,7 +51,7 @@ def mid_times(det, ex):
 def miss_test(link, orph, ex, vlim, ndet, site="W84", dist_range=(30.0, 150.0)):
     """Missing-night and intra-night confirmation counts for one link (see module docstring)."""
     det = np.array(link["det"])
-    ra0, dec0, tm = det[:, 0].mean(), det[:, 1].mean(), det[:, 2].mean()
+    ra0, dec0, tm = centre_ra(det[:, 0]), det[:, 1].mean(), det[:, 2].mean()
     th, E = to_plane(det[:, 0], det[:, 1], det[:, 2], ra0, dec0, site)
     gsig = (1 / dist_range[0] - 1 / dist_range[1]) / 2
     p, rms, H = fit(th, det[:, 2] - tm, E, 1 / link["dist_au"], gsig, 0.2)
@@ -70,13 +70,13 @@ def miss_test(link, orph, ex, vlim, ndet, site="W84", dist_range=(30.0, 150.0)):
         if s1 > 5 or unit(pra, pdec)[0] @ unit(ex["ra"][e], ex["dec"][e]) < np.cos(np.radians(0.95)):
             continue
         n = int(np.floor(m - 0.5))
-        k = np.flatnonzero((np.abs(omjd - m) < 0.4) & (np.abs(ora - pra[0]) * np.cos(np.radians(pdec[0])) < 0.02)
+        k = np.flatnonzero((np.abs(omjd - m) < 0.4) & (np.abs((ora - pra[0] + 180) % 360 - 180) * np.cos(np.radians(pdec[0])) < 0.02)
                            & (np.abs(odec - pdec[0]) < 0.02))
         hit = False
         if len(k):                                    # prediction at each candidate's own mjd
             _, Ek = to_plane(ora[k], odec[k], omjd[k], ra0, dec0, site)
             qa, qd = from_plane(predict(p, omjd[k] - tm, Ek), ra0, dec0)
-            hit = bool((np.hypot((ora[k] - qa) * np.cos(np.radians(qd)), odec[k] - qd) * 3600 < 3 * s1 + 2).any())
+            hit = bool((np.hypot(((ora[k] - qa + 180) % 360 - 180) * np.cos(np.radians(qd)), odec[k] - qd) * 3600 < 3 * s1 + 2).any())
         ok_n[n] = ok_n.get(n, False) or hit
     intra_n = intra_c = 0
     for (ra, dec, mjd, _), oid in zip(det, link["ids"]):
@@ -90,11 +90,11 @@ def miss_test(link, orph, ex, vlim, ndet, site="W84", dist_range=(30.0, 150.0)):
             continue
         intra_n += 1
         k = np.flatnonzero((np.abs(omjd - mjd) < 0.4) & (np.abs(omjd - mjd) > 2e-4) & (np.abs(odec - dec) < 0.01)
-                           & (np.abs(ora - ra) * np.cos(np.radians(dec)) < 0.01))
+                           & (np.abs((ora - ra + 180) % 360 - 180) * np.cos(np.radians(dec)) < 0.01))
         if len(k):
             _, Ek = to_plane(ora[k], odec[k], omjd[k], ra0, dec0, site)
             qa, qd = from_plane(predict(p, omjd[k] - tm, Ek), ra0, dec0)
-            intra_c += bool((np.hypot((ora[k] - qa) * np.cos(np.radians(qd)), odec[k] - qd) * 3600 < 2.0).any())
+            intra_c += bool((np.hypot(((ora[k] - qa + 180) % 360 - 180) * np.cos(np.radians(qd)), odec[k] - qd) * 3600 < 2.0).any())
     found = sum(ok_n.values())
     return dict(rms_refit=rms, exp_nights=len(ok_n), found_nights=found, frac=found / len(ok_n) if ok_n else None,
                 intra_nights=intra_n, intra_conf=intra_c)
@@ -105,7 +105,7 @@ def trail_test(d, orph, trail_min=5):
     ora, odec, omjd = orph
     ra, dec, mjd = d[:3]
     k = np.flatnonzero(np.abs(omjd - mjd) < 2e-4)
-    x = (ora[k] - ra) * np.cos(np.radians(dec)) * 3600
+    x = ((ora[k] - ra + 180) % 360 - 180) * np.cos(np.radians(dec)) * 3600
     y = (odec[k] - dec) * 3600
     r = np.hypot(x, y)
     x, y = x[(r > 1) & (r < 300)], y[(r > 1) & (r < 300)]

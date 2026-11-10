@@ -7,7 +7,7 @@ import tempfile
 
 import numpy as np
 
-from .. import config, images
+from .. import config, images, orbit
 from . import PAD, box, cache, cached_json, section, stale, write_cut
 
 # SSOIS name -> (NOIRLab instrument, MPC site, short name)
@@ -124,7 +124,7 @@ def ccds(exp, ra, dec):
         return bool(((np.abs(dx) < images.CCD_HALF[0]) & (np.abs(dec - x["dec_center"]) < images.CCD_HALF[1])).any())
 
     def find():
-        a0, d0 = float(np.median(ra)), float(np.median(dec))
+        a0, d0 = orbit.centre_ra(ra, np.median), float(np.median(dec))
         r = float(np.max(images._sep(ra, dec, a0, d0)))
         recs = images.archive_hdus(round(a0, 1), round(d0, 1), math.ceil((r + 0.25) * 10) / 10)   # rounded: one search per field
         today = str(np.datetime64("today"))
@@ -163,7 +163,7 @@ def by_header(exp, ra, dec):
     from astropy.io import fits
     from astropy.wcs import WCS, FITSFixedWarning
     from .. import net
-    a0, d0 = float(np.median(ra)), float(np.median(dec))
+    a0, d0 = orbit.centre_ra(ra, np.median), float(np.median(dec))
     day = datetime.date(2000 + int(exp["id"][4:6]), int(exp["id"][6:8]), int(exp["id"][8:10]))
     c = 1 / max(np.cos(np.radians(d0)), 0.05)
     body = dict(outfields=["md5sum", "archive_filename", "release_date", "proc_type", "prod_type"],

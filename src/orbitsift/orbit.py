@@ -93,6 +93,14 @@ def unit(ra, dec):
     return np.stack([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)], -1)
 
 
+def centre_ra(ra, f=np.mean):
+    """f (np.mean or np.median) of RA values [deg] spanning less than 180 deg, across RA 0/360 too."""
+    ra = np.asarray(ra) % 360
+    if np.ptp(ra) > 180:
+        ra = np.where(ra >= 180, ra - 360, ra)
+    return float(f(ra)) % 360
+
+
 def _stumpff(z, zs):
     """Stumpff C(z), S(z); all-elliptic arrays (the usual case) skip the other branches (same values)."""
     if (z > 1e-8).all():
@@ -167,7 +175,7 @@ def predict(states, t0, mjd_utc, site="W84"):
 
 def extent(ra, dec):
     """Central 95% extent (major, minor) [arcsec] of a cloud of predicted positions."""
-    a0, d0 = np.median(ra), np.median(dec)
+    a0, d0 = centre_ra(ra, np.median), np.median(dec)
     x = ((ra - a0 + 180) % 360 - 180) * np.cos(np.radians(d0)) * 3600
     y = (dec - d0) * 3600
     _, vec = np.linalg.eigh(np.cov(x, y))

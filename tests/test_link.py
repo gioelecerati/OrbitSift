@@ -192,3 +192,28 @@ def test_multiyear_links_what_season_seeds_miss():
                              for l in link.link_detections(d, RA0, DEC0, dist_min=r0, dist_max=r1, dtmax=dt)])
     far = link.link_detections(d, RA0, DEC0, dist_min=80, dist_max=1500, dtmax=120)
     assert found(multi) == {k: len(mjd_n) for k in range(len(movers))} and found(far) == {}
+
+
+def test_link_across_ra_zero_is_kept_and_vetted():
+    """An arc straddling RA 0/360: its mean position is near RA 0, one tile owns it, the miss test sees its nights."""
+    from orbitsift import tiles, vet
+    dec0, mjd = -10.5, 57000 + np.array([0, 1, 3, 8, 15, 22, 30.0])
+    t = mjd - mjd.mean()
+    _, E = link.to_plane(np.zeros(len(mjd)), np.full(len(mjd), dec0), mjd, 0.0, dec0)
+    g = 1 / 40
+    p = np.array([0, 0, -np.sqrt(orbit.GM_SUN * g) * g, 0, g])
+    p[:2] -= link.predict(p, t, E).mean(0)                                 # parallax offset: centre the arc on RA 0
+    th = link.predict(p, t, E)
+    rng = np.random.default_rng(3)
+    th = np.vstack([th, rng.uniform(-0.009, 0.009, (300 * len(mjd), 2))])
+    m = np.r_[mjd, np.repeat(mjd, 300)]
+    ra, dec = link.from_plane(th, 0.0, dec0)
+    assert ra[:7].min() < 0.05 and ra[:7].max() > 359.95                  # the arc does cross RA 0
+    d = dict(ra=ra, dec=dec, mjd=m, V=np.full(len(m), 22.0), night=np.floor(m - 0.5).astype(int),
+             id=np.array([f"obj{k}" for k in range(len(m))]))
+    l = next(l for l in link.link_detections(d, 0.0, dec0, sig=0.15) if set(l["ids"]) == {f"obj{k}" for k in range(7)})
+    assert min(l["ra"], 360 - l["ra"]) < 0.1
+    assert sum(bool(tiles.in_core(tiles.tile(c, dec0), l["ra"], l["dec"])) for c in (0.5, 359.5)) == 1
+    ex = dict(mjd=mjd, ra=np.zeros(7), dec=np.full(7, dec0))
+    r = vet.miss_test(l, (d["ra"], d["dec"], d["mjd"]), ex, np.full(7, 24.0), {})
+    assert r["exp_nights"] == 7 and r["found_nights"] == 7

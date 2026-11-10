@@ -16,7 +16,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from . import _native
-from .orbit import GM_SUN, observer, unit
+from .orbit import GM_SUN, centre_ra, observer, unit
 
 AS = np.pi / 180 / 3600              # one arcsec in radians
 
@@ -474,7 +474,7 @@ def link_detections(d, ra0, dec0, site="W84", dist_min=30.0, dist_max=150.0, **k
     for s_, p, rms in res:
         s_ = list(s_)
         out.append(dict(n=len(s_), nights=int(len(set(d["night"][s_]))), dist_au=float(1 / p[4]), rms=float(rms),
-                        ra=float(np.mean(d["ra"][s_])), dec=float(np.mean(d["dec"][s_])), V=float(np.nanmedian(d["V"][s_])),
+                        ra=centre_ra(d["ra"][s_]), dec=float(np.mean(d["dec"][s_])), V=float(np.nanmedian(d["V"][s_])),
                         ids=[str(x) for x in d["id"][s_]],
                         det=[[float(d["ra"][k]), float(d["dec"][k]), float(d["mjd"][k]), float(d["V"][k])] for k in s_]))
     return out
