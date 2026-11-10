@@ -19,6 +19,10 @@
 
 ### Added
 
+- Cross-tile linking: `link --blocks 3` / `run --blocks 3` links the merged single-night objects of the 3x3 tiles
+  around `--tile` and keeps the links centred in it (`tiles.block`, `catalog.block_orphans`); `vet` reads the same
+  rows. 2015 VU207 (L4 Neptune Trojan): 7 nights in its tile, 9 with the block, all within 0.11" of JPL.
+
 - Point-source window by S/N (`images.SHAPE_WINDOWS`, `images.point_like`), used by `forced` and `extend`:
   PSF-width ratio 0.5-1.6 at S/N 4-6 and 0.7-1.5 above (was 0.6-1.6 everywhere), calibrated on 115 detections of
   real objects. The forced benchmark keeps the same 12 of 14 measurements; extend keeps the same 7 points.

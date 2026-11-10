@@ -45,6 +45,16 @@ the quantity u = theta + gamma (E_xy - theta E_z) moves on a straight line. So:
 6. Links with >= `nmin` = 4 nights are kept, longest and tightest first, dropping any that shares two
    detections with a kept one. A link belongs to the tile whose cell holds its mean position.
 
+**Cross-tile linking** (`link --tile RA DEC --blocks 3`). An object near 30 AU moves about 1.5 degrees in 40 days and
+leaves its tile before it collects four nights. With `--blocks 3` the single-night objects of the 3x3 tiles around
+the tile are merged (each object once) and linked together, and only links centred in the middle tile are kept, so
+neighbouring blocks do not report the same object. A neighbour with more than 30,000 detections per deg² (Galactic
+plane) is left out, and the tile is skipped if it is that dense itself or the block exceeds 200,000 detections.
+`rms_max` is 0.25" instead of 0.5": at this density the extension step otherwise adds chance detections to real
+links. The price is about ten times more links (in tile 037-28: 535 against 59, 6 surviving the vetoes against 1),
+so cross-tile survivors need the same image checks as any other link. Example: the L4 Neptune Trojan 2015 VU207
+(2016-2017) is linked on 7 nights in its tile alone and on 9 with `--blocks 3`, all within 0.11" of JPL.
+
 Defaults: 30-150 AU, astrometric sigma 0.2", magnitude agreement 1 mag. For distant planets use
 `--dist 300 1500` (the seeds' gamma tolerance then dominates and fewer chance links appear).
 

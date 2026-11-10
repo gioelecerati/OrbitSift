@@ -169,6 +169,27 @@ def vlimit(ex):
     return ex["depth"] + np.array([VCOL.get(f, 0.0) for f in ex["filt"]])
 
 
+MAX_DENSITY = 30000      # detections per deg^2 after the cuts: denser tiles (Galactic plane, bulge) are not linked
+
+
+def block_orphans(centre, block, max_density=MAX_DENSITY):
+    """Single-night rows of the tiles in ``block`` (from tiles.block), merged with each id once. A tile with more
+    than max_density detections per deg^2 (after the cuts) is left out; if it is the centre, nothing is returned."""
+    from .tiles import area
+    rows, seen = [], set()
+    for t in block:
+        rr = orphans(t["box"])
+        if len(detections(rr)["ra"]) / area(t["box"]) > max_density:
+            if t["id"] == centre["id"]:
+                return []
+            continue
+        for r in rr:
+            if r["id"] not in seen:
+                seen.add(r["id"])
+                rows.append(r)
+    return rows
+
+
 def clean(rows, fwhm_range=(0.7, 3.0), max_flags=4):
     """Shape/flag cut against cosmic rays, trails and blends (real TNO detections: fwhm 1.2-2.2", flags 0-3)."""
     f = lambda r, k: float(r[k]) if r[k] else np.nan

@@ -93,3 +93,19 @@ def test_cr_threshold_follows_the_depth_margin():
                              (22.0, 0.79, True), (22.0, 0.81, False), ("", 0.47, False), ("", 0.46, True)):
         assert vet.cr_test(d, fw, ex, 0.8, {"rmag": str(mag)}) is flagged, (mag, fw)
     assert vet.cr_test(d, 0.79, ex, 0.8, {"rmag": "23.6"}, margins=()) is True      # old flat rule
+
+
+def test_block_tiles_and_merged_rows(monkeypatch):
+    from orbitsift import catalog, tiles
+    t = tiles.tile(359.5, 10.5)
+    b = tiles.block(t)
+    assert len(b) == 9 and b[4]["id"] == t["id"] and {x["ra0"] for x in b} == {358, 359, 0}     # RA wraps
+    assert len(tiles.block(tiles.tile(10.5, 89.5))) == 6                                         # nothing beyond the pole
+    row = lambda i: dict(id=i, ra="0", dec="0", mjd="57000", fwhm="1.5", flags="0", gaia="", ls="", gmag="22", rmag="",
+                         imag="", zmag="", ymag="", vrmag="")
+    rows = {x["id"]: [row("shared"), row(x["id"])] for x in b}
+    rows[b[0]["id"]] = [row(f"dense{k}") for k in range(80000)]                          # a crowded neighbour is left out
+    monkeypatch.setattr(catalog, "orphans", lambda box: rows[next(x["id"] for x in b if x["box"] == box)])
+    assert sorted(r["id"] for r in catalog.block_orphans(t, b)) == sorted(["shared"] + [x["id"] for x in b[1:]])
+    rows[t["id"]] = rows[b[0]["id"]]
+    assert catalog.block_orphans(t, b) == []                                              # a crowded centre: nothing

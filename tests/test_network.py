@@ -1,4 +1,6 @@
 """Tests against the live services; run with ``pytest -m network``."""
+import json
+
 import numpy as np
 import pytest
 
@@ -37,3 +39,15 @@ def test_2011_mv11_from_horizons_positions():
     h = orbit.helio_elements(fit.x0, fit.v0, fit.t0)
     assert fit.rms < 0.15
     assert abs(h["a"] - 60.5) < 2 and abs(h["e"] - 0.391) < 0.02 and abs(h["i"] - 14.48) < 0.1
+
+
+def test_cross_tile_block_adds_nights_of_2015_vu207(tmp_path, monkeypatch):
+    """L4 Neptune Trojan 2015 VU207 in tile 037-28 (2016-2017): the tile alone links it on 7 nights; the 3x3 block
+    (link --blocks 3) on 9, all within 0.11" of JPL Horizons. Downloads ~18 MB of NSC DR2, runs ~5 min."""
+    from orbitsift import cli
+    monkeypatch.chdir(tmp_path)
+    ids = {"143669_14091", "143669_16034", "143669_16369", "143670_14009", "144181_15059"}
+    for n, want in ((1, 7), (3, 9)):
+        assert cli.main(["link", "--tile", "37.44", "-27.78", "--blocks", str(n), "-o", f"b{n}.json"]) == 0
+        links = json.load(open(f"b{n}.json"))["links"]
+        assert max(l["nights"] for l in links if ids & set(l["ids"])) == want

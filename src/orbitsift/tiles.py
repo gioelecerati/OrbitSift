@@ -20,6 +20,13 @@ def tile(ra, dec, margin=MARGIN):
     return dict(id=f"{ra0:03d}{dec0:+03d}", ra0=ra0, ra1=ra0 + 1, dec0=dec0, dec1=dec0 + 1, box=box)
 
 
+def block(t, n=3):
+    """The n x n tiles centred on tile t (RA wraps; rows beyond a pole are left out), RA-major order."""
+    h = n // 2
+    return [tile(t["ra0"] + 0.5 + i, t["dec0"] + 0.5 + j) for i in range(-h, h + 1) for j in range(-h, h + 1)
+            if -90 <= t["dec0"] + j <= 89]
+
+
 def tiles_in(ra0, ra1, dec0, dec1):
     """All tiles whose cell overlaps the box."""
     return [tile(a + 0.5, d + 0.5) for d in range(int(np.floor(dec0)), int(np.ceil(dec1)))

@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from . import catalog, known, orbit
+from . import catalog, known, orbit, tiles
 from .link import AS, fit, from_plane, jacobian, predict, to_plane
 from .orbit import unit
 
@@ -186,8 +186,13 @@ def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0
     ones (``apply_vetters``)."""
     box = doc["box"]
     dr = (doc["params"]["dist_min"], doc["params"]["dist_max"])
-    rows = catalog.orphans(box)
-    ex = catalog.exposures(box)
+    nb = doc.get("blocks", 1)
+    if nb > 1:                                   # cross-tile link: the same merged rows, exposures around the whole block
+        rows = catalog.block_orphans(doc["tile"], tiles.block(doc["tile"], nb))
+        ex = catalog.exposures(box, margin=1.6 + nb // 2)
+    else:
+        rows = catalog.orphans(box)
+        ex = catalog.exposures(box)
     vl = catalog.vlimit(ex)
     orph = tuple(np.array([float(r[k]) for r in rows]) for k in ("ra", "dec", "mjd"))
     fwo = {r["id"]: float(r["fwhm"]) for r in rows}

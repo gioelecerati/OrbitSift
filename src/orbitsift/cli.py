@@ -63,6 +63,10 @@ def _clean(x):
     return str(x)
 
 
+BLOCK_RMS_MAX = 0.25         # cross-tile: at 3x3 density the default 0.5" lets real links grow with chance detections
+BLOCK_MAX_DETECTIONS = 200000  # cross-tile blocks with more detections (deep fields) are skipped
+
+
 def _region(a):
     """(box, tile or None, tag) from --tile / --box."""
     if a.tile:
@@ -219,7 +223,18 @@ def cmd_link(a, cfg, out=None):
     for k, v in (("dist_min", a.dist and a.dist[0]), ("dist_max", a.dist and a.dist[1]), ("dtmax", a.dtmax), ("nmin", a.min_nights)):
         if v:
             p[k] = v
-    n_rows, d = _detections(a, box)
+    blocks = getattr(a, "blocks", 1) or 1
+    if blocks > 1:                           # cross-tile: the n x n neighbours' rows, links kept in the centre tile
+        if not t or getattr(a, "source", None):
+            raise BadInput("--blocks needs --tile and NSC DR2 (no --source)")
+        rows = catalog.block_orphans(t, tiles.block(t, blocks))
+        n_rows, d = len(rows), catalog.detections(rows)
+        p["rms_max"] = BLOCK_RMS_MAX
+        if len(d["ra"]) > BLOCK_MAX_DETECTIONS:
+            print(f"{tag}: {len(d['ra'])} detections in the {blocks}x{blocks} block > {BLOCK_MAX_DETECTIONS}: skipped")
+            d = {k: v[:0] for k, v in d.items()}
+    else:
+        n_rows, d = _detections(a, box)
     t0 = time.time()
     links = link_detections(d, (box[0] + box[1]) / 2, (box[2] + box[3]) / 2, cfg["site"], **p)
     edge = 0
@@ -229,6 +244,8 @@ def cmd_link(a, cfg, out=None):
     doc = dict(orbitsift=__version__, tile=t, box=box, site=cfg["site"], params=p, n_orphans=n_rows,
                n_detections=len(d["ra"]), nights=int(len(np.unique(d["night"]))), seconds=round(time.time() - t0, 1),
                edge_links_dropped=edge, links=links)
+    if blocks > 1:
+        doc["blocks"] = blocks
     if getattr(a, "source", None):
         doc["source"] = a.source
     print(f"{tag}: {len(d['ra'])} detections, {doc['nights']} nights -> {len(links)} links "
@@ -621,7 +638,13 @@ def _plan(items, compute, seconds=(0.0, 0.0), **extra):
                 download_mb=round(sum(i.get("mb", 0) for i in todo), 1), est_seconds=[round(lo), round(hi)], compute=compute, **extra)
 
 
-def _tap_items(box, tag):
+def _tap_items(box, tag, t=None, blocks=1):
+    if blocks > 1 and t:                         # cross-tile: every tile of the block, exposures around the whole block
+        m = 1.6 + blocks // 2
+        return [dict(service="datalab_tap", what=f"single-night objects {x['id']}", cached=catalog.cache_path(catalog.orphans_name(
+                    x["box"])).exists(), mb=TILE_MB, s=TAP_S) for x in tiles.block(t, blocks)] + [
+                dict(service="datalab_tap", what=f"DECam exposures around {tag} +{m - 1.6:g} deg", mb=0.5, s=(5, 60),
+                     cached=catalog.cache_path(catalog.exposures_name(box, m)).exists())]
     return [dict(service="datalab_tap", what=f"single-night objects {tag}", cached=catalog.cache_path(catalog.orphans_name(box)).exists(),
                  mb=TILE_MB, s=TAP_S),
             dict(service="datalab_tap", what=f"DECam exposures around {tag}", cached=catalog.cache_path(catalog.exposures_name(box)).exists(),
@@ -646,14 +669,14 @@ def dry_fetch(a, cfg):
 
 
 def dry_link(a, cfg):
-    box, _, tag = _region(a)
-    items = [] if getattr(a, "source", None) else _tap_items(box, tag)
+    box, t, tag = _region(a)
+    items = [] if getattr(a, "source", None) else _tap_items(box, tag, t, a.blocks)
     return _plan(items, "linking: 1-20 s per tile", (1, 20))
 
 
 def dry_run(a, cfg):
-    box, _, tag = _region(a)
-    items = _tap_items(box, tag) + [dict(service="datalab_tap", cached=False, n=None,
+    box, t, tag = _region(a)
+    items = _tap_items(box, tag, t, a.blocks) + [dict(service="datalab_tap", cached=False, n=None,
                                          what="static check: 1 query per detection of each link that passes the local "
                                               "vetoes (typically 0-40 per tile)")]
     if a.ident:
@@ -665,7 +688,7 @@ def dry_run(a, cfg):
 def dry_vet(a, cfg):
     doc = json.load(open(a.links))
     n_det = sum(len(l["det"]) for l in doc["links"])
-    items = _tap_items(doc["box"], (doc.get("tile") or {}).get("id") or "box") + _vet_items(a, cfg, n_det, len(doc["links"]))
+    items = _tap_items(doc["box"], (doc.get("tile") or {}).get("id") or "box", doc.get("tile"), doc.get("blocks", 1)) + _vet_items(a, cfg, n_det, len(doc["links"]))
     return _plan(items, f"local vetoes and Kepler test on {len(doc['links'])} links: 1-10 s", (1, 10))
 
 
@@ -844,6 +867,8 @@ def build_parser():
         g = p.add_mutually_exclusive_group(required=True)
         g.add_argument("--tile", nargs=2, type=float, metavar=("RA", "DEC"), help="the 1x1 deg tile containing RA, DEC")
         g.add_argument("--box", nargs=4, type=float, metavar=("RA0", "RA1", "DEC0", "DEC1"), help="any RA/Dec box [deg]")
+        p.add_argument("--blocks", type=int, default=1, metavar="N", help="cross-tile linking: link on the N x N tiles around "
+                       "--tile (N odd, e.g. 3) and keep the links centred in it; an object near 30 AU crosses a tile in a season")
 
     def link_opts(p):
         p.add_argument("--dist", nargs=2, type=float, metavar=("MIN", "MAX"), help="distance range [AU] (default 30 150)")
@@ -951,6 +976,7 @@ def build_parser():
     p = add("run", help="fetch + link + vet one tile")
     p.add_argument("--tile", nargs=2, type=float, required=True, metavar=("RA", "DEC"), help="the 1x1 deg tile containing RA, DEC")
     p.add_argument("--box", default=None, help=argparse.SUPPRESS)
+    p.add_argument("--blocks", type=int, default=1, metavar="N", help="cross-tile linking on the N x N tiles around --tile (see link)")
     link_opts(p)
     vet_opts(p)
     p.add_argument("--outdir", default=".", help="output directory (default .)")

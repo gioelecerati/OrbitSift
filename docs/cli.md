@@ -13,7 +13,7 @@ Every command prints a short summary and writes one JSON file (name shown on scr
 | Command | Input | Output | Notes |
 |---|---|---|---|
 | `fetch --tile RA DEC` or `--box RA0 RA1 DEC0 DEC1` | | cache | Downloads single-night objects and exposures; prints counts and coverage. |
-| `link --tile RA DEC` | cache (fetched if needed) | `<tile>_links.json` | `--dist MIN MAX` (AU), `--dtmax DAYS`, `--min-nights N`. With `--tile`, links outside the tile's own cell are dropped (they belong to the neighbour). |
+| `link --tile RA DEC` | cache (fetched if needed) | `<tile>_links.json` | `--dist MIN MAX` (AU), `--dtmax DAYS`, `--min-nights N`. With `--tile`, links outside the tile's own cell are dropped (they belong to the neighbour). `--blocks 3`: cross-tile linking on the 3x3 tiles around `--tile` (see method.md). |
 | `vet LINKS.json` | `link` output | `<tile>_vet.json` | `--no-static` skips the TAP static check (faster, weaker), `--no-kepler`, `--ident` adds JPL sb_ident for survivors. |
 | `run --tile RA DEC` | | both files in `--outdir` | `link` + `vet` in one go; accepts the options of both. |
 | `link --source NAME` | a source plugin | `<tile>_links.json` | Links detections from a source plugin instead of NSC DR2 (the core `vet` refuses them: its checks use NSC DR2). |
