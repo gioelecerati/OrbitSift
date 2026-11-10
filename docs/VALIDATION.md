@@ -289,11 +289,11 @@ Start: its NSC DR2 detections between MJD 57810 and 57841 (truth.json). Run (`--
 | start arc | 28.53 | 27.98 | 2.0% |  |  | 27 |  |
 | after extend | 27.975 | 27.976 | 0.005% | 0.0936 / 0.0937 | 10.938 / 10.938 | 1217 | 0.046 |
 
-| iteration | exposures stacked | clones | best clone S/N | max of 32 controls | new nights |
-|---|---|---|---|---|---|
-| 1 | 3 | 20000 | 27.6 | 12.7 | 2 |
-| 2 | 8 | 20000 | 15.2 | 6.9 | 3 |
-| 3 | 8 | 20000 | 23.7 | 3.6 | 2 |
+| iteration | exposures stacked | clones | best clone S/N | max of 96 controls | threshold | new nights |
+|---|---|---|---|---|---|---|
+| 1 | 3 | 20000 | 27.6 | 12.7 | 13.0 | 2 |
+| 2 | 8 | 20000 | 15.2 | 13.6 | 8.7 | 3 |
+| 3 | 8 | 20000 | 23.7 | 3.6 | 3.2 | 2 |
 
 Offsets of the accepted points from JPL: median 0.100", max 0.202". Second forced pass: 7/7 found again.
 
