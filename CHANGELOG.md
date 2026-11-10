@@ -34,6 +34,10 @@
 
 ### Added
 
+- `forced` tests the link itself: if two or more input detections measured on their own images (S/N >= 4, within 1")
+  are not point sources, the verdict is `rejected:link_not_point_like` (`cli.link_point_sources`). The forced benchmark's
+  4 known TNOs all pass (0 non-point detections).
+
 - `link --mode multiyear`: 80-3000 AU in three distance passes with seed windows of 120, 250 and 600 days, extended over
   every year (the survey's multi-year linker). Synthetic test: 3 of 3 movers at 160-290 AU on six nights over 600 days
   linked on all nights; the far preset links none of them.

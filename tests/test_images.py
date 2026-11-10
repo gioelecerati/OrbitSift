@@ -97,3 +97,12 @@ def test_point_like_keeps_the_forced_benchmark():
     M = json.loads(p.read_text())["measurements"]
     acc = [m["snr"] >= 5 and m["dmah"] <= 3 and images.point_like(m["snr"], m["s_ratio"]) and m["stars"] >= 3 for m in M]
     assert acc == [m["accepted"] for m in M] and sum(acc) == 12
+
+
+def test_link_point_sources_rejects_two_artefacts():
+    from orbitsift.cli import link_point_sources
+    good = dict(snr_fit=20, offset=[0.1, 0.0], s_ratio=1.0)
+    cr = dict(snr_fit=20, offset=[0.1, 0.0], s_ratio=0.25)                       # a cosmic ray: much sharper than the PSF
+    far = dict(snr_fit=20, offset=[2.0, 0.0], s_ratio=0.25)                      # not at the detection: not tested
+    assert link_point_sources([good, good, cr]) == dict(tested=3, not_point=1, passed=True)
+    assert link_point_sources([good, cr, cr, far]) == dict(tested=3, not_point=2, passed=False)

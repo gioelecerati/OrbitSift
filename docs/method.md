@@ -155,6 +155,9 @@ test removes the chance links that only that model, or only a hyperbolic orbit, 
   0.5-1.6 x the stars' at S/N 4-6 and 0.7-1.5 above (`images.SHAPE_WINDOWS`, calibrated on 115 detections of
   real objects), >= 3 calibration stars, and no source at the same sky position (S/N > 5) on >= 2
   other-night CCDs already downloaded.
+- **The link itself:** the input detections are measured too (validation rows); if two or more of those measured at
+  S/N >= 4 within 1" are not point sources (width ratio outside the window above), the verdict is
+  `rejected:link_not_point_like`: links of cosmic rays and artefacts fit orbits too.
 - **ADES export:** rms = max(0.10", sqrt(sigma_fit^2 + 0.05^2)); magnitudes from the CP zero point
   (rms includes 0.10 mag); observers from the FITS `OBSERVER` keyword, one obsBlock per observer group.
 

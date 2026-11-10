@@ -153,6 +153,17 @@ def _mags(obs):
     return {b: float(np.median(m)) for b, m in by.items()}
 
 
+def link_point_sources(rows, min_snr=4.0, max_offset=1.0, max_bad=1):
+    """The input detections measured on their own images (forced's validation rows): those measured at S/N >= min_snr
+    within max_offset ["] whose PSF width ratio is outside the point-source window (images.point_like) are not point
+    sources; more than max_bad of them reject the link (a cosmic-ray or artefact link can fit an orbit to 0.1").
+    -> dict(tested, not_point, passed)."""
+    from . import images
+    t = [r for r in rows if r.get("snr_fit", 0) >= min_snr and np.hypot(*r.get("offset", [9, 9])) <= max_offset]
+    bad = [r for r in t if not images.point_like(r["snr_fit"], r.get("s_ratio", 0))]
+    return dict(tested=len(t), not_point=len(bad), passed=len(bad) <= max_bad)
+
+
 def _confirm(arc, points, mags, rms, bound=True):
     """The confirmation rules on new detections of a tracked object: points [(mjd, mag, band)], rms ["] and
     boundness of the orbit fitted to arc + points. -> (verdict, checks). The known-object check is not part
@@ -495,8 +506,11 @@ def cmd_forced(a, cfg):
             o2 = None
         verdict, checks = _confirm(arc, [(r["mid"], r.get("mag"), r["filt"]) for r in acc], _mags(obs),
                                    o2.rms if o2 else None, bool(o2 and o2.bound))
+    point = link_point_sources(val)
+    if not point["passed"]:
+        verdict = "rejected:link_not_point_like"
     summary = dict(verdict=verdict, trk=trk, ccds=len(T), measured=sum("err" not in r for r in R),
-                   validation=dict(n=len(val), rms_arcsec=vrms), accepted=len(acc), checks=checks, confirm_rules=CONFIRM,
+                   validation=dict(n=len(val), rms_arcsec=vrms, **point), accepted=len(acc), checks=checks, confirm_rules=CONFIRM,
                    measurements=[dict(file=r["file"], date_obs=r.get("date_obs"), filt=r.get("filt"), snr=r.get("snr_fit"),
                                       validation=r["validation"], accepted=r["accepted"],
                                       reason=r.get("reject") or r.get("err")) for r in R])
