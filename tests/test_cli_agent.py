@@ -77,6 +77,7 @@ def offline(*a, **k):
     raise AssertionError("network used")
 
 
+@pytest.mark.skipif(len(list((FIX / "cache" / "nsc").glob("orphans_*"))) < 2, reason="precovery tiles not present (benchmarks/fixtures_bundle.py)")
 def test_fit_precover_json(env, capsys, monkeypatch):
     psv = qx441_psv(env / "qx.psv")
     monkeypatch.setattr(net, "fetch", offline)
