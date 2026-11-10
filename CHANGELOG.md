@@ -34,6 +34,9 @@
 
 ### Added
 
+- `forced`: field-star calibration against Pan-STARRS1 DR2 (`images.ps1_offset`, legacypipe colour terms): every
+  measurement gains `mag_ps1` and `ps1` (n, offset, MAD) where PS1 covers the field, for colours on one scale.
+
 - `forced` tests the link itself: if two or more input detections measured on their own images (S/N >= 4, within 1")
   are not point sources, the verdict is `rejected:link_not_point_like` (`cli.link_point_sources`). The forced benchmark's
   4 known TNOs all pass (0 non-point detections).

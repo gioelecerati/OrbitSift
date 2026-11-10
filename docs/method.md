@@ -155,6 +155,12 @@ test removes the chance links that only that model, or only a hyperbolic orbit, 
   0.5-1.6 x the stars' at S/N 4-6 and 0.7-1.5 above (`images.SHAPE_WINDOWS`, calibrated on 115 detections of
   real objects), >= 3 calibration stars, and no source at the same sky position (S/N > 5) on >= 2
   other-night CCDs already downloaded.
+- **Photometry for colours:** CP magnitudes inherit each exposure's MAGZERO. Where Pan-STARRS1 DR2 covers the field
+  (Dec > -30 deg, bands g r i z), the calibration stars measured like the target are compared with PS1 mean PSF
+  magnitudes transformed to DECam with the legacypipe colour terms (DECam = PS1 + polynomial in g-i), and `mag_ps1`
+  = `mag` + their median offset (`ps1`: n, offset, MAD). Colours from same-night g and r exposures on this scale
+  reproduce the Sun's g-r = 0.44; NSC DR2 magnitudes differ from it by constant offsets (survey fields: g -0.05,
+  r +0.10, z +0.07), so NSC DR2 g-r is about 0.15 mag too blue.
 - **The link itself:** the input detections are measured too (validation rows); if two or more of those measured at
   S/N >= 4 within 1" are not point sources (width ratio outside the window above), the verdict is
   `rejected:link_not_point_like`: links of cosmic rays and artefacts fit orbits too.

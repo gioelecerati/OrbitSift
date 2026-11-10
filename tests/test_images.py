@@ -106,3 +106,25 @@ def test_link_point_sources_rejects_two_artefacts():
     far = dict(snr_fit=20, offset=[2.0, 0.0], s_ratio=0.25)                      # not at the detection: not tested
     assert link_point_sources([good, good, cr]) == dict(tested=3, not_point=1, passed=True)
     assert link_point_sources([good, cr, cr, far]) == dict(tested=3, not_point=2, passed=False)
+
+
+def test_ps1_offset_recovers_a_known_zero_point(tmp_path, monkeypatch):
+    """Field stars whose CP magnitudes are 0.10 mag fainter than PS1 transformed to DECam give an offset of -0.10."""
+    from orbitsift import config
+    monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path))
+    rng = np.random.default_rng(3)
+    ra, dec = 18.5 + rng.uniform(-0.05, 0.05, 12), -7.5 + rng.uniform(-0.05, 0.05, 12)
+    g = rng.uniform(17.6, 20.0, 12)
+    gi = rng.uniform(0.5, 2.0, 12)
+    i = g - gi
+    r_ps1 = g - 0.5 * gi
+    r_dec = r_ps1 + sum(c * gi ** n for n, c in enumerate(images.PS1_TO_DECAM["r"]))
+    path = config.cache_dir() / "ps1" / "ps1_18.500_-7.500_0.075.csv"
+    path.parent.mkdir(parents=True)
+    path.write_text("raMean,decMean,gMeanPSFMag,iMeanPSFMag,rMeanPSFMag\n" +
+                    "".join(f"{a},{d},{x},{y},{z}\n" for a, d, x, y, z in zip(ra, dec, g, i, r_ps1)))
+    zp, apc = 30.0, 1.0
+    flux = 10 ** (-0.4 * (r_dec + 0.10 - zp))                          # CP scale 0.10 mag fainter
+    o = images.ps1_offset([[a, d, f] for a, d, f in zip(ra, dec, flux)], "r", zp, apc, 18.5, -7.5)
+    assert o["n"] == 12 and abs(o["offset"] + 0.10) < 1e-9
+    assert images.ps1_offset([[a, d, f] for a, d, f in zip(ra, dec, flux)], "r", zp, apc, 18.5, -40.0) is None   # no PS1 there

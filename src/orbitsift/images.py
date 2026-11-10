@@ -289,12 +289,54 @@ def star_calibration(h1, d, wcs, mid, ra, dec):
         yy, xx = np.mgrid[:im.shape[0], :im.shape[1]]
         ap = im[np.hypot(xx - p[1], yy - p[2]) <= 3 * 2.355 * p[3]].sum()
         r_, d_ = wcs.pix2world(p[1] + o[0], p[2] + o[1])
-        rows.append((((r_ - gra[k] + 180) % 360 - 180) * np.cos(np.radians(gde[k])) * 3600, (d_ - gde[k]) * 3600, p[3], ap / p[0]))
-    r = np.array(rows, float).reshape(-1, 4)
+        rows.append((((r_ - gra[k] + 180) % 360 - 180) * np.cos(np.radians(gde[k])) * 3600, (d_ - gde[k]) * 3600, p[3], ap / p[0],
+                     float(r_), float(d_), p[0]))
+    r = np.array(rows, float).reshape(-1, 7)
     if len(r) < 3:
         return dict(n=len(r))
     return dict(n=len(r), dra=float(np.median(r[:, 0])), ddec=float(np.median(r[:, 1])), s=float(np.median(r[:, 2])),
-                apc=float(np.median(r[:, 3])))
+                apc=float(np.median(r[:, 3])), phot=r[:, 4:7].tolist())        # ra, dec, Gaussian flux of each star
+
+
+# legacypipe ps1_to_decam colour terms: DECam = PS1 + sum(c_k (g - i)^k), g - i of PS1
+PS1_TO_DECAM = {"g": [0.00062, 0.03604, 0.01028, -0.00613], "r": [0.00495, -0.08435, 0.03222, -0.01140],
+                "i": [0.00904, -0.04171, 0.00566, -0.00829], "z": [0.02583, -0.07690, 0.02824, -0.00898]}
+PS1_MAST = "https://catalogs.mast.stsci.edu/api/v0.1/panstarrs/dr2/mean.csv"
+
+
+def ps1_offset(phot, band, magzero, apc, ra, dec, radius=0.075):
+    """Zero-point offset of a CCD against Pan-STARRS1 DR2 on the DECam system: the field stars measured like the target
+    (``phot``: ra, dec, Gaussian flux, from star_calibration; magnitude = magzero - 2.5 log10(flux x apc)) against PS1 mean
+    PSF magnitudes within ``radius`` deg, transformed with the legacypipe colour terms (16.5-20.5 mag, 0.3 < g-i < 2.7).
+    Add ``offset`` to a CP magnitude to put it on the PS1-based scale (colours: the Sun's g-r comes out 0.44).
+    -> dict(n, offset, mad) or None (no PS1 south of Dec -30, other bands, too few stars)."""
+    if band not in PS1_TO_DECAM or dec < -30 or not phot or not magzero:
+        return None
+    import csv
+    name = config.cache_dir() / "ps1" / f"ps1_{ra:.3f}_{dec:.3f}_{radius:g}.csv"
+    if not name.exists():
+        q = urllib.parse.urlencode(dict(ra=f"{ra:.5f}", dec=f"{dec:.5f}", radius=radius, columns="[raMean,decMean,gMeanPSFMag,"
+                                        f"iMeanPSFMag,{band}MeanPSFMag]", **{"nDetections.gte": 5}))
+        txt = net.fetch(f"{PS1_MAST}?{q}", timeout=300)
+        name.parent.mkdir(parents=True, exist_ok=True)
+        name.write_bytes(txt)
+    rows = list(csv.DictReader(io.StringIO(name.read_text())))
+    if not rows:
+        return None
+    P = np.array([[float(x.get(k) or "nan") for k in ("raMean", "decMean", "gMeanPSFMag", "iMeanPSFMag", f"{band}MeanPSFMag")]
+                  for x in rows])
+    S = np.array(phot, float)
+    sm = magzero - 2.5 * np.log10(np.clip(S[:, 2] * apc, 1e-9, None))
+    d = np.hypot((P[None, :, 0] - S[:, None, 0]) * np.cos(np.radians(S[:, None, 1])), P[None, :, 1] - S[:, None, 1]) * 3600
+    j = np.argmin(d, 1)
+    ok = d[np.arange(len(S)), j] < 1.0
+    g, i, b = P[j[ok], 2], P[j[ok], 3], P[j[ok], 4]
+    gi = g - i
+    good = (g > 0) & (i > 0) & (b > 16.5) & (b < 20.5) & (gi > 0.3) & (gi < 2.7)
+    if good.sum() < 3:
+        return None
+    dm = b[good] + sum(c * gi[good] ** n for n, c in enumerate(PS1_TO_DECAM[band])) - sm[ok][good]
+    return dict(n=int(good.sum()), offset=float(np.median(dm)), mad=float(1.4826 * np.median(np.abs(dm - np.median(dm)))))
 
 
 def measure(path, pred_fn):
@@ -334,6 +376,12 @@ def measure(path, pred_fn):
                sx=float(ef[1] * PIX), sy=float(ef[2] * PIX), snr_fit=f1 / e1, flux=float(flux), chi2=c2,
                mag=float(zp - 2.5 * np.log10(flux)) if flux > 0 and zp else None,
                magerr=float(1.0857 * ef[0] / pf[0]) if pf[0] > 0 else None, s_ratio=float(pfs[3] / s))
+    try:                                         # the same magnitude on the PS1-based scale, for colours
+        ps1 = ps1_offset(S.get("phot"), out["filt"], zp, S.get("apc", 1.0), a0, d0)
+    except net.ServiceError:
+        ps1 = None
+    if ps1 and out["mag"] is not None:
+        out.update(ps1=ps1, mag_ps1=out["mag"] + ps1["offset"])
     return out, (im, (px, py), (float(pf[1]), float(pf[2])))
 
 
