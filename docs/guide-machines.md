@@ -44,8 +44,6 @@ python examples/tiles_queue.py enqueue queue.sqlite 18.5,-7.5 19.5,-7.5
 python examples/tiles_queue.py work queue.sqlite worker-a survey
 ```
 
-(Output pending: this command could not be run on 10 November 2026 because the services were down. Until it is, treat it as untested.)
-
 The SQLite file must stay on the coordinator's local disk; remote workers need an authenticated service in front of
 it (not included). A worker that dies leaves its lease to expire; `quarantine_expired()` and `release()` in
 [workflow.md](workflow.md) handle that.

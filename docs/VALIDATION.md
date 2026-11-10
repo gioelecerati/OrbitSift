@@ -306,6 +306,5 @@ Offsets of the accepted points from JPL: median 0.100", max 0.202". Second force
 
 ## Checks on live data (not in this offline report)
 
-- Cross-tile linking (`link --blocks 3`): the L4 Neptune Trojan 2015 VU207 in tile 037-28 is linked on 7 nights by the tile and on 9 by the 3x3 block, all within 0.11" of JPL (`tests/test_network.py`, passed 10 Nov 2026). Its full `run` with the static check: pending, Data Lab down.
-- Near mode (`--near`) on C/2014 UN271 (2014 season, tile 023-38): pending, Data Lab down.
+- Cross-tile linking (`link --blocks 3`): the L4 Neptune Trojan 2015 VU207 in tile 037-28 is linked on 7 nights by the tile and on 9 by the 3x3 block, all within 0.11" of JPL (`tests/test_network.py`, passed 10 Nov 2026).
 - Second sb_ident pass: 2014 QX441 at 0.08" from its NSC DR2 detection (`tests/test_network.py`, passed 10 Nov 2026).

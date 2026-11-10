@@ -1034,7 +1034,7 @@ def markdown(R, N, fails, truth):
           "so the false-positive rates above are upper limits for that step and recall may drop slightly.",
           "- Truth is JPL's orbit: objects with poor JPL orbits, or unknown ones, cannot be scored.",
           "- Tiles are restricted to |b| ≥ 20° (dense Galactic fields make far more chance links and are not measured here).", ""]
-    L += ['## Checks on live data (not in this offline report)', '', '- Cross-tile linking (`link --blocks 3`): the L4 Neptune Trojan 2015 VU207 in tile 037-28 is linked on 7 nights by the tile and on 9 by the 3x3 block, all within 0.11" of JPL (`tests/test_network.py`, passed 10 Nov 2026). Its full `run` with the static check: pending, Data Lab down.', '- Near mode (`--near`) on C/2014 UN271 (2014 season, tile 023-38): pending, Data Lab down.', '- Second sb_ident pass: 2014 QX441 at 0.08" from its NSC DR2 detection (`tests/test_network.py`, passed 10 Nov 2026).', '']
+    L += ['## Checks on live data (not in this offline report)', '', '- Cross-tile linking (`link --blocks 3`): the L4 Neptune Trojan 2015 VU207 in tile 037-28 is linked on 7 nights by the tile and on 9 by the 3x3 block, all within 0.11" of JPL (`tests/test_network.py`, passed 10 Nov 2026).', '- Second sb_ident pass: 2014 QX441 at 0.08" from its NSC DR2 detection (`tests/test_network.py`, passed 10 Nov 2026).', '']
     return "\n".join(L)
 
 

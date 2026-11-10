@@ -101,7 +101,7 @@ orbitsift forced qx441.psv --start 2018-08-20 --end 2018-10-01 --plot   # forced
 
 Most of the time goes into the catalogue download and the static-source check (Data Lab TAP).
 `examples/quickstart.py` does the catalogue part from Python; `examples/trojan_libration.py` reproduces
-the Neptune-Trojan test offline.
+the Neptune-Trojan test offline after a one-time 32 MB download of the DE440s kernel.
 
 ## How it works
 

@@ -57,8 +57,8 @@
 
 - `orbitsift unused` (`orbitsift.unused`): the unused-exposure test of the survey, fixed-centroid forced S/N on NSC-era
   DECam exposures that no input position comes from, against 32 control tracks; rules as fixed on 30 designated TNOs
-  (pass: N >= 3, f_det >= 0.5, stack S/N >= 5). Offline tests cover the rules and the eligibility; a live reproduction
-  of the survey's truth sample is pending.
+  (pass: N >= 3, f_det >= 0.5, stack S/N >= 5). Offline tests only (rules and eligibility); not yet run against
+  the live archive.
 
 - `orbitsift identify` (`known.screen`, `known.forward`, `known.sbdb_outer`): every SBDB TNO and Centaur (9424 on 10 Nov
   2026, one-opposition orbits included) placed by its own elements at its own epoch and compared with the nominal orbit

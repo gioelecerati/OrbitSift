@@ -1,4 +1,4 @@
-"""Reproduce the Neptune-Trojan libration test on known L4 Trojans, offline.
+"""Reproduce the Neptune-Trojan libration test on known L4 Trojans, offline (after a one-time 32 MB DE440s download).
 
 Elements: JPL SBDB, heliocentric ecliptic J2000, epoch JD 2461200.5 TDB (embedded below). For each
 object the nominal orbit plus 20 clones (relative perturbation 1e-6, a chaos check) are integrated for
