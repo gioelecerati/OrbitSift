@@ -412,7 +412,11 @@ def sample(arc, orb, n=1000, method="auto", seed=1, grid=21):
     kept within 20% in r and the bound vr range), so it resolves the narrow diagonal valley of
     arcs of weeks; its box shrinks to the best fit and the dchi2 < 16 s nodes 3 times. Needed for
     short arcs, where distance and radial velocity are poorly constrained and the linear covariance is wrong.
-    'auto': ranging if the arc is shorter than 300 days."""
+    'auto': ranging if the arc is shorter than 300 days.
+    'both': the union of n - n//2 ranging and n//2 linear samples (row 0 = best fit): either cloud alone can
+    miss the object when an arc of a few nights is extrapolated by years."""
+    if method == "both":
+        return np.r_[sample(arc, orb, n - n // 2, "ranging", seed, grid), sample(arc, orb, n // 2 + 1, "linear", seed)[1:]]
     rng = np.random.default_rng(seed)
     if method == "auto":
         method = "ranging" if arc.days < 300 else "linear"

@@ -102,3 +102,23 @@ def test_cli_dry_run_lists_the_ssois_searches(tmp_path, monkeypatch, capsys):
     assert code == 0 and doc["result"]["verdict"] == "dry_run"
     assert sum(i["service"] == "cadc_ssois" and not i["cached"] for i in doc["result"]["fetch"]) == 5
 
+
+@pytest.mark.skipif(not (FIX / "extend.json").exists(), reason="extend benchmark fixtures not present")
+def test_union_cloud_covers_what_ranging_misses():
+    """From the 27-day arc of 2015 BH518 the ranging cloud alone misses its 2019 positions by ~13"; the union of the
+    ranging and covariance clouds ("both") holds a clone within 2" (4000 clones) of all 10 checked positions of 2015-2019."""
+    spec = importlib.util.spec_from_file_location("validate", FIX.parents[1] / "validate.py")
+    v = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(v)
+    arc, _ = v.extend_start(v.load("truth.json"))
+    o = orbit.fit(arc)
+    T = json.loads((FIX / "extend.json").read_text())["truth"]
+
+    def worst(method):
+        S = orbit.sample(arc, o, 4000, method)
+        d = []
+        for k, (ra, dec) in T.items():
+            R, D = orbit.predict(S, o.t0, np.array([float(k.split("|")[1])]), "309" if k.startswith("OMEGA") else "W84")
+            d.append(np.min(np.hypot((R[:, 0] - ra) * np.cos(np.radians(dec)), D[:, 0] - dec)) * 3600)
+        return max(d)
+    assert worst("auto") > 5 and worst("both") < 2

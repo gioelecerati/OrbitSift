@@ -12,6 +12,10 @@
 
 ### Added
 
+- `orbit.sample(..., method="both")` and `extend --cloud both`: clones from the union of the ranging grid and the
+  fit covariance. From the 27-day arc of 2015 BH518 the ranging cloud alone misses its 2019 positions by 13";
+  the union holds a clone within 0.6" of all 10 checked positions of 2015-2019 (20,000 clones). Default unchanged.
+
 - `extend`: 96 control tracks (60-180") instead of 32, and the best clone must exceed max(95th percentile, 1.5 x
   90th percentile) of their maxima instead of all of them, so a control on a star no longer vetoes the object
   (the rule of the survey's confirmation chain). The offline 2015 BH518 benchmark keeps the same 7 points.

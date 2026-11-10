@@ -424,7 +424,7 @@ def cmd_extend(a, cfg):
     V = mag_in(mags, "r") + 0.3                                  # TNO V - r ~ 0.3
     start, end = a.start, a.end or str(np.datetime64("today"))
     R = extend.run(arc, V, start, end, names, a.samples, a.ssois_clones, a.max_ext, a.max_exposures, a.per_night, a.max_iter,
-                   a.min_snr, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"])
+                   a.min_snr, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"], cloud=a.cloud)
     pts = R["points"]
     o = R["orbit"]
     if a.backend == "findorb" and pts:                          # the reported fit (the search itself uses the internal one)
@@ -917,6 +917,8 @@ def build_parser():
     p.add_argument("--per-night", type=int, default=4, help="exposures per night and site per iteration (default 4)")
     p.add_argument("--max-iter", type=int, default=6, help="max iterations (default 6)")
     p.add_argument("--min-snr", type=float, default=5.0, help="S/N of an accepted point (default 5)")
+    p.add_argument("--cloud", choices=("auto", "both"), default="auto", help="clones: 'auto' (ranging under 300 days, else the "
+                   "covariance) or 'both' (their union: either alone can miss an arc of a few nights extrapolated by years)")
     fitter(p)                                           # the reported refit; the search loop uses the internal fitter
     p.add_argument("-o", "--output", help="output JSON (default <trk>_extend.json)")
     p.set_defaults(fn=cmd_extend)

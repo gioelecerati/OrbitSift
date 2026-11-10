@@ -371,7 +371,7 @@ def _fit_points(arc, pts, r_min, r_max):
 
 
 def run(arc, V, start, end, names=ARCHIVES, samples=20000, ssois_clones=24, max_ext=600.0, max_exposures=40, per_night=4,
-        max_iter=6, min_snr=RULES["snr"], r_min=15.0, r_max=200.0, log=print):
+        max_iter=6, min_snr=RULES["snr"], r_min=15.0, r_max=200.0, log=print, cloud="auto"):
     """The extend loop on ``arc`` (orbit.Arc of the starting observations; V: expected V magnitude). -> dict(points,
     rejected, listed, iterations, orbit, arc, second_pass)."""
     from astropy.io import fits
@@ -383,7 +383,7 @@ def run(arc, V, start, end, names=ARCHIVES, samples=20000, ssois_clones=24, max_
     for it in range(max_iter):
         if o is None:
             break
-        S = orbit.sample(a2, o, samples)
+        S = orbit.sample(a2, o, samples, cloud)
         for r in ssois_rows(S, o.t0, start, end, ssois_clones):
             rows.setdefault((r["Image"], r["Ext"]), r)
         exps = [x for c in conns.values() for x in c.exposures(list(rows.values()), V)]
