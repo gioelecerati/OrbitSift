@@ -57,3 +57,23 @@ def test_sb_ident_second_pass_is_exact():
     """The two-pass sb_ident (numerical integration, a > 5.5 AU) puts 2014 QX441 within 1" of its NSC DR2 detection."""
     out = known.identify(18.5171, -7.58594, 58369.2137, "W84", half_width=0.1, max_dist=600, two_pass=True)
     assert any("QX441" in name and d < 1.0 for name, d, _ in out)
+
+
+def test_sbdb_screen_finds_2014_qx441():
+    """The inverse SBDB screen on the clones of 2014 QX441's 12-day NSC DR2 arc (benchmarks fixture) names it."""
+    from pathlib import Path
+    a = json.loads((Path(__file__).resolve().parents[1] / "benchmarks" / "fixtures" / "qx441_arc.json").read_text())
+    arc = orbit.Arc(a["mjd"], a["ra"], a["dec"], 0.1)
+    o = orbit.fit(arc)
+    hits = known.screen(orbit.sample(arc, o, 51), o.t0, known.sbdb_outer(refresh=True))
+    assert any("QX441" in h["name"] for h in hits)
+
+
+def test_forward_check_finds_2014_qx441_in_2025():
+    """The forward check of 2014 QX441's 12-day 2018 arc, at 2025-10-12, finds it first inside the clone cloud."""
+    from pathlib import Path
+    a = json.loads((Path(__file__).resolve().parents[1] / "benchmarks" / "fixtures" / "qx441_arc.json").read_text())
+    arc = orbit.Arc(a["mjd"], a["ra"], a["dec"], 0.1)
+    o = orbit.fit(arc)
+    f = known.forward(orbit.sample(arc, o, 51), o.t0, 60950.0)
+    assert "QX441" in f["known"][0][0] and f["known"][0][1] < f["ext99_arcsec"]

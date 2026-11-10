@@ -608,6 +608,30 @@ def cmd_classify(a, cfg):
     return summary
 
 
+def cmd_identify(a, cfg):
+    from astropy.time import Time
+
+    from . import known, orbit
+    trk, obs = _obs(a.obs, a.trk)
+    arc = _arc(obs, cfg)
+    o = _fit(arc, cfg)
+    if o is None:
+        raise BadInput(f"{trk}: no orbit")
+    S = orbit.sample(arc, o, a.clones + 1, a.cloud)
+    hits = known.screen(S, o.t0, known.sbdb_outer(refresh=a.refresh))
+    mjd = Time(a.date or str(np.datetime64("today"))).mjd
+    fw = known.forward(S, o.t0, mjd, a.fwd_site, cfg["vet"]["ident_backend"])
+    print(f"{trk}: SBDB screen ({a.clones} clones): {len(hits)} orbit(s) inside the cloud" +
+          "".join(f"\n  {h['name']}: {h['ang_deg']:.3f} deg (cloud {h['cloud99_deg']:.3f}), dr {h['dr_au']:.2f} AU, arc {h['arc_days']} d"
+                  for h in hits[:10]))
+    print(f"forward to {a.date or 'today'}: cloud 99% {fw['ext99_arcsec']:.0f}\"; known inside: " +
+          (", ".join(f"{n} ({d:.0f}\")" for n, d, _ in fw["known"][:10]) or "none"))
+    verdict = "known_candidates" if hits or fw["known"] else "none_found"
+    summary = dict(verdict=verdict, trk=trk, screen=hits, forward=fw, clones=a.clones)
+    _dump(dict(trk=trk, summary=summary), a.out, a)
+    return summary
+
+
 def cmd_extract(a, cfg):
     from . import extract
     for f in (a.image, a.mask):
@@ -879,6 +903,12 @@ def dry_libration(a, cfg):
     return _plan([], f"N-body integration of {n} particles for {a.kyr:g} kyr, no network", (0.5 * s, 3 * s))
 
 
+def dry_identify(a, cfg):
+    return _plan([dict(service="jpl_sbdb", what="SBDB TNO + Centaur orbits (once, cached)", cached=False, mb=3, s=(5, 60)),
+                  dict(service="jpl_sb_ident", what="forward check, second pass", cached=False, s=(10, 600))],
+                 f"{a.clones + 1} orbits against ~9400 SBDB orbits", (5, 30))
+
+
 def dry_extract(a, cfg):
     return _plan([], "source extraction: ~1 s per CCD, no network", (1, 120))
 
@@ -903,7 +933,7 @@ def dry_export(a, cfg):
 
 
 DRY = {"fetch": dry_fetch, "link": dry_link, "vet": dry_vet, "run": dry_run, "fit": dry_fit, "precover": dry_precover,
-       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "extract": dry_extract, "export-ades": dry_export}
+       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "extract": dry_extract, "identify": dry_identify, "export-ades": dry_export}
 
 
 # ---- inputs key: an output whose stored key matches is up to date and is not recomputed ----
@@ -933,6 +963,8 @@ def _out(a):
         return str(Path(a.outdir) / f"{tiles.tile(*a.tile)['id']}_vet.json")
     if c in ("fit", "precover", "forced", "extend"):
         return a.output or f"{_obs(a.obs, a.trk)[0]}_{dict(fit='orbit', precover='precovery', forced='forced', extend='extend')[c]}.json"
+    if c == "identify":
+        return a.output or f"{_obs(a.obs, a.trk)[0]}_identify.json"
     if c == "extract":
         return a.output or Path(a.image).name.split(".")[0] + "_cat.json"
     if c == "classify":
@@ -1093,6 +1125,17 @@ def build_parser():
     fitter(p, "--fit-backend")
     p.add_argument("-o", "--output", help="output JSON")
     p.set_defaults(fn=cmd_libration)
+
+    p = add("identify", help="known objects near the whole orbit cloud: inverse SBDB screen + forward check to a recent date")
+    p.add_argument("obs", help="ADES PSV file")
+    p.add_argument("--trk", help="track id if the file holds several")
+    p.add_argument("--clones", type=int, default=50, help="orbit clones besides the nominal (default 50)")
+    p.add_argument("--cloud", choices=("auto", "both"), default="both", help="clones: auto or both (ranging + covariance; default)")
+    p.add_argument("--date", help="forward-check date (default today)")
+    p.add_argument("--fwd-site", default="500", help="MPC site of the forward check (default 500, geocentre)")
+    p.add_argument("--refresh", action="store_true", help="download the SBDB list again (recent discoveries)")
+    p.add_argument("-o", "--output", help="output JSON (default <trk>_identify.json)")
+    p.set_defaults(fn=cmd_identify)
 
     p = add("extract", help="single-epoch source catalogue of a DECam Community Pipeline exposure (image + data-quality mask)")
     p.add_argument("image", help="CP image (*_ooi_*.fits.fz), all CCDs or some")

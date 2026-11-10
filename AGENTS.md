@@ -59,6 +59,9 @@ orbitsift fit cand.psv --samples 500 --json
 orbitsift precover cand.psv --dry-run --json
 orbitsift precover cand.psv --json
 
+# 4b. Known objects anywhere in the orbit cloud: SBDB at each object's own epoch, and a forward check to today.
+orbitsift identify cand.psv --json
+
 # 5. Archival images: forced photometry where the orbit predicts the object (32 MB per CCD).
 orbitsift forced cand.psv --dry-run --json
 orbitsift forced cand.psv --plot --json

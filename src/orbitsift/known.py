@@ -85,3 +85,77 @@ def horizons(target, mjd_utc, site="W84"):
             out.append([float(c[3]), float(c[4]), float(c[7]), float(c[5]) if c[5] not in ("", "n.a.") else np.nan])
     out = np.array(out)
     return out[np.argsort(order)]
+
+
+SBDB_QUERY = "https://ssd-api.jpl.nasa.gov/sbdb_query.api"
+SBDB_FIELDS = ("full_name", "e", "q", "i", "om", "w", "ma", "epoch", "data_arc", "condition_code")
+
+
+def sbdb_outer(refresh=False):
+    """Every TNO and Centaur in JPL's SBDB, one-opposition orbits included: rows of SBDB_FIELDS (heliocentric ecliptic
+    elements at each object's own epoch, JD TDB). Cached in <cache>/known/sbdb_outer.json; refresh=True downloads again
+    (recent discoveries appear every week)."""
+    from . import config
+    path = config.cache_dir() / "known" / "sbdb_outer.json"
+    if refresh or not path.exists():
+        q = urllib.parse.urlencode({"fields": ",".join(SBDB_FIELDS), "sb-class": "TNO,CEN"})
+        r = json.loads(net.fetch(f"{SBDB_QUERY}?{q}", timeout=600))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(dict(fields=r["fields"], data=r["data"])))
+        tmp.replace(path)
+    d = json.loads(path.read_text())
+    return [dict(zip(d["fields"], row)) for row in d["data"]]
+
+
+def _sun_many(jd):
+    from astropy.coordinates import get_body_barycentric
+    from astropy.time import Time
+    return get_body_barycentric("sun", Time(np.asarray(jd, float), format="jd", scale="tdb")).xyz.to("au").value.T
+
+
+def screen(states, t0, rows=None, margin_deg=0.05, max_dr=2.0):
+    """Inverse identity screen: every catalogue orbit (``rows``, default ``sbdb_outer()``) is placed where its own elements
+    put it at its own epoch, and compared with ``states`` (nominal first, then clones; barycentric equatorial at t0 JD
+    TDB, e.g. ``orbit.sample``) propagated (two-body) to that epoch, seen from the Sun. A hit is within the clones' 99%
+    angle + ``margin_deg`` of the nominal direction and within ``max_dr`` AU in distance: no ephemeris error enters, so
+    it catches objects whose short-arc orbits put them far from a backward check (recent discoveries).
+    -> hits [dict(name, ang_deg, cloud99_deg, dr_au, epoch, arc_days, U)], nearest first."""
+    from . import orbit
+    rows = sbdb_outer() if rows is None else rows
+    num = lambda r, k: float(r[k]) if r.get(k) not in (None, "") else np.nan
+    ok = [r for r in rows if num(r, "e") < 0.995 and np.isfinite(num(r, "ma")) and np.isfinite(num(r, "epoch"))]
+    if not ok:
+        return []
+    ep = np.array([num(r, "epoch") for r in ok])
+    P = np.array([orbit.state_from_elements(num(r, "q") / (1 - num(r, "e")), num(r, "e"), num(r, "i"), num(r, "om"), num(r, "w"),
+                                            num(r, "ma"), num(r, "epoch"))[:3] for r in ok])
+    ue, inv = np.unique(ep, return_inverse=True)
+    S = np.atleast_2d(states)
+    sun = _sun_many(ue)
+    Q = orbit.kepler(S[:, :3], S[:, 3:], ue - t0) - sun[None]          # (k, n_epochs, 3) heliocentric
+    Q = Q[:, inv]
+    P = P - sun[inv]
+    nq, nr = np.linalg.norm(Q, axis=2), np.linalg.norm(P, axis=1)
+    ang = np.degrees(np.arccos(np.clip((Q[0] * P).sum(1) / (nq[0] * nr), -1, 1)))
+    cl = np.degrees(np.arccos(np.clip((Q * Q[:1]).sum(2) / (nq * nq[:1]), -1, 1)))
+    spread = np.percentile(cl, 99, axis=0) if len(S) > 1 else np.zeros(len(ok))
+    dr = np.abs(nq - nr[None]).min(0)
+    hit = np.flatnonzero((ang < spread + margin_deg) & (dr < max_dr))
+    out = [dict(name=ok[j]["full_name"].strip(), ang_deg=float(ang[j]), cloud99_deg=float(spread[j]), dr_au=float(dr[j]),
+                epoch=float(ep[j]), arc_days=num(ok[j], "data_arc"), U=ok[j].get("condition_code")) for j in hit]
+    return sorted(out, key=lambda x: x["ang_deg"])
+
+
+def forward(states, t0, mjd_utc, site="500", backend="jpl"):
+    """Forward check: predict the nominal orbit and clones (``states`` at t0, as in ``screen``) to a recent date
+    ``mjd_utc`` and list the known objects inside the clones' 99% extent + 70" (sb_ident second pass, or SkyBoT).
+    -> dict(ra, dec, ext99_arcsec, half_width_deg, known=[(name, distance ["], V)])."""
+    from . import orbit
+    ra, dec = orbit.predict(np.atleast_2d(states), t0, np.array([mjd_utc]), site)
+    ra, dec = ra[:, 0], dec[:, 0]
+    sep = np.hypot(((ra - ra[0] + 180) % 360 - 180) * np.cos(np.radians(dec[0])), dec - dec[0]) * 3600
+    ext = float(np.percentile(sep, 99)) if len(sep) > 1 else 0.0
+    hw = min(1.5, max(0.05, (ext + 70) / 3600))
+    k = identify(float(ra[0]), float(dec[0]), mjd_utc, site, half_width=hw, max_dist=ext + 70, backend=backend, two_pass=True)
+    return dict(ra=float(ra[0]), dec=float(dec[0]), ext99_arcsec=ext, half_width_deg=hw, known=k)

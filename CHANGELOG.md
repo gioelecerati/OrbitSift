@@ -29,6 +29,11 @@
 
 ### Added
 
+- `orbitsift identify` (`known.screen`, `known.forward`, `known.sbdb_outer`): every SBDB TNO and Centaur (9424 on 10 Nov
+  2026, one-opposition orbits included) placed by its own elements at its own epoch and compared with the nominal orbit
+  and clones; and a forward check to a recent date with sb_ident's second pass. From 2014 QX441's 12-day arc both
+  name it first (0.25 deg inside a 2.6 deg cloud; 380" from the 2025 prediction).
+
 - `orbitsift extract` (`orbitsift.extract`): single-epoch source catalogue of a DECam Community Pipeline exposure, for
   data the NSC DR2 does not cover; DQ code 7 (transients, i.e. movers) is tagged, not masked. On two CCDs of a public
   2018 exposure it gives the same 1926 rows, bit for bit, as the survey's extractor.

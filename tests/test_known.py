@@ -1,6 +1,8 @@
 import threading
 import time
 
+import numpy as np
+
 from orbitsift import known, net
 
 SKYBOT_ANSWER = """# Flag: 1
@@ -50,3 +52,19 @@ def test_jpl_one_request_at_a_time(monkeypatch):
     [t.join() for t in ts]
     assert peak[0] == 1
     net._slots.clear()
+
+
+def test_screen_finds_the_same_orbit_at_another_epoch():
+    """known.screen: a catalogue row made from the same orbit, at an epoch 3 years later, is a hit; a decoy is not."""
+    from orbitsift import known, orbit
+    t0 = 2458000.5
+    x = orbit.state_from_elements(44.0, 0.08, 4.0, 110.0, 290.0, 30.0, t0)
+    t1 = t0 + 1100
+    p = orbit.kepler(x[:3], x[3:], [t1 - t0])[0, 0]
+    v = (orbit.kepler(x[:3], x[3:], [t1 - t0 + 0.01])[0, 0] - orbit.kepler(x[:3], x[3:], [t1 - t0 - 0.01])[0, 0]) / 0.02
+    el = orbit.helio_elements(p, v, t1)
+    row = lambda name, M: dict(full_name=name, e=el["e"], q=el["a"] * (1 - el["e"]), i=el["i"], om=el["node"], w=el["peri"],
+                               ma=M, epoch=t1, data_arc=30, condition_code="9")
+    clones = x + np.random.default_rng(1).normal(0, 1e-6, (20, 6)) * np.r_[[1] * 3, [1e-2] * 3]
+    hits = known.screen(np.vstack([x, clones]), t0, [row("same", el["M"]), row("decoy", el["M"] + 40)])
+    assert [h["name"] for h in hits] == ["same"] and hits[0]["ang_deg"] < 0.05
