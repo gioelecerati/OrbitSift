@@ -67,12 +67,23 @@ orbitsift forced cand.psv --plot --json
 orbitsift extend cand.psv --dry-run --json
 orbitsift extend cand.psv --json
 
+# 5c. Leave one night out: is each new night predicted by an orbit fitted without it?
+orbitsift extend cand.psv --loo --json
+
 # 6. Neptune-Trojan candidates (a near 30.1 AU): libration of the orbit clones.
 orbitsift libration cand.psv --json
+
+# 6b. Dynamical class (multi-opposition arcs only; minutes; extra 'rebound').
+orbitsift classify cand.psv --json
 
 # 7. A report file for the human: accepted forced measurements (edit "accepted" in the JSON to choose).
 orbitsift export-ades OS0001_forced.json -o report.psv --submitter "NAME" --json   # <trk>_forced.json; read the warnings
 ```
+
+Other searches: `run --tile RA DEC --blocks 3` (cross-tile, objects near 30 AU that leave their tile), `run --tile RA
+DEC --near` (8-35 AU, any direction; data 2.5 deg around the tile), `--mode far` (80-1500 AU) or `--mode mid`
+(15-30 AU). Images the NSC DR2 does not cover: `extract IMAGE MASK` builds a single-epoch catalogue
+([guide](docs/guide-catalogue.md)). Guides for humans, with real outputs: [docs/guide-*.md](docs/).
 
 `precover` does not change your PSV. To use precovered detections, add their points (from the
 candidate's `points` in `<trk>_precovery.json`: mjd, ra, dec, mag, band; astCat Gaia2) to the PSV and
@@ -88,7 +99,8 @@ behind them.
 | Astro Data Lab TAP (NSC DR2) | `fetch`, `link`, `run`, `vet` (static check), `precover`, `export-ades` | 20-200 s per tile download (0.5-10 MB); 1 query per detection for the static check |
 | NOIRLab Astro Data Archive | `forced` | 5-120 s per CCD search; ~32 MB per CCD download |
 | Gaia archive TAP | `forced` | one bulk query per 40 CCDs |
-| JPL sb_ident | `vet --ident` | seconds to minutes per field, one request at a time (`[vet] ident_backend = "skybot"` is faster) |
+| JPL sb_ident | `vet --ident` | seconds to minutes per field, one request at a time; two passes by default (`[vet] ident_two_pass`; `ident_backend = "skybot"` is faster but first-pass quality) |
+| JPL DE440s kernel | `libration`, `classify` | 32 MB once (astropy cache) |
 | CADC SSOIS, CADC data, ESO archive, MAST PS1 | `extend` | 20-120 s per SSOIS search (one per clone, 24 per iteration); cutouts of 0.2-2 MB, VST raw frames ~250 MB (deleted once cut) |
 | MPC validator | `export-ades --validate` | only when the user asks |
 
@@ -99,6 +111,19 @@ behind them.
   Keep the cache (`--cache-dir` / `$ORBITSIFT_CACHE`) between runs.
 - On exit code 3, wait and re-run; do not loop on retries (each request already retries with backoff
   up to 5 times).
+
+Runtimes measured on a laptop core (10 Nov 2026): `run --tile` on a cached tile 2-20 s plus the static check
+(minutes, network); `run --blocks 3` about 80 s of linking on a 3x3 block of 89,000 detections; `--near` loads
+~40 tiles; `extend` 5-30 min (network); `classify` 7 s for 2 Myr x 11 orbits (10 Myr x 51 orbits scales to ~3 min, more with close encounters); `extract`
+~0.5 s per CCD; `pytest` 4-5 min offline; `python benchmarks/validate.py --quick` 30 s, full 20 min.
+
+## Where data goes
+
+Downloads (catalogue tiles, archive answers, CCDs, cutouts, the DE440s kernel) go to the cache
+(`~/Library/Caches/orbitsift`, `~/.cache/orbitsift`, `%LOCALAPPDATA%\orbitsift\Cache`, or `--cache-dir` /
+`$ORBITSIFT_CACHE`); CCDs are ~32 MB each, so watch the disk on long `forced` runs. Outputs (`*_links.json`,
+`*_vet.json`, `<trk>_*.json`, PSV files) go to the working directory or `--outdir` / `-o`. Nothing is written
+anywhere else, and nothing is uploaded.
 
 ## Pitfalls
 
@@ -112,11 +137,19 @@ behind them.
 - **Archive row limits.** The archive's SIA search returns at most `limit` rows and flags the cut;
   OrbitSift repeats it until complete. Cached searches named `vohdu_` (old versions) may be truncated:
   delete them.
-- **Known-object lookups** use a fast two-body prediction (~1' after a decade); objects with poor orbits
-  can be degrees off. A short `known` list is not proof of novelty.
+- **Known-object lookups**: sb_ident's second pass integrates the orbits (sub-arcsecond for good
+  orbits), but objects with poor orbits can still be degrees off, and recent short-arc discoveries are
+  missed by a backward check. A short `known` list is not proof of novelty: also propagate the orbit to
+  the present and look for recent designations near it.
+- **`CERTIFICATE_VERIFY_FAILED`** on JPL: Python's CA bundle is outdated; `export SSL_CERT_FILE="$(python -m
+  certifi)"` after `pip install certifi`. Do not disable verification.
 - **NSC DR2 ends in 2019** and reaches V ~ 23-23.5; `forced` reaches later DECam images.
 - **Short arcs.** Days-to-weeks arcs give distance and inclination, not a and e. Do not classify a
-  dynamical class (detached, resonant, Trojan) from a one-season arc.
+  dynamical class (detached, resonant, Trojan) from a one-season arc (`classify` refuses arcs under
+  300 days and sigma_a/a > 5%). Short-arc covariances are optimistic far from the arc: search the
+  whole clone cloud (`extend`, `--cloud both`), not the nominal position.
+- **Four-night links** in dense fields appear in rotated controls about as often as in the data; they
+  are leads, not candidates.
 - **Non-DECam data.** NSC DR2 also holds Mosaic3 (695) and 90Prime (V00) exposures; linking assumes
   one site (`--site`, default W84); ADES export uses the right station per measurement.
 - **astCat.** NSC DR2 positions are Gaia DR2 based (`Gaia2`), forced positions are tied to Gaia DR3

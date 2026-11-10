@@ -17,7 +17,7 @@ measurable, testable rule.
 $ orbitsift run --tile 18.5 -7.5 --ident --outdir quick
 018-08: 7324 detections, 41 nights -> 2 links (>= 5 nights: 1) in 1.8 s
  #  nights  dist   rms"   V     RA        Dec      result
- 0      5     37  0.015  21.2    18.5131  -7.5864  SURVIVES  known nearby: 523735 (2014 QX441) (75"), ...
+ 0      5     37  0.015  21.2    18.5131  -7.5864  SURVIVES  known nearby: 523735 (2014 QX441) (0"), (2014 SG378) (1695")
  1      4     37  0.514  20.5    18.4982  -7.9930  veto miss,crtrail
 1 of 2 links survive
 ```
@@ -68,7 +68,7 @@ without the kernels.
 
 ## Install
 
-Python 3.10 or newer.
+Python 3.10 or newer; on recent macOS use 3.11 or newer (the last SciPy wheels for 3.10 fail to load there).
 
 ```bash
 git clone https://github.com/gioelecerati/orbitsift.git
@@ -94,7 +94,7 @@ orbitsift run --tile 18.5 -7.5 --ident --outdir quick                # the outpu
 # the surviving link as ADES (your name; observers = who took the images)
 orbitsift export-ades quick/018-08_vet.json -o qx441.psv --submitter "J. Smith" --observers "A. Observer"
 orbitsift fit qx441.psv --samples 500                  # barycentric orbit + uncertainty samples
-orbitsift precover qx441.psv --max-tiles 8             # other nights in NSC DR2 (finds the 2017 detections)
+orbitsift precover qx441.psv --max-tiles 8             # other nights in NSC DR2 (single-point candidates; see the guide)
 orbitsift forced qx441.psv --start 2018-08-20 --end 2018-10-01 --plot   # forced photometry on DECam CCDs
 ```
 
@@ -106,31 +106,53 @@ the Neptune-Trojan test offline.
 
 ```mermaid
 flowchart LR
-  A[NSC DR2 single-night objects<br/>and DECam exposures] --> B[link<br/>exact-parallax seeds,<br/>night-by-night extension]
-  B --> C[vet<br/>missing nights, cosmic rays, trails,<br/>intra-night, static, Kepler]
+  A[NSC DR2 single-night objects<br/>and DECam exposures] --> B[link<br/>tile, 3x3 block, near/mid/far modes]
+  X[extract<br/>catalogue from CP images] -.-> B
+  B --> C[vet<br/>missing nights, cosmic rays, trails,<br/>intra-night, static, Kepler, known objects]
   C --> D[fit<br/>barycentric orbit,<br/>uncertainty samples]
   D --> E[precover<br/>catalogue search<br/>inside the orbit cloud]
   D --> F[forced<br/>archival DECam CCDs,<br/>Gaia-tied PSF fits]
-  D --> G[libration<br/>N-body Trojan test]
+  D --> J[extend<br/>other archives, 96 controls,<br/>leave one night out]
+  D --> G[libration / classify<br/>N-body Trojan test,<br/>dynamical class]
   E --> H[export-ades<br/>file for a human to submit]
   F --> H
+  J --> H
 ```
 
 | Stage | Command | What happens |
 |---|---|---|
 | Fetch | `fetch` | NSC DR2 objects seen on one night only, with Gaia DR3 / Legacy Survey DR10 crossmatch, and the DECam exposure list; rate-limited, retried, cached. |
 | Clean | | Shape and flag cuts; objects with a Gaia or Legacy Survey counterpart are static and dropped. |
-| Link | `link` | Bernstein & Khushalani (2000) motion with exact parallax: night pairs <= 40 days apart with a detection in between seed a closed-form distance; seeds are fitted and extended night by night. 30-150 AU, >= 4 nights by default. |
-| Vet | `vet` | Missing nights (deep exposures where the orbit predicts it but nothing is there), cosmic rays, satellite trails, intra-night confirmation, static sources on other nights, and a bound two-body orbit within 0.2" rms. Optional known-object lookup. |
+| Link | `link` | Bernstein & Khushalani (2000) motion with exact parallax: night pairs <= 40 days apart with a detection in between seed a closed-form distance; seeds are fitted and extended night by night. 30-150 AU, >= 4 nights by default; `--blocks 3` links over the 3x3 tiles around a tile (objects near 30 AU leave a tile within a season); `--near` covers 8-35 AU in any direction of motion; `--mode mid` 15-30 AU, `--mode far` 80-1500 AU. |
+| Vet | `vet` | Missing nights (deep exposures where the orbit predicts it but nothing is there), cosmic rays (threshold calibrated on known TNOs by depth margin), satellite trails, intra-night confirmation, static sources on other nights, and a bound two-body orbit within 0.2" rms. Optional known-object lookup (JPL sb_ident, two passes). |
 | Orbit | `fit` | Barycentric two-body fit from any MPC site, light time, covariance; samples by statistical ranging (short arcs) or linear draws. |
 | Precovery | `precover` | Exposures the orbit cloud crosses, weighted by detection probability; catalogue objects inside the cloud are refit with the arc and grown with companions. |
 | Images | `forced` | Public archive CCDs that contain the prediction, one CCD at a time; Gaia-tied forced PSF photometry; static check on other nights; stamp montage. |
 | Extend | `extend` | A short arc grown with other archives: CADC SSOIS lists the CFHT, DECam, VST, Pan-STARRS1, Subaru and Gemini exposures of the orbit clones; cutouts are stacked along the clones against 96 control tracks; PSF fits and a refit, repeated while the cloud shrinks. |
-| Dynamics | `libration` | Sun + 4 giants N-body of the orbit clones for 100 kyr: L4 / L5 librator, escaped, or other. |
+| Dynamics | `libration`, `classify` | Sun + 4 giants N-body of the orbit clones for 100 kyr: L4 / L5 librator, escaped, or other. `classify`: 10-Myr REBOUND run of the covariance clones and the Gladman/OSSOS classes (resonant p:q, Centaur, scattering, detached, classical). |
+| Catalogue | `extract` | For DECam data the NSC DR2 does not cover: a single-epoch source catalogue from a Community Pipeline image and its data-quality mask. |
 | Report | `export-ades` | ADES PSV with mid-exposure times and the right station per instrument; warnings for single-observation nights and astCat. |
 
 Details and thresholds: [docs/method.md](docs/method.md). Settings: [docs/config.md](docs/config.md).
 All commands: [docs/cli.md](docs/cli.md).
+
+## What it needs
+
+Network access to free public services, no accounts: the Astro Data Lab TAP service (NSC DR2 objects and exposures,
+about 2 MB per tile), the NOIRLab Astro Data Archive (DECam CCDs, about 32 MB each, one per exposure), Gaia DR3 and
+Legacy Surveys DR10 crossmatches, JPL (SBDB, Horizons, sb_ident, the DE440s kernel, 32 MB once) and, for `extend`,
+CADC SSOIS and the CADC, ESO, MAST, SDSS and ING archives. Everything downloaded is cached. Optional: Find_Orb
+(`--backend findorb`), REBOUND (`pip install -e ".[rebound]"`, for `classify`), a SMOKA account (Subaru HSC frames;
+OrbitSift writes the request, you send it). A laptop is enough for single tiles; a survey of thousands of tiles is a
+matter of running tiles in parallel on several machines ([docs/guide-machines.md](docs/guide-machines.md)).
+
+## Guides
+
+- [An end-to-end search on one tile](docs/guide-tile.md)
+- [Extending a short arc](docs/guide-extend.md)
+- [Vetting and controls](docs/guide-vetting.md)
+- [Building a single-epoch catalogue from images](docs/guide-catalogue.md)
+- [Running on several machines](docs/guide-machines.md)
 
 ## Extending a short arc
 
@@ -142,10 +164,13 @@ orbitsift extend cand.psv --json             # all archives; --archives cadc,noi
 `extend` takes an arc of days to weeks and looks for the object in other archives. Each iteration draws
 orbit clones from the fit, asks CADC SSOIS which images may hold them (only the clones' orbital elements
 are sent, never the observations), and cuts the CCDs where the clones fall from the archives that allow
-anonymous access: **CADC** (CFHT MegaCam, server-side cutouts), **NOIRLab** (DECam CP CCDs), **ESO**
-(raw VST/OmegaCAM, overscan-corrected here) and **MAST** (Pan-STARRS1 warps, only if the predicted V is
-<= 23.5; points from single warps only if V <= 22). Subaru (SMOKA), Gemini and ING exposures are listed
-with instructions, never downloaded: no login is attempted and no credentials are read.
+anonymous access: **CADC** (CFHT MegaCam, server-side cutouts), **NOIRLab** (DECam CP CCDs; raw Mosaic and
+90Prime frames of 2004-2016, calibrated here), **ESO** (raw VST/OmegaCAM, and raw VIMOS, WFI and EMMI with
+night bias and flat from public frames), **MAST** (Pan-STARRS1 warps, only if the predicted V is <= 23.5;
+points from single warps only if V <= 22), **SDSS** frames and the **ING** archive (INT WFC). Subaru HSC needs
+a SMOKA account: `smoka` writes the request mail bodies for you to send and, once the raw frames are in your
+SMOKA folder, reduces them (bias, flat, a Gaia DR3 TAN-SIP solution per CCD). Gemini exposures are listed
+with instructions. No login is attempted and no credentials are read.
 
 The cutouts are stacked along every clone (PSF matched filter, Gaia-tied WCS, Legacy Survey DR10 sources
 masked) and the best clone must beat max(95th percentile, 1.5 x 90th percentile) of 96 control tracks (the
@@ -278,13 +303,7 @@ A128; WHFast, Rein & Tamayo 2015, MNRAS 452, 376; JPL DE440, Park et al. 2021, A
 Bradley et al., doi:10.5281/zenodo.596036 (cite the version you used); Astropy, Astropy Collaboration
 2022, ApJ 935, 167.
 
-## Citing
-
-If you use OrbitSift, please cite:
-
-- the methods paper: Cerati, in preparation (reference to follow);
-- the research note: Cerati 2026, RNAAS, in review;
-- this repository (a `CITATION.cff` will come with the first release).
+## Acknowledging data and services
 
 Cite the data and services you used and include their acknowledgement texts, **copying the official
 wording from each provider's website**:
@@ -302,8 +321,19 @@ wording from each provider's website**:
 - **JPL** SBDB / Horizons / sb_ident: https://ssd.jpl.nasa.gov.
 - **Method:** Bernstein & Khushalani 2000, AJ 120, 3323 (linking model).
 - **External backends**, if used: Find_Orb (Gray 2022, ascl:2202.016), REBOUND (Rein & Liu 2012, A&A
-  537, A128) with WHFast (Rein & Tamayo 2015, MNRAS 452, 376), JPL DE440 (Park et al. 2021, AJ 161, 105),
-  photutils (Bradley et al., doi:10.5281/zenodo.596036).
+  537, A128) with WHFast (Rein & Tamayo 2015, MNRAS 452, 376), MERCURIUS (Rein et al. 2019, MNRAS 485, 5490)
+  and IAS15 (Rein & Spiegel 2015, MNRAS 446, 1424), JPL DE440 (Park et al. 2021, AJ 161, 105), photutils
+  (Bradley et al., doi:10.5281/zenodo.596036).
+- **Dynamical classes:** Gladman et al. 2008 (in The Solar System Beyond Neptune, 43); the DES variant:
+  Bernardinelli et al. 2022, ApJS 258, 41.
+- **Other archives** used by `extend`: CADC and SSOIS (Gwyn et al. 2012, PASP 124, 579), CFHT MegaCam, ESO,
+  MAST and Pan-STARRS1, SDSS, the ING archive and SMOKA, each with its own acknowledgement.
+
+## Troubleshooting
+
+- `CERTIFICATE_VERIFY_FAILED` from JPL services: Python's certificate bundle lacks the root that JPL's servers
+  chain to. Point Python at an up-to-date bundle, e.g. `export SSL_CERT_FILE="$(python -m certifi)"` after
+  `pip install certifi`, or your system's.
 
 ## Development
 
