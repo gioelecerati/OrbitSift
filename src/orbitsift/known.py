@@ -101,9 +101,7 @@ def sbdb_outer(refresh=False):
         q = urllib.parse.urlencode({"fields": ",".join(SBDB_FIELDS), "sb-class": "TNO,CEN"})
         r = json.loads(net.fetch(f"{SBDB_QUERY}?{q}", timeout=600))
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(dict(fields=r["fields"], data=r["data"])))
-        tmp.replace(path)
+        net.save(path, json.dumps(dict(fields=r["fields"], data=r["data"])))
     d = json.loads(path.read_text())
     return [dict(zip(d["fields"], row)) for row in d["data"]]
 

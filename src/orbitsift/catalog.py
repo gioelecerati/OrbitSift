@@ -49,7 +49,7 @@ def cached(name, query):
             return list(csv.DictReader(f))
     rows = tap(query)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     with gzip.open(tmp, "wt", newline="") as f:
         w = csv.DictWriter(f, list(rows[0].keys()) if rows else ["id"])
         w.writeheader()

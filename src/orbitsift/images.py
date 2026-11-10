@@ -9,7 +9,6 @@ import csv
 import inspect
 import io
 import json
-import os
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -68,7 +67,7 @@ def archive_hdus(ra, dec, size=0.001):
         limit *= 20
     rows = [r for r in res[1:] if r.get("instrument", "decam") == "decam"]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(rows))
+    net.save(path, json.dumps(rows))
     return rows
 
 
@@ -86,9 +85,9 @@ def retrieve(rec, outdir):
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         b = net.fetch(f"{ARCHIVE}/api/retrieve/{rec['md5sum']}/?hdus=0,{rec['hdu_idx'] + 1}", timeout=600)
-        tmp = path.with_suffix(".part")
-        tmp.write_bytes(b)
-        os.replace(tmp, path)
+        if not b.startswith(b"SIMPLE") or len(b) % 2880:              # FITS: 2880-byte blocks
+            raise net.ServiceError(f"NOIRLab archive: not a complete FITS file ({len(b)} bytes)")
+        net.save(path, b)
     return path
 
 
@@ -194,9 +193,9 @@ def gaia_stars(ra, dec, radius=0.07, gmax=20.5):
             txt = "\n".join([bulk[4]] + [bulk[5][i] for i in m]) + "\n"
         else:
             txt = _gaia_query(_circle(ra, dec, radius), gmax)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(txt)
-        os.replace(tmp, path)
+        if not txt.startswith("ra,"):                                   # an error page, not the CSV: never cache it
+            raise net.ServiceError("Gaia TAP: unexpected answer " + txt[:200])
+        net.save(path, txt)
     rows = list(csv.DictReader(io.StringIO(path.read_text())))
     f = lambda k: np.array([float(r[k]) if r[k] else np.nan for r in rows])
     return dict(ra=f("ra"), dec=f("dec"), pmra=f("pmra"), pmdec=f("pmdec"), g=f("phot_g_mean_mag"))
@@ -319,7 +318,7 @@ def ps1_offset(phot, band, magzero, apc, ra, dec, radius=0.075):
                                         f"iMeanPSFMag,{band}MeanPSFMag]", **{"nDetections.gte": 5}))
         txt = net.fetch(f"{PS1_MAST}?{q}", timeout=300)
         name.parent.mkdir(parents=True, exist_ok=True)
-        name.write_bytes(txt)
+        net.save(name, txt)
     rows = list(csv.DictReader(io.StringIO(name.read_text())))
     if not rows:
         return None

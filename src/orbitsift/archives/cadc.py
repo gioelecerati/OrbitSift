@@ -29,7 +29,7 @@ def headers(oid):
     from astropy.io.fits import Header
     p = cache("cfht", f"{oid}.hdr")
     if not p.exists():
-        p.write_bytes(net.fetch(f"{BASE}{oid}.fits.fz?fhead=true", timeout=300))
+        net.save(p, net.fetch(f"{BASE}{oid}.fits.fz?fhead=true", timeout=300))
     out, cur = [], []
     for card in p.read_bytes().decode("latin-1").split("\n"):
         if card.startswith("END") and not card[3:].strip():

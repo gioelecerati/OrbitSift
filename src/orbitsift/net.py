@@ -4,6 +4,8 @@ Every web service used here (Data Lab TAP, NOIRLab Astro Data Archive, Gaia TAP,
 many people: requests to one host are spaced by ``min_interval_s`` and at most ``max_concurrent``
 run at once in this process (fewer for hosts in ``host_concurrent``).
 """
+import http.client
+import os
 import threading
 import time
 import urllib.error
@@ -45,13 +47,25 @@ def _wait_turn(host):
 
 def _read(r, until):
     """The whole body, or TimeoutError once the wall clock passes ``until`` (a socket timeout alone never trips on a
-    server that keeps sending a few bytes)."""
+    server that keeps sending a few bytes), or IncompleteRead if fewer bytes came than Content-Length announced."""
     out = []
     while chunk := r.read(1 << 16):
         out.append(chunk)
         if time.monotonic() > until:
             raise TimeoutError("answer still incomplete at the time limit")
-    return b"".join(out)
+    b = b"".join(out)
+    n = r.headers.get("Content-Length")
+    if n is not None and n.isdigit() and len(b) != int(n):
+        raise http.client.IncompleteRead(b, int(n) - len(b))
+    return b
+
+
+def save(path, data):
+    """Write bytes (or text) to ``path`` through a temporary file of this process: a reader, or another process
+    writing the same file, never sees a partial file."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_bytes(data.encode() if isinstance(data, str) else data)
+    os.replace(tmp, path)
 
 
 def fetch(url, data=None, headers=None, timeout=None, retries=None, deadline=None):
@@ -81,7 +95,7 @@ def fetch(url, data=None, headers=None, timeout=None, retries=None, deadline=Non
                 if e.code != 429 and e.code < 500:
                     raise
                 err = e
-            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, http.client.HTTPException) as e:
                 err = e
         wait = min(10 * 2 ** k, 300)
         if k == retries or time.monotonic() + wait >= end:

@@ -45,10 +45,8 @@ def cached_json(path, make):
     path = Path(path)
     z = path.suffix == ".gz"
     if not path.exists():
-        tmp = path.with_suffix(".tmp")
         b = json.dumps(make()).encode()
-        tmp.write_bytes(gzip.compress(b, mtime=0) if z else b)
-        os.replace(tmp, path)
+        net.save(path, gzip.compress(b, mtime=0) if z else b)
     b = path.read_bytes()
     return json.loads(gzip.decompress(b) if z else b)
 

@@ -52,7 +52,10 @@ def site_constants(code):
         from . import config, net
         path = config.cache_dir() / "ObsCodes.html"
         if not path.exists():
-            path.write_bytes(net.fetch(OBSCODES_URL))
+            b = net.fetch(OBSCODES_URL)
+            if b"Geocentric" not in b:                     # an error page, not the list: never cache it
+                raise net.ServiceError("MPC ObsCodes: unexpected answer " + repr(b[:200]))
+            net.save(path, b)
         for line in path.read_text(errors="replace").splitlines():
             if line[:4].rstrip() == code:
                 try:
