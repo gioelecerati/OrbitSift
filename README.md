@@ -44,10 +44,10 @@ NSC DR2 data and JPL Horizons truth kept in `benchmarks/fixtures/validation` (of
 downloads it all again). Tiles and objects were picked from JPL predictions alone, before the linker ran.
 The key numbers:
 
-- **Blind linking:** 15 of 18 linkable known TNOs (25-96 AU) are linked; only 8 of 18 also pass the
+- **Blind linking:** 15 of 18 linkable known TNOs (25-96 AU) are linked; only 9 of 18 also pass the
   vetoes (missing-night and Kepler vetoes cost real objects; see the report).
 - **False links:** in 41 deg² of controls (each night's detections rotated, so nothing real lines up),
-  0.20 links per deg² survive the vetoes, none with 5 or more nights.
+  0.25 links per deg² survive the vetoes, none with 5 or more nights.
 - **Orbits from archival data alone:** on multi-year NSC DR2 arcs of 11 objects, median |Δa|/a = 0.01% and
   |Δi| = 0.0002° from JPL; arcs under 70 days miss a by a median 20% (worst 81%).
 - **Astrometry:** NSC DR2 positions are 0.13" rms per coordinate from JPL; forced measurements on the

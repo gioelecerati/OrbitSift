@@ -34,7 +34,8 @@ dmag = 1.0              # max magnitude difference inside a link
 
 [vet]
 min_found_frac = 0.7    # missing-night test: fraction of deep predicted nights that must have a detection
-cr_fwhm_ratio = 0.8     # cosmic ray: FWHM below this x exposure FWHM
+cr_fwhm_ratio = 0.8     # cosmic ray: FWHM below r x exposure FWHM, r = min(this, the depth-margin ratio)
+cr_min_flagged = 2      # cr detections are dropped only if at least this many (1 and vet.CR_MARGINS = () : old flat rule)
 trail_min = 5           # trail: aligned objects in the same exposure
 static_radius = 1.0     # arcsec
 kepler_rms_max = 0.2    # arcsec

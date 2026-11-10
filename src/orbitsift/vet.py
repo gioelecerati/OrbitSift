@@ -5,7 +5,9 @@ Measured on NSC DR2 tiles: known TNOs pass, nearly all unmatched links fail. In 
   miss    nights inside the link's span (+-5 d) whose exposures reach V + 0.3 and where the link's
           orbit predicts the position to < 5" (1 sigma): a real mover must have a single-night object
           within 3 sigma + 2" on >= min_found_frac of them (or on all but one).
-  cr      detection FWHM < cr_fwhm_ratio x the exposure FWHM: cosmic ray or hot pixel.
+  cr      detection FWHM < r x the exposure FWHM: cosmic ray or hot pixel. r depends on the depth
+          margin (exposure depth95 - detection magnitude in its band): the 1st percentile of the
+          FWHM ratio of known-TNO detections at that margin, capped at cr_fwhm_ratio (CR_MARGINS).
   trail   >= trail_min other single-night objects of the same exposure within 5' lie on one line
           through the detection (perpendicular distance < 1.5"): satellite trail.
   intra   detections whose night has another deep exposure covering them must be confirmed there
@@ -15,8 +17,8 @@ Measured on NSC DR2 tiles: known TNOs pass, nearly all unmatched links fail. In 
           detection): a star or galaxy that the Gaia / Legacy Survey veto missed. Veto if >= 2.
   kepler  no bound barycentric two-body orbit fits the detections within kepler_rms_max arcsec rms.
 
-A link is vetoed by miss, intra, static, kepler, or if fewer than 4 nights remain after dropping cr
-and trail detections.
+A link is vetoed by miss, intra, static, kepler, or if fewer than 4 nights remain after dropping trail
+detections and, when at least cr_min_flagged detections are cr (and not trail), the cr ones too.
 """
 import copy
 from concurrent.futures import ThreadPoolExecutor
@@ -113,14 +115,28 @@ def trail_test(d, orph, trail_min=5):
     return False
 
 
-def cr_test(d, fwhm_obj, ex, cr_fwhm_ratio=0.8):
-    """True if the detection is much sharper than the exposure's seeing."""
+# (margin lo, margin hi, FWHM ratio): 1st percentile of the FWHM / exposure-FWHM ratio of 11,877 NSC DR2
+# detections of known TNOs per depth-margin bin, capped at 0.8 (0.5 where a bin had < 50 detections; none had).
+# With these and cr_min_flagged=2 the veto drops 32 of 1331 known-object links instead of 146 (flat 0.8, 1).
+CR_MARGINS = ((-9.0, 0.0, 0.468), (0.0, 0.5, 0.651), (0.5, 9.0, 0.8))
+
+
+def cr_test(d, fwhm_obj, ex, cr_fwhm_ratio=0.8, row=None, margins=CR_MARGINS):
+    """True if the detection is much sharper than the exposure's seeing. With ``margins`` the ratio
+    depends on the depth margin of the detection (``row``: its catalogue row, for the magnitude in the
+    exposure's band); an unknown margin takes the lowest ratio. ``margins=()``: flat cr_fwhm_ratio."""
     ra, dec, mjd = d[:3]
     j = np.flatnonzero(np.abs(ex["mjd"] - mjd) < 2e-5)
     if not len(j):
         j = np.flatnonzero((np.abs(ex["mjd"] - mjd) < 0.4) & (unit(ex["ra"], ex["dec"]) @ unit(ra, dec) > np.cos(np.radians(1.1))))
     e = np.nanmedian(ex["fwhm"][j]) if len(j) else np.nan
-    return bool(fwhm_obj < cr_fwhm_ratio * e)
+    r = cr_fwhm_ratio
+    if margins:
+        k = j[0] if len(j) else None
+        m = row.get(catalog.MAG_COLUMNS.get(str(ex["filt"][k]), ""), "") if row is not None and k is not None else ""
+        dm = float(ex["depth"][k]) - float(m) if m and float(m) < 50 else np.nan
+        r = min(cr_fwhm_ratio, next((t for lo, hi, t in margins if lo <= dm < hi), min(t for *_, t in margins)))
+    return bool(fwhm_obj < r * e)
 
 
 def static_test(link, static_radius=1.0):
@@ -161,7 +177,7 @@ def apply_vetters(doc, vetters):
 
 
 def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0.7, cr_fwhm_ratio=0.8,
-        trail_min=5, static_radius=1.0, kepler_rms_max=0.2, workers=2, ident_backend="jpl", vetters=None):
+        cr_margins=CR_MARGINS, cr_min_flagged=2, trail_min=5, static_radius=1.0, kepler_rms_max=0.2, workers=2, ident_backend="jpl", vetters=None):
     """Apply all vetoes to the links of a ``link`` output document (in place) and return it.
 
     Each link gets a ``vet`` dict with the test results, the veto flags and ``survives``; with
@@ -175,14 +191,16 @@ def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0
     vl = catalog.vlimit(ex)
     orph = tuple(np.array([float(r[k]) for r in rows]) for k in ("ra", "dec", "mjd"))
     fwo = {r["id"]: float(r["fwhm"]) for r in rows}
+    byid = {r["id"]: r for r in rows}
     ndet = {r["id"]: int(float(r["ndet"])) for r in rows}
     for l in doc["links"]:
         v = l["vet"] = dict(miss=miss_test(l, orph, ex, vl, ndet, site, dr))
         v["trail"] = [trail_test(d, orph, trail_min) for d in l["det"]]
-        v["cr"] = [cr_test(d, fwo.get(i, np.nan), ex, cr_fwhm_ratio) for d, i in zip(l["det"], l["ids"])]
+        v["cr"] = [cr_test(d, fwo.get(i, np.nan), ex, cr_fwhm_ratio, byid.get(i), cr_margins) for d, i in zip(l["det"], l["ids"])]
         mi = v["miss"]
         v["veto_miss"] = bool(mi["frac"] is not None and mi["frac"] < min_found_frac and mi["found_nights"] < mi["exp_nights"] - 1)
-        bad = [c or t for c, t in zip(v["cr"], v["trail"])]
+        ncr = sum(c and not t for c, t in zip(v["cr"], v["trail"]))
+        bad = [c or t for c, t in zip(v["cr"], v["trail"])] if ncr >= cr_min_flagged else v["trail"]
         v["veto_crtrail"] = len({int(np.floor(d[2] - 0.5)) for d, b in zip(l["det"], bad) if not b}) < 4
         # one unconfirmed night is tolerated for a tight fit
         v["veto_intra"] = bool(mi["intra_conf"] == 0 and (mi["intra_nights"] >= 2 or (mi["intra_nights"] == 1 and l["rms"] >= 0.15)))

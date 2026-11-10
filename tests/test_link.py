@@ -81,3 +81,15 @@ def test_gate_and_native_candidates_keep_the_links():
         assert link.link_detections(d, RA0, DEC0, sig=0.15, dtmax=40) == ref
     finally:
         link._PAIRCHUNK = chunk
+
+
+def test_cr_threshold_follows_the_depth_margin():
+    """Calibrated cosmic-ray test: ratio 0.468 below margin 0, 0.651 to 0.5, 0.8 above; unknown margin -> lowest."""
+    from orbitsift import vet
+    ex = dict(mjd=np.array([59000.0]), ra=np.array([10.0]), dec=np.array([0.0]), fwhm=np.array([1.0]),
+              filt=np.array(["r"]), depth=np.array([23.5]))
+    d = (10.0, 0.0, 59000.0)
+    for mag, fw, flagged in ((23.6, 0.47, False), (23.6, 0.46, True), (23.2, 0.66, False), (23.2, 0.64, True),
+                             (22.0, 0.79, True), (22.0, 0.81, False), ("", 0.47, False), ("", 0.46, True)):
+        assert vet.cr_test(d, fw, ex, 0.8, {"rmag": str(mag)}) is flagged, (mag, fw)
+    assert vet.cr_test(d, 0.79, ex, 0.8, {"rmag": "23.6"}, margins=()) is True      # old flat rule

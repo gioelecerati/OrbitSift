@@ -56,7 +56,7 @@ pieces and variable stars. The vetoes, in order:
 | Veto | Rule | Default |
 |---|---|---|
 | missing nights | refit the link; for every exposure in its time span (+-5 d) that reaches V + 0.3 mag and where the prediction is good to < 5" (1 sigma), a single-night object must be within 3 sigma + 2" on >= `min_found_frac` of those nights, or on all but one | 0.7 |
-| cosmic ray | detection FWHM < `cr_fwhm_ratio` x the exposure's FWHM | 0.8 |
+| cosmic ray | detection FWHM < r x the exposure's FWHM; r by depth margin (exposure depth95 minus the detection's magnitude in that band): 0.468 below 0, 0.651 for 0-0.5, else `cr_fwhm_ratio`; unknown margin 0.468. These are the 1st percentiles of the ratio for 11,877 known-TNO detections. Detections are dropped only if >= `cr_min_flagged` of a link are flagged | 0.8, 2 |
 | trail | >= `trail_min` other single-night objects of the same exposure within 5' on a line through the detection (perpendicular distance < 1.5") | 5 |
 | (cr + trail) | vetoed if fewer than 4 nights remain without such detections | |
 | intra-night | a detection whose night has another deep exposure covering it must be confirmed there (NSC object with >= 2 measurements, or another single-night object at the predicted position within 2"); vetoed if none is confirmed and there are >= 2 such nights (or 1 and rms >= 0.15") | |
