@@ -153,7 +153,9 @@ whole cloud shifted by 60-180"; a control on a star must not veto the object). O
 track each exposure gets a PSF fit; a point is kept at S/N >= 5, PSF width ratio 0.5-1.6 at S/N < 6 and 0.7-1.5 above, a magnitude
 within 1 mag of the others and nothing at that sky position on other nights. The refit shrinks the
 cloud, the next iteration reaches farther dates, and the loop ends when no new night comes in. A second
-forced pass at the final orbit must find every point again. `confirmed` needs >= 2 new nights, rms <=
+forced pass at the final orbit must find every point again. With `--loo` every new night is measured once more at
+an orbit fitted without it, against the 96 controls (a night that survives this was predicted, not only fitted).
+`confirmed` needs >= 2 new nights, rms <=
 0.12", consistent magnitudes and the second pass; the known-object check stays yours.
 
 Benchmark ([docs/VALIDATION.md](docs/VALIDATION.md), section 9, offline on ~11 MB of fixtures): from a 27-day,

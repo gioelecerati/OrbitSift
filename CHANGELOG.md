@@ -19,6 +19,10 @@
 
 ### Added
 
+- `extend --loo` (`extend.leave_one_out`): every new night re-measured at an orbit fitted without it (stacked flux at
+  the blind prediction against the 96 controls; masked positions reported as undecided). 2015 BH518 benchmark: 6 of
+  7 new nights pass, 1 is masked; blind predictions within 0.016-0.11" of the accepted points.
+
 - `link --mode mid|far` presets (15-30 AU with seeds within 20 days; 80-1500 AU within 120 days, and `vet` keeps only
   links of >= 5 nights with a bound fit within 0.3"). 6 of 6 synthetic movers at 80-1500 AU are linked on all nights.
 

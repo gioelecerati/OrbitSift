@@ -122,3 +122,19 @@ def test_union_cloud_covers_what_ranging_misses():
             d.append(np.min(np.hypot((R[:, 0] - ra) * np.cos(np.radians(dec)), D[:, 0] - dec)) * 3600)
         return max(d)
     assert worst("auto") > 5 and worst("both") < 2
+
+
+@pytest.mark.skipif(not (FIX / "extend.json").exists(), reason="extend benchmark fixtures not present")
+def test_leave_one_night_out_offline(monkeypatch, tmp_path):
+    """2015 BH518 from its 27-day arc: each of the 7 new nights re-measured at an orbit fitted without it. 6 pass the
+    96-control rule, one is on a masked position; every blind prediction is within 0.35" of the accepted point."""
+    monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path))
+    monkeypatch.setattr(net, "fetch", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("offline test: no network")))
+    spec = importlib.util.spec_from_file_location("validate", FIX.parents[1] / "validate.py")
+    v = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(v)
+    v.fresh_cache(v.EXT_CACHE)
+    monkeypatch.setitem(v.EXTEND["run"], "loo", True)
+    L = v.extend_run(v.load("truth.json"))[1]["leave_one_out"]
+    assert len(L) == 7 and sum(z["passed"] is True for z in L.values()) == 6 and sum(z["passed"] is None for z in L.values()) == 1
+    assert max(z["miss"] for z in L.values()) < 0.35

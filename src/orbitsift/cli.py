@@ -502,7 +502,7 @@ def cmd_extend(a, cfg):
     V = mag_in(mags, "r") + 0.3                                  # TNO V - r ~ 0.3
     start, end = a.start, a.end or str(np.datetime64("today"))
     R = extend.run(arc, V, start, end, names, a.samples, a.ssois_clones, a.max_ext, a.max_exposures, a.per_night, a.max_iter,
-                   a.min_snr, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"], cloud=a.cloud)
+                   a.min_snr, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"], cloud=a.cloud, loo=a.loo)
     pts = R["points"]
     o = R["orbit"]
     if a.backend == "findorb" and pts:                          # the reported fit (the search itself uses the internal one)
@@ -536,6 +536,8 @@ def cmd_extend(a, cfg):
     summary = dict(verdict=verdict, trk=trk, arc_days=[arc.days, R["arc"].days], new_nights=len(nights), n_points=len(pts),
                    checks=checks, confirm_rules=CONFIRM, rules=extend.RULES, iterations=R["iterations"], frames_measured=R["frames"],
                    archives=names, listed=len(R["listed"]), elements_helio=orbit.helio_elements(o.x0, o.v0, o.t0) if o else None)
+    if "leave_one_out" in R:
+        summary["leave_one_out"] = {str(n): z for n, z in R["leave_one_out"].items()}
     _dump(dict(trk=trk, orbit=_odict(o) if o else None, points=out(pts), rejected=out(R["rejected"]), second_pass=sp,
                listed=R["listed"], summary=summary), a.out, a)
     return summary
@@ -1011,6 +1013,8 @@ def build_parser():
     p.add_argument("--min-snr", type=float, default=5.0, help="S/N of an accepted point (default 5)")
     p.add_argument("--cloud", choices=("auto", "both"), default="auto", help="clones: 'auto' (ranging under 300 days, else the "
                    "covariance) or 'both' (their union: either alone can miss an arc of a few nights extrapolated by years)")
+    p.add_argument("--loo", action="store_true", help="leave one night out: re-measure every new night at an orbit fitted "
+                   "without it, against the 96 controls (output key leave_one_out)")
     fitter(p)                                           # the reported refit; the search loop uses the internal fitter
     p.add_argument("-o", "--output", help="output JSON (default <trk>_extend.json)")
     p.set_defaults(fn=cmd_extend)

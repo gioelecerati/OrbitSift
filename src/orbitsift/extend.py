@@ -353,6 +353,39 @@ def ssois_rows(S, t0, start, end, k):
     return list(rows.values())
 
 
+def leave_one_out(arc, pts, frames, start_nights, r_min=15.0, r_max=200.0, clip=RULES["clip"]):
+    """Every new night again, at an orbit fitted without it: the arc plus the other accepted points are refitted, the
+    night's exposures are measured at the predicted position (PSF-matched-filter flux, inverse-variance sum) and at the
+    96 control offsets. A night passes if S/N >= 5 and S/N > max(95th percentile, 1.5 x 90th percentile) of the
+    controls (passed None: the position is masked on every exposure). miss: largest distance ["] of the night's
+    accepted points from that blind prediction. -> {night: dict(snr, threshold, passed, miss, exposures)}."""
+    out = {}
+    for n in sorted({q["night"] for q in pts} - set(start_nights)):
+        rest = [dict(q) for q in pts if q["night"] != n]
+        o = _fit_points(arc, rest, r_min, r_max)[0]
+        mine = [q for q in pts if q["night"] == n]
+        if o is None:
+            out[n] = dict(passed=False, why="no orbit without this night")
+            continue
+        F, C, E, miss = [], [], [], 0.0
+        for q in mine:
+            fr = frames[str(q["path"])]
+            R, D = orbit.predict(o.state, o.t0, np.array([fr.mid]), fr.site)
+            f, c, e = fr.stack_fluxes(R[:, 0], D[:, 0])
+            F.append(f), C.append(c), E.append(e)
+            miss = max(miss, float(images._sep(R[0, 0], D[0, 0], q["ra"], q["dec"]) * 3600))
+        F, C, E = np.array(F), np.array(C), np.array(E)
+        if not np.isfinite(F).any():                  # the predicted position is masked (static source, edge)
+            out[n] = dict(passed=None, why="masked", miss=miss, exposures=len(mine))
+            continue
+        snr = float(_combine(F, E, clip)[0][0])
+        ctl = np.array([_combine(C[:, j], E, clip)[0][0] for j in range(C.shape[1])])
+        ctl = ctl[np.isfinite(ctl)]
+        thr = max(np.percentile(ctl, 95), 1.5 * np.percentile(ctl, 90)) if len(ctl) else np.inf
+        out[n] = dict(snr=snr, threshold=float(thr), passed=bool(snr >= RULES["snr"] and snr > thr), miss=miss, exposures=len(mine))
+    return out
+
+
 def _fit_points(arc, pts, r_min, r_max):
     """Orbit of the arc plus points; new points with residual > max(0.3", 4 sigma) dropped one at a time."""
     pts = list(pts)
@@ -371,7 +404,7 @@ def _fit_points(arc, pts, r_min, r_max):
 
 
 def run(arc, V, start, end, names=ARCHIVES, samples=20000, ssois_clones=24, max_ext=600.0, max_exposures=40, per_night=4,
-        max_iter=6, min_snr=RULES["snr"], r_min=15.0, r_max=200.0, log=print, cloud="auto"):
+        max_iter=6, min_snr=RULES["snr"], r_min=15.0, r_max=200.0, log=print, cloud="auto", loo=False):
     """The extend loop on ``arc`` (orbit.Arc of the starting observations; V: expected V magnitude). -> dict(points,
     rejected, listed, iterations, orbit, arc, second_pass)."""
     from astropy.io import fits
@@ -504,5 +537,10 @@ def run(arc, V, start, end, names=ARCHIVES, samples=20000, ssois_clones=24, max_
     key = lambda q: (q["origin"], round(q["mid"], 6))
     acc = {key(q) for q in pts}
     rejected = [q for q in {key(q): q for q in rejected}.values() if key(q) not in acc]     # the last verdict per measurement
-    return dict(points=pts, rejected=rejected, listed=sorted(listed.values(), key=lambda x: x["mjd"]), iterations=iters, orbit=o, arc=a2,
-                second_pass=second, frames=len(frames))
+    res = dict(points=pts, rejected=rejected, listed=sorted(listed.values(), key=lambda x: x["mjd"]), iterations=iters, orbit=o, arc=a2,
+               second_pass=second, frames=len(frames))
+    if loo and pts:
+        start = {night(m, s) for m, s in zip(arc.mjd, arc.site)}
+        res["leave_one_out"] = leave_one_out(arc, pts, frames, start, r_min, r_max)
+        log(f"  leave one night out: {sum(z['passed'] is True for z in res['leave_one_out'].values())} of {len(res['leave_one_out'])} new nights pass")
+    return res
