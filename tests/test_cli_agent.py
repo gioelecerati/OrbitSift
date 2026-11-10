@@ -91,8 +91,8 @@ def test_fit_precover_json(env, capsys, monkeypatch):
     assert doc["result"]["verdict"] == "dry_run" and doc["result"]["tiles_in_cloud"] > 0
     code, doc = run(capsys, "precover", str(psv), "--max-tiles", "8")
     r = doc["result"]
-    assert r["n_candidates"] > 0 and r["verdict"] in ("confirmed", "not_confirmed")
-    assert code == (0 if r["verdict"] == "confirmed" else 1)
+    assert r["n_candidates"] > 0 and r["verdict"] in ("consistent", "not_consistent")
+    assert code == (0 if r["verdict"] == "consistent" else 1)
     best = r["candidates"][0]
     assert best["checks"]["known_checked"] is False and set(best["checks"]) >= {"new_nights", "rms_ok", "mag_ok"}
 

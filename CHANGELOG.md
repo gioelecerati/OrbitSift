@@ -4,6 +4,12 @@
 
 ### Changed
 
+- The verdict `confirmed` of `precover`, `forced` and `extend` is now `consistent` (`not_consistent:<rules>`,
+  `n_consistent`): no false-confirmation rate has been measured for it. `extend` runs leave-one-night-out by default
+  (`--no-loo` skips it) and a failed night gives `not_consistent:loo`; a new night whose static test could not run (no
+  frame of another night at that position, `static: untested`) does not count towards the two required; without
+  magnitudes `mag_ok` is false.
+
 - The large benchmark fixtures (52 MB: NSC DR2 validation and precovery tiles, extend cutouts) left the repository for a
   bundle (`benchmarks/fixtures_bundle.py pack|unpack|status`; available on request, rebuildable from public services with
   `validate.py --refresh` and `--extend`). The tree keeps the quickstart tile and the small truth files (2 MB in all);

@@ -54,8 +54,9 @@ The catalogue is not enough. Confirmation comes from images the link did not use
   at the same sky position on other nights.
 - `extend` stacks images of other archives along the orbit clones against 96 control tracks shifted by 60-180"; a
   night counts only above max(95th percentile, 1.5 x 90th percentile) of the controls, and a second forced pass at the
-  final orbit must find every point again. `--loo` re-measures each new night at an orbit fitted without it: a night
-  that passes was predicted, not just fitted ([extend guide](guide-extend.md)).
+  final orbit must find every point again. Each new night is then re-measured at an orbit fitted without it (leave
+  one night out, on by default): a night that passes was predicted, not just fitted ([extend guide](guide-extend.md)).
+  The verdict is `consistent`, not "confirmed": its false-positive rate on control arcs has not been measured.
 
 - `unused` measures the object where the orbit puts it on every NSC-era DECam exposure that contributed no position,
   with the centroid fixed at the prediction: it tests the orbit without the selection that "keep a point if the fit

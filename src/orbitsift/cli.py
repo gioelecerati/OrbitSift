@@ -175,9 +175,9 @@ def _confirm(arc, points, mags, rms, bound=True):
     dmag = float(np.median(dm)) if dm else None
     checks = dict(new_nights=len(nights), nights_ok=len(nights) >= CONFIRM["nights"], rms_arcsec=rms,
                   rms_ok=bool(bound and rms is not None and rms <= CONFIRM["rms_arcsec"]), bound=bool(bound),
-                  dmag=dmag, mag_ok=dmag is None or abs(dmag) <= CONFIRM["dmag"], known_checked=False)
+                  dmag=dmag, mag_ok=dmag is not None and abs(dmag) <= CONFIRM["dmag"], known_checked=False)
     bad = [k for k in ("nights", "rms", "mag") if not checks[f"{k}_ok"]]
-    return ("confirmed" if not bad else "not_confirmed:" + ",".join(bad)), checks
+    return ("consistent" if not bad else "not_consistent:" + ",".join(bad)), checks
 
 
 # ---- results (also stored in each output file as "summary", so an up-to-date re-run returns it) ----
@@ -422,9 +422,9 @@ def cmd_precover(a, cfg):
                          rms_arcsec=c["rms"], bound=c["bound"], a_au=c["elements"]["a"], e=c["elements"]["e"],
                          i=c["elements"]["i"], verdict=v, checks=checks))
     vs = [r["verdict"] for r in rows]
-    summary = dict(verdict="confirmed" if "confirmed" in vs else "not_confirmed" if rows else "no_candidates", trk=trk,
+    summary = dict(verdict="consistent" if "consistent" in vs else "not_consistent" if rows else "no_candidates", trk=trk,
                    searched_exposures=res["n_exposures"], expected_detections=res["expected"], tiles=res["tiles"],
-                   tiles_searched=res["tiles_searched"], n_candidates=len(rows), n_confirmed=vs.count("confirmed"),
+                   tiles_searched=res["tiles_searched"], n_candidates=len(rows), n_consistent=vs.count("consistent"),
                    candidates=rows[:50], confirm_rules=CONFIRM)
     _dump(dict(trk=trk, orbit=o.to_dict(), **res, summary=summary), a.out, a)
     return summary
@@ -540,15 +540,19 @@ def cmd_extend(a, cfg):
         o = _fit(R["arc"], cfg, True, "findorb", obs + [dict(mjd=p["mid"], ra=p["ra"], dec=p["dec"], rmsRA=max(p["sig"], 0.05),
                                                            rmsDec=max(p["sig"], 0.05), stn=p["site"], astCat="Gaia3") for p in pts])
     nights = sorted({p["night"] for p in pts})
+    tested = {p["night"] for p in pts if p["static"] == "passed"}     # nights with no other-night frame do not count
+    loo = R.get("leave_one_out")
     dm = [p["mag"] - (V - 0.3) for p in pts if p["mag"] is not None]      # Gaia-G zero points; TNO G - r ~ 0
     dmag = float(np.median(dm)) if dm else None
     sp = R["second_pass"]
-    checks = dict(new_nights=len(nights), nights_ok=len(nights) >= CONFIRM["nights"], rms_arcsec=o.rms if o else None,
+    checks = dict(new_nights=len(nights), static_tested_nights=len(tested), nights_ok=len(tested) >= CONFIRM["nights"],
+                  rms_arcsec=o.rms if o else None,
                   rms_ok=bool(o and o.bound and o.rms <= CONFIRM["rms_arcsec"]), bound=bool(o and o.bound), dmag=dmag,
                   mag_ok=dmag is not None and abs(dmag) <= CONFIRM["dmag"], second_pass=sum(s["ok"] for s in sp),
-                  second_pass_ok=bool(sp) and all(s["ok"] for s in sp), known_checked=False)
-    bad = [k for k in ("nights", "rms", "mag", "second_pass") if not checks[f"{k}_ok"]]
-    verdict = "confirmed" if pts and not bad else ("not_confirmed:" + ",".join(bad) if pts else "no_new_nights")
+                  second_pass_ok=bool(sp) and all(s["ok"] for s in sp),
+                  loo_ok=bool(loo) and all(z["passed"] is not False for z in loo.values()), known_checked=False)
+    bad = [k for k in ("nights", "rms", "mag", "second_pass", "loo") if not checks[f"{k}_ok"]]
+    verdict = "consistent" if pts and not bad else ("not_consistent:" + ",".join(bad) if pts else "no_new_nights")
     for p in pts:
         print(f"  {Time(p['mid'], format='mjd').iso[:16]} {p['inst']:8s} {p['filt']:3s} S/N {p['snr']:5.1f}  shape {p['shape']:.2f}  "
               f"G {p['mag']:.2f}  sigma {p['sig']:.3f}\"")
@@ -562,7 +566,7 @@ def cmd_extend(a, cfg):
               f"{Time(L[-1]['mjd'], format='mjd').iso[:10]}, ids in the output) -> {L[0]['listed']}")
     print(f"verdict {verdict}")
     keep = ("origin", "archive", "inst", "site", "filt", "mid", "exptime", "ra", "dec", "sig", "snr", "mag", "shape", "offset", "night",
-            "iteration", "zp", "psf_fwhm", "wcs_rms", "nstar", "static_snr")
+            "iteration", "zp", "psf_fwhm", "wcs_rms", "nstar", "static", "static_snr")
     out = lambda L: [{k: p.get(k) for k in keep + ("reject",)} for p in L]
     summary = dict(verdict=verdict, trk=trk, arc_days=[arc.days, R["arc"].days], new_nights=len(nights), n_points=len(pts),
                    checks=checks, confirm_rules=CONFIRM, rules=extend.RULES, iterations=R["iterations"], frames_measured=R["frames"],
@@ -1193,8 +1197,9 @@ def build_parser():
     p.add_argument("--min-snr", type=float, default=5.0, help="S/N of an accepted point (default 5)")
     p.add_argument("--cloud", choices=("auto", "both"), default="auto", help="clones: 'auto' (ranging under 300 days, else the "
                    "covariance) or 'both' (their union: either alone can miss an arc of a few nights extrapolated by years)")
-    p.add_argument("--loo", action="store_true", help="leave one night out: re-measure every new night at an orbit fitted "
-                   "without it, against the 96 controls (output key leave_one_out)")
+    p.add_argument("--no-loo", dest="loo", action="store_false", help="skip leave-one-night-out (by default every new night "
+                   "is re-measured at an orbit fitted without it, against the 96 controls; output key leave_one_out). "
+                   "Without it the verdict cannot be 'consistent'")
     fitter(p)                                           # the reported refit; the search loop uses the internal fitter
     p.add_argument("-o", "--output", help="output JSON (default <trk>_extend.json)")
     p.set_defaults(fn=cmd_extend)

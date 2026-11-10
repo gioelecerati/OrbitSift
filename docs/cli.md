@@ -113,8 +113,8 @@ Non-finite numbers are written as null. The `result` is also stored in the outpu
 
 | Code | Meaning |
 |---|---|
-| 0 | Done, with a result (a surviving link, a fitted orbit, a confirmed precovery, a written file, ...). |
-| 1 | No result: the verdict starts with `no_` or `not_` (no links, no survivors, no bound orbit, not confirmed, nothing to export). |
+| 0 | Done, with a result (a surviving link, a fitted orbit, a consistent precovery, a written file, ...). |
+| 1 | No result: the verdict starts with `no_` or `not_` (no links, no survivors, no bound orbit, not consistent, nothing to export). |
 | 2 | Bad input: arguments, missing or malformed files, settings. |
 | 3 | Network or service error (after the retries of `[net]`); cached data are kept, re-run to resume. |
 | 4 | Internal error (a bug: please report it with the traceback from stderr). |
@@ -155,9 +155,9 @@ Links (in `link`, `vet`, `run`): `index`, `nights`, `n` (detections), `dist_au`,
 | `link` | `linked`, `no_links` | `region`, `source`, `detections`, `nights`, `n_links`, `edge_links_dropped`, `links` |
 | `vet`, `run` | `candidates` (a link survives, not known), `known_only`, `no_survivors` | `region`, `n_links`, `survivors`, `vetted`, `complete`, `links` |
 | `fit` | `fitted`, `no_bound_orbit` | `trk`, `n_obs`, `arc_days`, `rms_arcsec`, `r_au`, `bound`, `short_arc`, `frame`, `center`, `t0_jd_tdb`, `elements_bary`, `elements_helio`, `sample_percentiles`; `backend`, `findorb` with `--backend findorb` |
-| `precover` | `confirmed`, `not_confirmed`, `no_candidates` | `trk`, `searched_exposures`, `expected_detections`, `tiles`, `tiles_searched`, `n_candidates`, `n_confirmed`, `candidates` (first 50), `confirm_rules` |
-| `forced` | `confirmed`, `not_confirmed:<rules>`, `no_accepted_measurements` | `trk`, `ccds`, `measured`, `validation` `{n, rms_arcsec}`, `accepted`, `checks`, `confirm_rules`, `measurements` `[{file, date_obs, filt, snr, validation, accepted, reason}]` |
-| `extend` | `confirmed`, `not_confirmed:<rules>`, `no_new_nights` | `trk`, `arc_days` `[start, end]`, `new_nights`, `n_points`, `checks` (as below, plus `second_pass_ok`), `iterations` `[{exposures, clones, stack {snr, ctl_max, detected}, new_nights}]`, `frames_measured`, `listed`, `elements_helio` |
+| `precover` | `consistent`, `not_consistent`, `no_candidates` | `trk`, `searched_exposures`, `expected_detections`, `tiles`, `tiles_searched`, `n_candidates`, `n_consistent`, `candidates` (first 50), `confirm_rules` |
+| `forced` | `consistent`, `not_consistent:<rules>`, `no_accepted_measurements` | `trk`, `ccds`, `measured`, `validation` `{n, rms_arcsec}`, `accepted`, `checks`, `confirm_rules`, `measurements` `[{file, date_obs, filt, snr, validation, accepted, reason}]` |
+| `extend` | `consistent`, `not_consistent:<rules>`, `no_new_nights` | `trk`, `arc_days` `[start, end]`, `new_nights`, `n_points`, `checks` (as below, plus `second_pass_ok`, `loo_ok` and `static_tested_nights`: only nights whose static test ran count for `nights_ok`), `iterations` `[{exposures, clones, stack {snr, ctl_max, detected}, new_nights}]`, `frames_measured`, `listed`, `elements_helio` |
 | `libration` | the most common class: `L4`, `L5`, `escaped`, `other` | `name`, `particles`, `kyr`, `fractions`, `centre_median_deg`, `amp_median_deg`, `nominal`; `backend`, `rebound` with `--backend rebound` |
 | `export-ades` | `written`, `no_links_to_export`, `no_measurements_to_export` | `output`, `observations`, `blocks`, `tracks`, `astcat`, `warnings` `[{code, trk, message, ...}]`, `validation`, `submitted` (always false) |
 | `plugins` | `listed` | `api_version`, `groups`, `plugins` |
@@ -171,8 +171,9 @@ detections (nights not in the input arc) fitted together with the arc:
 |---|---|
 | `nights_ok` | `new_nights` >= 2 |
 | `rms_ok` | bound orbit with `rms_arcsec` <= 0.12" |
-| `mag_ok` | median of (measured - expected magnitude in that band) within 0.5 mag (`dmag`; true if no magnitudes) |
+| `mag_ok` | median of (measured - expected magnitude in that band) within 0.5 mag (`dmag`; false if no magnitudes) |
 | `known_checked` | always false: the known-object check is separate (`vet --ident` and a wide search on the full arc) |
 
-`verdict` is `confirmed` when the three rules pass, else `not_confirmed:<failed rules>`
-(`nights`, `rms`, `mag`). `forced` applies the same rules to its accepted measurements after a refit.
+`verdict` is `consistent` when the three rules pass, else `not_consistent:<failed rules>`
+(`nights`, `rms`, `mag`; for `extend` also `second_pass`, `loo`). `consistent` means the data agree with one orbit;
+the rate at which a false link reaches it has not been measured, so it is not a confirmation. `forced` applies the same rules to its accepted measurements after a refit.

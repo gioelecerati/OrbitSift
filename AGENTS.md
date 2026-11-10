@@ -16,7 +16,7 @@ page is for coding agents and scripts. Humans: start with the [README](README.md
    - a **known-object check** that comes back empty: `vet --ident` on the survivor, and a wide search
      (JPL sb_ident or the MPC) on the full arc. A `known:<name>` verdict means a known object is
      predicted within 120"; any object in the `known` list deserves a look.
-   The JSON verdict `confirmed` covers the first two; `checks.known_checked` is always false, so the
+   The JSON verdict `consistent` covers the first two; `checks.known_checked` is always false, so the
    third is your job. Look at the images too (`forced --plot`).
 3. **A `survives` link is a candidate, not an object.** Four-night links are mostly chance alignments
    that happened to pass; five or more nights are much more reliable.
@@ -27,7 +27,7 @@ page is for coding agents and scripts. Humans: start with the [README](README.md
 
 - `--json` on every command: one JSON document on stdout (`schema: orbitsift/1`), human text on
   stderr. Results carry `verdict` fields; reasons are lists, not prose. Schemas: [docs/cli.md](docs/cli.md#machine-interface).
-- Exit codes: `0` result, `1` no result / not confirmed, `2` bad input, `3` network or service error
+- Exit codes: `0` result, `1` no result / not consistent, `2` bad input, `3` network or service error
   (re-run: cached data are kept), `4` internal error, `130` interrupted.
 - Idempotent: an output made from the same inputs is not recomputed (`skipped: true`); `--force`
   recomputes. Downloads are cached. Interrupted surveys resume by running the same commands again.
@@ -55,7 +55,7 @@ orbitsift export-ades survey/TILE_vet.json --links K -o cand.psv --submitter "NA
 # 3. Orbit (look at short_arc and the sample spread: short arcs do not constrain a and e).
 orbitsift fit cand.psv --samples 500 --json
 
-# 4. Other nights in the catalogue (verdict confirmed / not_confirmed:<rules> per candidate).
+# 4. Other nights in the catalogue (verdict consistent / not_consistent:<rules> per candidate).
 orbitsift precover cand.psv --dry-run --json
 orbitsift precover cand.psv --json
 
@@ -70,8 +70,8 @@ orbitsift forced cand.psv --plot --json
 orbitsift extend cand.psv --dry-run --json
 orbitsift extend cand.psv --json
 
-# 5c. Leave one night out: is each new night predicted by an orbit fitted without it?
-orbitsift extend cand.psv --loo --json
+# 5c. extend leaves each new night out once (on by default): is it predicted by an orbit fitted without it?
+orbitsift extend cand.psv --json
 
 # 6. Neptune-Trojan candidates (a near 30.1 AU): libration of the orbit clones.
 orbitsift libration cand.psv --json

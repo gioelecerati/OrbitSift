@@ -179,10 +179,14 @@ whole cloud shifted by 60-180"; a control on a star must not veto the object). O
 track each exposure gets a PSF fit; a point is kept at S/N >= 5, PSF width ratio 0.5-1.6 at S/N < 6 and 0.7-1.5 above, a magnitude
 within 1 mag of the others and nothing at that sky position on other nights. The refit shrinks the
 cloud, the next iteration reaches farther dates, and the loop ends when no new night comes in. A second
-forced pass at the final orbit must find every point again. With `--loo` every new night is measured once more at
-an orbit fitted without it, against the 96 controls (a night that survives this was predicted, not only fitted).
-`confirmed` needs >= 2 new nights, rms <=
-0.12", consistent magnitudes and the second pass; the known-object check stays yours.
+forced pass at the final orbit must find every point again. Every new night is then measured once more at an
+orbit fitted without it, against the 96 controls (leave one night out; a night that survives this was predicted,
+not only fitted; `--no-loo` skips it).
+The verdict `consistent` needs >= 2 new nights whose static test ran (a night with no frame of another night at
+that position does not count), rms <= 0.12", consistent magnitudes, the second pass and no night failing leave one
+night out. It means the images agree with the orbit, not that the object is confirmed: the rate at which a false
+link reaches `consistent` has not been measured (one benchmark object, no control arcs). The known-object check
+stays yours.
 
 Benchmark ([docs/VALIDATION.md](docs/VALIDATION.md), section 9, offline on ~11 MB of fixtures): from a 27-day,
 4-night NSC DR2 arc of the Centaur 2015 BH518, three iterations add 7 new nights (6 DECam, 1 VST), none false;
@@ -192,7 +196,7 @@ again by the second pass, all within 0.21" of JPL).
 ## For agents
 
 Every command has a machine interface: `--json` (one JSON document on stdout with explicit verdicts),
-stable exit codes (0 result, 1 no result / not confirmed, 2 bad input, 3 network, 4 internal),
+stable exit codes (0 result, 1 no result / not consistent, 2 bad input, 3 network, 4 internal),
 `--dry-run` (queries, MB and time before fetching anything) and idempotent re-runs (an output made from
 the same inputs is not recomputed). No prompts, and nothing is ever submitted.
 

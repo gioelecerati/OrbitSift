@@ -550,7 +550,9 @@ def run(arc, V, start, end, names=ARCHIVES, samples=20000, ssois_clones=24, max_
         for q in list(new):                                               # static test on the other nights' frames
             sn = [v for f2 in frames.values() if abs(f2.mid - q["mid"]) > 0.5 for v in [forced_snr(f2, q["ra"], q["dec"])] if v is not None]
             q["static_snr"] = [round(float(v), 1) for v in sn]
-            if sn and max(sn) > RULES["static_snr"]:
+            # untested: no frame of another night covers the position (such nights do not count for the verdict)
+            q["static"] = "untested" if not sn else "failed" if max(sn) > RULES["static_snr"] else "passed"
+            if q["static"] == "failed":
                 new.remove(q)
                 rejected.append(dict(q, reject="static: a source at this sky position on another night"))
         o2, a3, kept = _fit_points(arc, pts + new, r_min, r_max)

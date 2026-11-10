@@ -48,15 +48,15 @@ def fit_orbit(obs_psv: str, trk: str | None = None, samples: int = 0) -> dict:
 
 
 def precover(obs_psv: str, trk: str | None = None, max_tiles: int = 40, dry_run: bool = False) -> dict:
-    """Search NSC DR2 for other nights of the object. Each candidate has a verdict confirmed /
-    not_confirmed:<rules> (>= 2 new nights, rms <= 0.12", magnitudes consistent)."""
+    """Search NSC DR2 for other nights of the object. Each candidate has a verdict consistent /
+    not_consistent:<rules> (>= 2 new nights, rms <= 0.12", magnitudes consistent)."""
     return _cli("precover", obs_psv, *(["--trk", trk] if trk else []), "--max-tiles", max_tiles, dry_run=dry_run)
 
 
 def forced_photometry(obs_psv: str, trk: str | None = None, start: str | None = None, end: str | None = None,
                       dry_run: bool = False) -> dict:
     """Forced PSF measurements on public archival DECam CCDs at the predicted positions (downloads one CCD
-    per exposure, ~32 MB each: use dry_run first). Verdict confirmed / not_confirmed:<rules>."""
+    per exposure, ~32 MB each: use dry_run first). Verdict consistent / not_consistent:<rules>."""
     return _cli("forced", obs_psv, *(["--trk", trk] if trk else []), *(["--start", start] if start else []),
                 *(["--end", end] if end else []), dry_run=dry_run)
 

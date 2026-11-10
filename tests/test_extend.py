@@ -138,3 +138,37 @@ def test_leave_one_night_out_offline(monkeypatch, tmp_path):
     L = v.extend_run(v.load("truth.json"))[1]["leave_one_out"]
     assert len(L) == 7 and sum(z["passed"] is True for z in L.values()) == 6 and sum(z["passed"] is None for z in L.values()) == 1
     assert max(z["miss"] for z in L.values()) < 0.35
+
+
+def test_extend_verdict_counts_only_tested_nights(tmp_path, monkeypatch, capsys):
+    """`consistent` needs >= 2 new nights whose static test ran, and leave-one-night-out run with no failed night."""
+    from orbitsift import ades, cli
+    a = json.loads((FIX.parent / "qx441_arc.json").read_text())
+    psv = tmp_path / "qx441.psv"
+    psv.write_text("\n".join(["# version=2017", ades.column_line()] + [ades.row("OS0001", m, r, d, 0.1, 0.1, 21.3, 0.1, "r")
+                                                                       for m, r, d in zip(a["mjd"], a["ra"], a["dec"])]) + "\n")
+    arc = orbit.Arc(a["mjd"], a["ra"], a["dec"])
+    o = orbit.fit(arc)
+    monkeypatch.chdir(tmp_path)
+
+    def verdict(static, loo):
+        pts = [dict(night=n, mid=n + 0.6, mag=21.3, inst="x", filt="r", snr=9.0, shape=1.0, sig=0.05, static=s)
+               for n, s in zip((60000, 60001), static)]
+        R = dict(points=pts, orbit=o, arc=arc, second_pass=[dict(ok=True)], listed=[], rejected=[], iterations=[], frames=2)
+        if loo is not None:
+            R["leave_one_out"] = {n: dict(passed=loo) for n in (60000, 60001)}
+        monkeypatch.setattr(extend, "run", lambda *x, **k: R)
+        cli.main(["extend", str(psv), "--json", "--force"])
+        return json.loads(capsys.readouterr().out)["result"]["verdict"]
+
+    assert verdict(("passed", "passed"), True) == "consistent"
+    assert verdict(("passed", "untested"), True) == "not_consistent:nights"
+    assert verdict(("passed", "passed"), None) == "not_consistent:loo"
+    assert verdict(("passed", "passed"), False) == "not_consistent:loo"
+
+
+def test_confirm_without_magnitudes_is_not_consistent():
+    from orbitsift import cli
+    arc = orbit.Arc([57000.1, 57000.2, 57001.1], [20.0, 20.0, 20.0], [-10.0, -10.0, -10.0])
+    v, checks = cli._confirm(arc, [(57010.2, None, "r"), (57011.2, None, "r")], {}, 0.05)
+    assert v == "not_consistent:mag" and checks["mag_ok"] is False

@@ -27,7 +27,7 @@ Only the clones' orbital elements are sent to CADC SSOIS, never the observations
 ## 2. Search, and leave each new night out once
 
 ```bash
-orbitsift extend qx441.psv --loo
+orbitsift extend qx441.psv
 ```
 
 ```
@@ -42,7 +42,7 @@ wrote OS0001_extend.json
 
 Three minutes, almost all of it SSOIS. For a 12-day arc the clone cloud is enormous: SSOIS lists 503 exposures on
 other nights, but on only 4 of them is the cloud smaller than `--max-ext` (600"), too few to stack, so nothing is
-measured and `--loo` has no new night to test. HSC and ING exposures are listed with what to do (`smoka.request`
+measured and leave-one-night-out has no new night to test. HSC and ING exposures are listed with what to do (`smoka.request`
 writes the mail to SMOKA; ING needs a request by e-mail). Such an arc needs more nights first: a second season in
 the catalogue (`precover`), or the same night's other exposures (`forced`). With an arc of a few weeks the cloud is
 small enough: the offline benchmark below starts from 27 days.
@@ -58,7 +58,10 @@ max(95th percentile, 1.5 x 90th percentile) of the controls. On that track each 
 kept at S/N >= 5 if it is point-like (width ratio 0.5-1.6 at S/N 4-6, 0.7-1.5 above), its magnitude agrees with the
 others within 1 mag and nothing is at that sky position on other nights. The refit shrinks the cloud and the next
 iteration reaches farther dates. At the end a second forced pass at the final orbit must find every point again, and
-with `--loo` every new night is measured once more at an orbit fitted without it.
+every new night is measured once more at an orbit fitted without it (`--no-loo` skips this, and then the verdict
+cannot be `consistent`). A night counts towards the two required only if its static test ran: with no frame of
+another night at that position the point is kept but marked `static: untested`. `consistent` means the images agree
+with the orbit; how often a false link reaches it has not been measured yet.
 
 Short-arc uncertainties are optimistic far from the arc: years away the object can be 10-100 formal sigmas from the
 nominal prediction. Forced photometry at the nominal position then finds nothing where a stack along the whole cloud
@@ -66,5 +69,5 @@ succeeds. That is why `extend` searches the cloud, and why its own controls matt
 many faint sources, and only the comparison with the shifted tracks says whether the best one is special.
 
 The offline benchmark ([VALIDATION.md](VALIDATION.md), section 9) starts from a 27-day arc of the Centaur 2015 BH518
-and adds 7 nights (none false), growing the arc to 1217 days; `--loo` passes 6 of them and finds the seventh on a
+and adds 7 nights (none false), growing the arc to 1217 days; leave one night out passes 6 of them and finds the seventh on a
 masked position.
