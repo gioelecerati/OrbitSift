@@ -5,7 +5,7 @@ import urllib.parse
 import numpy as np
 
 from .. import net
-from . import PAD, box, cache, write_cut
+from . import PAD, box, cache, stale, write_cut
 
 INSTRUMENTS = ("CFHT/MegaCam",)
 BASE = "https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/data/pub/CFHT/"
@@ -58,7 +58,7 @@ def fetch(exp, pos, outdir):
         if b is None:
             continue
         path = outdir / f"cfht_{exp['id']}_{n:02d}.fits.fz"
-        if not path.exists():
+        if stale(path, ra, dec, PAD / PIX):
             cut = urllib.parse.quote(f"[{n}][{b[0] + 1}:{b[2]},{b[1] + 1}:{b[3]}]")
             with fits.open(io.BytesIO(net.fetch(f"{BASE}{exp['id']}.fits.fz?cutout={cut}", timeout=600))) as f:
                 e = next(x for x in f if x.data is not None)          # the server shifts CRPIX to the cut

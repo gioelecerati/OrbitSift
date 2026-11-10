@@ -19,6 +19,13 @@
 
 ### Added
 
+- More archives for `extend`: SDSS frames (`sdss`), Subaru HSC through SMOKA (`smoka`: raw frames reduced here, overscan,
+  bias, flat and a Gaia DR3 TAN-SIP solution per CCD; requests are written as mail bodies for the user to send, no
+  password is ever handled), the ING archive (`ing`), and raw frames of older imagers (ESO VIMOS, WFI, EMMI; NOIRLab
+  Mosaic-1.1, Mosaic-2, 90Prime) with their calibration. The Gaia tie of a cutout retries few-star fields with a coarser
+  offset search; frames that calibrated before are unchanged (2015 BH518 benchmark: the same 7 points). SSOIS clones it
+  cannot propagate are skipped (an outage of all clones still raises).
+
 - `orbitsift classify` (`external.rebound_classes_run`, `dynamics.classify`; MCP tool `dynamical_class`): dynamical
   class from a 10-Myr REBOUND MERCURIUS run of the nominal orbit and covariance clones, with the Gladman/OSSOS rules and
   the DES variant. The integration is bit-identical to the survey's script on the same input; Pluto (system

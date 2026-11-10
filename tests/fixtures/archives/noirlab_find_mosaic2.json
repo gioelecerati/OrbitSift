@@ -1,0 +1,70 @@
+{
+"[[\"md5sum\", \"900957c335c4d6512c45a5de603aee29\"]]": [
+{
+"archive_filename": "/net/archive/mtn/20110430/ct4m/2011A-0466/cp510566.fits.fz",
+"proc_type": "raw",
+"release_date": "2012-10-21",
+"dateobs_min": "2011-05-01T08:42:23.200000Z",
+"instrument": "mosaic_2",
+"caldat": "2011-04-30",
+"md5sum": "900957c335c4d6512c45a5de603aee29",
+"prod_type": "image"
+}
+],
+"[[\"md5sum\", \"3954f9d15a4a936285bdc640d54de52f\"]]": [
+{
+"archive_filename": "/net/archive/pipeline/Q20110504/C4M11A/20110429/tu698265.fits.fz",
+"proc_type": "instcal",
+"release_date": "2012-10-21",
+"dateobs_min": "2011-05-01T08:42:23.200000Z",
+"instrument": "mosaic_2",
+"caldat": "2011-04-30",
+"md5sum": "3954f9d15a4a936285bdc640d54de52f",
+"prod_type": "image"
+}
+],
+"[[\"md5sum\", \"67f30a2b7c03caead91457e248883e82\"]]": [
+{
+"md5sum": "67f30a2b7c03caead91457e248883e82",
+"caldat": "2011-04-30",
+"prod_type": "image",
+"instrument": "mosaic_2",
+"dateobs_min": "2011-05-01T08:42:23.200000Z",
+"archive_filename": "/net/archive/pipeline/Q20110504/C4M11A/20110429/tu698268.fits.fz",
+"proc_type": "resampled",
+"release_date": "2012-10-21"
+}
+],
+"[[\"instrument\", \"mosaic_2\"], [\"caldat\", \"2011-04-30\", \"2011-04-30\"], [\"prod_type\", \"image\"]]": [
+{
+"md5sum": "900957c335c4d6512c45a5de603aee29",
+"release_date": "2012-10-21",
+"prod_type": "image",
+"caldat": "2011-04-30",
+"dateobs_min": "2011-05-01T08:42:23.200000Z",
+"archive_filename": "/net/archive/mtn/20110430/ct4m/2011A-0466/cp510566.fits.fz",
+"proc_type": "raw",
+"instrument": "mosaic_2"
+},
+{
+"md5sum": "3954f9d15a4a936285bdc640d54de52f",
+"release_date": "2012-10-21",
+"prod_type": "image",
+"caldat": "2011-04-30",
+"dateobs_min": "2011-05-01T08:42:23.200000Z",
+"archive_filename": "/net/archive/pipeline/Q20110504/C4M11A/20110429/tu698265.fits.fz",
+"proc_type": "instcal",
+"instrument": "mosaic_2"
+},
+{
+"md5sum": "67f30a2b7c03caead91457e248883e82",
+"release_date": "2012-10-21",
+"prod_type": "image",
+"caldat": "2011-04-30",
+"dateobs_min": "2011-05-01T08:42:23.200000Z",
+"archive_filename": "/net/archive/pipeline/Q20110504/C4M11A/20110429/tu698268.fits.fz",
+"proc_type": "resampled",
+"instrument": "mosaic_2"
+}
+]
+}

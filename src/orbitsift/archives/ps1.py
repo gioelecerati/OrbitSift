@@ -6,7 +6,7 @@ import io
 import numpy as np
 
 from .. import net
-from . import PAD, write_cut
+from . import PAD, stale, write_cut
 
 INSTRUMENTS = ("Pan-STARRS1",)
 SITE = "F51"
@@ -37,8 +37,8 @@ def _cell(cell, exp, pos, outdir):
     from astropy.io import fits
     from astropy.time import Time
     path = outdir / f"ps1_{cell.split('skycell.')[-1]}.fits.fz"
-    if not path.exists():
-        ra, dec = pos(exp["mjd"] + exp["exptime"] / 2 / 86400, SITE)
+    ra, dec = pos(exp["mjd"] + exp["exptime"] / 2 / 86400, SITE)
+    if stale(path, ra, dec, PAD / PIX):
         a0 = float(np.median(ra))
         dx = ((ra - a0 + 180) % 360 - 180) * np.cos(np.radians(dec)) * 3600
         x0, x1, y0, y1 = dx.min(), dx.max(), dec.min() * 3600, dec.max() * 3600

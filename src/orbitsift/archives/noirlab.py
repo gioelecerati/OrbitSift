@@ -1,14 +1,19 @@
 """NOIRLab Astro Data Archive: DECam Community Pipeline CCDs (instcal), public ones only; the CCD is downloaded,
-cut and deleted (the archive has no cutout service)."""
+cut and deleted (the archive has no cutout service). Also the older NOIRLab imagers (KPNO 90prime, Mosaic-1.1/3, CTIO
+Mosaic-2): their SSOIS rows carry the md5 of a raw or processed file; the instcal file of the same exposure (same
+DATE-OBS) is used when public, otherwise the raw one, overscan-subtracted and trimmed (no flat)."""
 import math
 import tempfile
 
 import numpy as np
 
 from .. import config, images
-from . import PAD, box, cache, cached_json, write_cut
+from . import PAD, box, cache, cached_json, section, stale, write_cut
 
-INSTRUMENTS = ("CTIO-4m/DECam",)
+# SSOIS name -> (NOIRLab instrument, MPC site, short name)
+OTHER = {"KPNO-2.3m/90prime": ("90prime", "695", "90prime"), "KPNO-4m/Mosaic1.1": ("mosaic_1_1", "695", "Mosaic1.1"),
+         "KPNO-4m/Mosaic3": ("mosaic3", "695", "Mosaic3"), "CTIO-4m/Mosaic2": ("mosaic_2", "807", "Mosaic2")}
+INSTRUMENTS = ("CTIO-4m/DECam",) + tuple(OTHER)
 SITE = "W84"
 
 
@@ -19,11 +24,105 @@ def exposures(rows, V=None):
         if r["Telescope/Instrument"] in INSTRUMENTS and img.startswith("c4d_") and float(r["Exptime"]) >= 30:
             out.setdefault(img[:17], dict(archive="noirlab", id=img[:17], mjd=float(r["MJD"]), exptime=float(r["Exptime"]),
                                           filt=r["Filter"], inst="DECam", site=SITE))
+        elif r["Telescope/Instrument"] in OTHER and float(r["Exptime"]) >= 30 and len(r["Image"].split()) == 2:
+            noao, site, short = OTHER[r["Telescope/Instrument"]]
+            x = out.setdefault((short, round(float(r["MJD"]), 5)), dict(archive="noirlab", id=img.split(".")[0], mjd=float(r["MJD"]),
+                                                                         exptime=float(r["Exptime"]), filt=r["Filter"], inst=short,
+                                                                         noao=noao, site=site, md5=[]))
+            if r["Image"].split()[1] not in x["md5"]:                  # raw, instcal and resampled rows of one exposure
+                x["md5"].append(r["Image"].split()[1])
     return list(out.values())
+
+
+def _find(search):
+    import json as _json
+    from .. import net
+    body = dict(outfields=["md5sum", "archive_filename", "release_date", "proc_type", "prod_type", "dateobs_min", "caldat", "instrument"],
+                search=search)
+    return _json.loads(net.fetch(f"{images.ARCHIVE}/api/adv_search/find/?limit=5000&format=json", data=_json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"}, timeout=900))[1:]
+
+
+def product(exp):
+    """The file to cut for a non-DECam exposure (cached): the public instcal image with the DATE-OBS of the SSOIS file
+    (Legacy Surveys 'ls9' reprocessing first, then the newest name), else the public raw image -> dict or None."""
+    def find():
+        recs = [x for m in exp["md5"] for x in _find([["md5sum", m]])]
+        today = str(np.datetime64("today"))
+        if not recs:
+            return None
+        t, night = recs[0]["dateobs_min"][:19], recs[0]["caldat"]
+        same = [x for x in _find([["instrument", exp["noao"]], ["caldat", night, night], ["prod_type", "image"]])
+                if (x["dateobs_min"] or "")[:19] == t and str(x.get("release_date") or "9999")[:10] <= today]
+        for proc in ("instcal", "raw"):
+            c = [x for x in same if x["proc_type"] == proc]
+            if c:
+                x = max(c, key=lambda x: ("ls9" in x["archive_filename"], x["archive_filename"]))
+                return dict(md5sum=x["md5sum"], archive_filename=x["archive_filename"], raw=proc == "raw")
+        return None
+    return cached_json(cache("noirlab", f"{exp['inst']}_{exp['id']}.json"), find)
+
+
+def _headers(md5):
+    from .. import net
+    return cached_json(cache("noirlab", "hdr", md5 + ".json.gz"),
+                       lambda: __import__("json").loads(net.fetch(f"{images.ARCHIVE}/api/header/{md5}/?format=json", timeout=300)))
+
+
+def _fetch_other(exp, pos, outdir):
+    import warnings
+    from astropy.io import fits
+    from astropy.time import Time
+    from astropy.wcs import WCS, FITSFixedWarning
+    from . import raw_amp, tan_header
+    p = product(exp)
+    if p is None:
+        return []
+    H = _headers(p["md5sum"])
+    h0 = H[0]
+    mid = (float(h0["MJD-OBS"]) if h0.get("MJD-OBS") else Time(h0["DATE-OBS"], scale="utc").mjd) + float(h0["EXPTIME"]) / 2 / 86400
+    ra, dec = pos(mid, exp["site"])
+    paths = []
+    for k, e in enumerate(H[1:], 1):
+        if "CRVAL1" not in e or "NAXIS1" not in e:
+            continue
+        h = tan_header(fits.Header({q: v for q, v in e.items() if isinstance(v, (int, float, str)) and len(q) <= 8
+                                    and q not in ("COMMENT", "HISTORY", "")}))
+        nx, ny = int(e.get("ZNAXIS1", e["NAXIS1"])), int(e.get("ZNAXIS2", e["NAXIS2"]))
+        x0 = y0 = 0
+        if p["raw"]:
+            ds = section(h["DATASEC"])
+            x0, y0, nx, ny = ds[1].start, ds[0].start, ds[1].stop - ds[1].start, ds[0].stop - ds[0].start
+        hw = h.copy()
+        hw["CRPIX1"], hw["CRPIX2"] = float(h["CRPIX1"]) - x0, float(h["CRPIX2"]) - y0
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FITSFixedWarning)
+            w = WCS(hw, naxis=2)
+        pix = float(np.sqrt(abs(np.linalg.det(w.pixel_scale_matrix))) * 3600)
+        b = box(w, nx, ny, ra, dec, PAD / pix)
+        if b is None:
+            continue
+        path = outdir / f"{exp['inst']}_{exp['id']}_{k}.fits.fz"
+        if stale(path, ra, dec, PAD / pix):
+            with tempfile.TemporaryDirectory(dir=config.cache_dir()) as tmp:
+                with fits.open(images.retrieve(dict(p, hdu_idx=k - 1), tmp)) as f:
+                    d = f[-1].data
+                    sat = float(e.get("SATURATE") or h0.get("SATURATE") or 60000)
+                    if p["raw"]:
+                        d, _, lev = raw_amp(d, h)
+                        sat = min(sat, 65535) - lev
+                    write_cut(path, d[b[1]:b[3], b[0]:b[2]], hw, mid, h0["EXPTIME"], str(h0.get("FILTER", "")).split()[0], exp["site"],
+                              exp["inst"], p["archive_filename"].split("/")[-1] + f"[{k}]", b[0], b[1], saturate=sat)
+        paths.append(path)
+    return paths
 
 
 def ccds(exp, ra, dec):
     """Public instcal HDUs of the exposure that hold any of the positions (one per CCD, reprocessed ls9 version first)."""
+    def hold(x):
+        dx = ((ra - x["ra_center"] + 180) % 360 - 180) * np.cos(np.radians(dec))
+        return bool(((np.abs(dx) < images.CCD_HALF[0]) & (np.abs(dec - x["dec_center"]) < images.CCD_HALF[1])).any())
+
     def find():
         a0, d0 = float(np.median(ra)), float(np.median(dec))
         r = float(np.max(images._sep(ra, dec, a0, d0)))
@@ -34,25 +133,76 @@ def ccds(exp, ra, dec):
             name = x["archive_filename"].split("/")[-1]
             if not name.startswith(exp["id"]) or x.get("ra_center") is None or x.get("file_release_date", "9999")[:10] > today:
                 continue
-            dx = ((ra - x["ra_center"] + 180) % 360 - 180) * np.cos(np.radians(dec))
-            if not ((np.abs(dx) < images.CCD_HALF[0]) & (np.abs(dec - x["dec_center"]) < images.CCD_HALF[1])).any():
+            if not hold(x):
                 continue
             k, rank = x["hdu_idx"], ("ls9" in name, name)
             if k not in best or rank > best[k][0]:
-                best[k] = rank, {c: x[c] for c in ("archive_filename", "hdu_idx", "md5sum", "file_dateobs", "filter", "exposure", "proposal")}
+                best[k] = rank, {c: x[c] for c in ("archive_filename", "hdu_idx", "md5sum", "file_dateobs", "filter", "exposure", "proposal",
+                                                   "ra_center", "dec_center")}
         best = {k: v for k, (_, v) in best.items()}
         return sorted(best.values(), key=lambda x: x["hdu_idx"])
-    return cached_json(cache("noirlab", exp["id"] + ".json"), find)
+    # the cached list holds only the CCDs that touched the FIRST caller's clones: another object on the same exposure (or a
+    # moved cloud) would get those CCDs and silently measure nothing -> search again when a needed CCD is missing
+    path = cache("noirlab", exp["id"] + ".json")
+    got = cached_json(path, lambda: find() or by_header(exp, ra, dec))
+    # ponytail: an EMPTY cached list (or an old one without centres) is not re-checked; key by cloud if that ever matters
+    if got and all("ra_center" in x for x in got) and not any(hold(x) for x in got):
+        path.unlink()
+        got = cached_json(path, find)
+    return got
+
+
+def by_header(exp, ra, dec):
+    """Fallback when the SIA HDU index has no record of the exposure (audit 7 Nov 2026: 431 of 922 DECam exposures of the
+    Nov 3-5 extension runs had an empty index list; for 164 of them the per-HDU headers put the object on a CCD): find the
+    public instcal files of the exposure with adv_search (date + box), read their HDU headers (JSON, no pixels) and keep the
+    HDUs whose footprint holds a position. Newest file version first. UNTESTED here (written offline from dmeas._hdr_ccds)."""
+    import datetime
+    import json as _json
+    import warnings
+    from astropy.io import fits
+    from astropy.wcs import WCS, FITSFixedWarning
+    from .. import net
+    a0, d0 = float(np.median(ra)), float(np.median(dec))
+    day = datetime.date(2000 + int(exp["id"][4:6]), int(exp["id"][6:8]), int(exp["id"][8:10]))
+    c = 1 / max(np.cos(np.radians(d0)), 0.05)
+    body = dict(outfields=["md5sum", "archive_filename", "release_date", "proc_type", "prod_type"],
+                search=[["instrument", "decam"], ["proc_type", "instcal"], ["prod_type", "image"],
+                        ["caldat", str(day - datetime.timedelta(1)), str(day)],
+                        ["ra_center", (a0 - 1.2 * c) % 360, (a0 + 1.2 * c) % 360], ["dec_center", d0 - 1.2, d0 + 1.2]])
+    res = _json.loads(net.fetch(f"{images.ARCHIVE}/api/adv_search/find/?limit=2000&format=json", data=_json.dumps(body).encode(),
+                                headers={"Content-Type": "application/json"}, timeout=900))[1:]
+    today = str(np.datetime64("today"))
+    vs = sorted((x for x in res if x["archive_filename"].split("/")[-1].startswith(exp["id"]) and str(x.get("release_date", "9999"))[:10] <= today),
+                key=lambda x: x["archive_filename"], reverse=True)
+    for x in vs:
+        H = _json.loads(net.fetch(f"{images.ARCHIVE}/api/header/{x['md5sum']}/?format=json", timeout=300))
+        out = []
+        for k, e in enumerate(H[1:]):
+            if "CRVAL1" not in e or "NAXIS1" not in e:
+                continue
+            h = fits.Header({q: v for q, v in e.items() if isinstance(v, (int, float, str)) and len(q) <= 8 and q not in ("COMMENT", "HISTORY", "")})
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", FITSFixedWarning)
+                px, py = WCS(h).all_world2pix(np.asarray(ra), np.asarray(dec), 0)
+            if ((px > -20) & (px < e["NAXIS1"] + 20) & (py > -20) & (py < e["NAXIS2"] + 20)).any():
+                out.append(dict(archive_filename=x["archive_filename"], hdu_idx=k, md5sum=x["md5sum"], file_dateobs=None, filter=None,
+                                exposure=None, proposal=None))   # no CCD centre: not re-validated by hold()
+        if out:
+            return out
+    return []
 
 
 def fetch(exp, pos, outdir):
+    if exp["inst"] != "DECam":
+        return _fetch_other(exp, pos, outdir)
     from astropy.io import fits
     from astropy.wcs import WCS
     ra, dec = pos(exp["mjd"] + exp["exptime"] / 2 / 86400, SITE)
     paths = []
     for rec in ccds(exp, ra, dec):
         path = outdir / f"{exp['id']}_{rec['hdu_idx']}.fits.fz"
-        if not path.exists():
+        if stale(path, ra, dec, PAD / images.PIX):
             with tempfile.TemporaryDirectory(dir=config.cache_dir()) as tmp:
                 with fits.open(images.retrieve(rec, tmp)) as f:
                     h0, e = f[0].header, next(x for x in f[1:] if x.data is not None)

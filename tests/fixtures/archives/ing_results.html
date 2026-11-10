@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  
+
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta charset="utf-8" />
+  <title>CASU ADC :: Query results</title>
+  <link rel="stylesheet" type="text/css" media="screen" href="/casuadc/css/bootstrap.min.css" />
+  <link rel="stylesheet" type="text/css" media="screen" href="/casuadc/css/bootstrap-responsive.min.css" />
+  <link rel="stylesheet" type="text/css" media="screen" href="/casuadc/css/style.css" />
+  <link rel="stylesheet" type="text/css" media="screen" href="/casuadc/css/colorbox.css" />
+  <script type="text/javascript" src="/casuadc/javascript/jquery-1.8.2.min.js"></script>
+  <script type="text/javascript" src="/casuadc/javascript/jquery.colorbox-min.js"></script>
+</head>
+<body>
+  <div class="container">
+    <!-- Navbar -->
+    <div class="navbar">
+      <div class="navbar-inner">
+	      <img src="/casuadc/images/turbogears_logo.png" alt="CasuADC" style="margin-top: 0.5em;" />
+        <div class="container">
+          <!--a class="brand" href="#"><img src="${tg.url('/images/turbogears_logo.png')}" alt="TurboGears 2"/> ${getattr(tmpl_context, 'project_name', 'turbogears2')}</a-->
+          <ul class="nav nav-pills">
+            <li class=""><a href="/casuadc/">Home</a></li>
+            <!--li class="${('', 'active')[defined('page') and page=='about']}"><a href="${tg.url('/about')}">About</a></li-->
+            <!--li class="${('', 'active')[defined('page') and page=='data']}"><a href="${tg.url('/data')}">Serving Data</a></li-->
+            <!--li class="${('', 'active')[defined('page') and page=='environ']}"><a href="${tg.url('/environ')}">WSGI Environment</a></li-->
+          </ul>
+          <ul class="nav pull-right">
+            <!--li py:if="not request.identity"><a href="${tg.url('/login')}">Login</a></li-->
+            <!--li py:if="request.identity"><a href="${tg.url('/logout_handler')}">Logout</a></li-->
+            <!--li py:if="request.identity"><a href="${tg.url('/admin')}">Admin</a></li-->
+	    <li style="float: right;"><a href="/casuadc/privacy">Privacy</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <!-- Flash messages -->
+      <div class="row"><div class="span8 offset2">
+      </div></div>
+    <!-- Main included content -->
+  <script type="text/javascript">
+   $(document).ready(function() {
+     $('#selectAll').click(function() {
+         $('#imageForm').find(':checkbox').attr('checked', "1");
+     });
+     $('#unSelectAll').click(function() {
+         $('#imageForm').find(':checkbox').removeAttr('checked');
+     });
+     $('#imageForm').submit(function() {
+        var action = $('#imageForm').attr("action");
+        $.post(action, $('#imageForm').serialize(),
+           function(data) {
+            $.colorbox({html: data});
+        });
+        return false;
+     });
+     $('a.header').colorbox();
+   });
+  </script>
+  <style type="text/css">
+	th {text-align: left}
+	table { margin: 0 auto; width: 96%}
+  </style>
+<h2>ING Archive Query Results</h2>
+<p>Your query returned 1 results. </p>
+<form id="imageForm" action="/casuadc/ingarch/request" method="post">
+<table>
+<tr>
+	<th></th><th></th>
+	<th>Run No</th>
+  <th>Coordinates (J2000)</th>
+  <th>Object Name</th>
+  <th>Filter</th>
+  <th>Exp Time</th>
+  <th>UT</th>
+  <th>Night</th>
+  <th>Airmass</th>
+  <th>Obs Type</th>
+  <th>Instrument</th>
+</tr>
+<tr>
+	<td><span><input type="checkbox" name="recno" id="200504210044673701" value="200504210044673701" /></span></td>
+ <td><a href="displayHeader?recno=200504210044673701" class="header">H</a></td>
+ <td>446737</td>
+ <td>16:57:22.61 -15:14:40.2</td>
+ <td>Quaoar 180s I</td>
+ <td>i</td>
+ <td>179.46</td>
+ <td>03:07:38</td>
+ <td>20050421</td>
+ <td>1.44491</td>
+ <td>TARGET</td>
+ <td>INT/WFC</td>
+</tr>
+</table>
+<input type="button" value="Reset Form" id="unSelectAll" />
+<input type="button" value="Select All" id="selectAll" />
+<input type="submit" value="Request data" />
+</form>
+    <!-- Footer included from an external template -->
+    <footer class="footer hidden-tablet hidden-phone">
+      <!--a class="pull-right" href="http://www.turbogears.org/2.2/"><img style="vertical-align:middle;" src="${tg.url('/images/under_the_hood_blue.png')}" alt="TurboGears 2" /></a-->
+      <p>Copyright © Cambridge Astronomy Survey Unit 2026</p>
+    </footer>
+  </div>
+</body>
+</html>

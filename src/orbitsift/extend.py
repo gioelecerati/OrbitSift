@@ -124,39 +124,54 @@ class Frame:
         # against Gaia G < 20, 3 px histogram within +-300 px
         sm = ndimage.gaussian_filter(np.where(bad, 0, r), 2)
         yy, xx = np.nonzero((sm == ndimage.maximum_filter(sm, 9)) & (sm > 3 * sig))
-        o = np.argsort(-sm[yy, xx])[:150]
-        b = g < 20
-        dx, dy = (xx[o][None, :] - gx[b][:, None]).ravel(), (yy[o][None, :] - gy[b][:, None]).ravel()
-        m = (np.abs(dx) < 300) & (np.abs(dy) < 300)
-        ox = oy = 0.0
-        if m.sum() > 3:
-            H, xe, ye = np.histogram2d(dx[m], dy[m], bins=200, range=[[-300, 300], [-300, 300]])
-            i, j = np.unravel_index(H.argmax(), H.shape)
-            s_ = m & (np.abs(dx - xe[i] - 1.5) < 4) & (np.abs(dy - ye[j] - 1.5) < 4)
-            ox, oy = float(np.median(dx[s_])), float(np.median(dy[s_]))
-        k = (g > 16) & (g < 20.5) & np.isfinite(gx) & np.isfinite(gy)
-        gra, gde, g, gx, gy = gra[k], gde[k], g[k], gx[k], gy[k]
+        o = np.argsort(-sm[yy, xx])
 
-        def stars(px, py):
+        def offset(b, npk, bin_):
+            """Coarse header offset: histogram of (peak - Gaia) pixel differences within +-300 px; a bin needs >= 3 pairs
+            (a 1-2 pair 'peak' is a chance coincidence and threw every star off the stamps)."""
+            dx, dy = (xx[o[:npk]][None, :] - gx[b][:, None]).ravel(), (yy[o[:npk]][None, :] - gy[b][:, None]).ravel()
+            m = (np.abs(dx) < 300) & (np.abs(dy) < 300)
+            if m.sum() <= 3:
+                return 0.0, 0.0
+            H, xe, ye = np.histogram2d(dx[m], dy[m], bins=int(600 / bin_), range=[[-300, 300], [-300, 300]])
+            if H.max() < 3:
+                return 0.0, 0.0
+            i, j = np.unravel_index(H.argmax(), H.shape)
+            s_ = m & (np.abs(dx - xe[i] - bin_ / 2) < bin_ / 2 + 2.5) & (np.abs(dy - ye[j] - bin_ / 2) < bin_ / 2 + 2.5)
+            return float(np.median(dx[s_])), float(np.median(dy[s_]))
+        fin = np.isfinite(gx) & np.isfinite(gy)
+
+        def stars(px, py, k, nsig=10):
             out = []
-            for q in range(len(px)):
+            for q in np.nonzero(k)[0]:
                 st, o_ = images.stamp(r, px[q], py[q], 7)
                 if st is None or bad[o_[1]:o_[1] + 15, o_[0]:o_[0] + 15].any():
                     continue
                 p, _, _ = images.gauss_fit(st, px[q] - o_[0], py[q] - o_[1], 1.5, sig, free_s=True, R=7)
-                if not (0.5 < p[3] < 6 and p[0] / (2 * np.pi * p[3] ** 2) > 10 * sig and abs(p[1] + o_[0] - px[q]) < 4
+                if not (0.5 < p[3] < 6 and p[0] / (2 * np.pi * p[3] ** 2) > nsig * sig and abs(p[1] + o_[0] - px[q]) < 4
                         and abs(p[2] + o_[1] - py[q]) < 4):
                     continue
                 out.append((gra[q], gde[q], g[q], p[1] + o_[0], p[2] + o_[1], p[3], p[0]))
             return np.array(out).reshape(-1, 7)
-        S = stars(gx + ox, gy + oy)
-        if len(S) >= 4:                         # second pass: pixel affine (header -> measured) absorbs rotation and scale
-            hx, hy = w.all_world2pix(S[:, 0], S[:, 1], 0, quiet=True)
-            Hm = np.c_[np.ones(len(S)), hx, hy]
-            ax, ay = np.linalg.lstsq(Hm, S[:, 3], rcond=None)[0], np.linalg.lstsq(Hm, S[:, 4], rcond=None)[0]
-            G = np.c_[np.ones(len(gx)), gx, gy]
-            S2 = stars(G @ ax, G @ ay)
-            S = S2 if len(S2) >= len(S) else S
+
+        def measure(k, ox, oy, nsig):
+            S = stars(gx + ox, gy + oy, k, nsig)
+            if len(S) >= 4:                     # second pass: pixel affine (header -> measured) absorbs rotation and scale
+                hx, hy = w.all_world2pix(S[:, 0], S[:, 1], 0, quiet=True)
+                Hm = np.c_[np.ones(len(S)), hx, hy]
+                ax, ay = np.linalg.lstsq(Hm, S[:, 3], rcond=None)[0], np.linalg.lstsq(Hm, S[:, 4], rcond=None)[0]
+                G = np.c_[np.ones(len(gx)), gx, gy]
+                S2 = stars(G @ ax, G @ ay, k, nsig)
+                S = S2 if len(S2) >= len(S) else S
+            return S
+        S = measure(fin & (g > 16) & (g < 20.5), *offset(g < 20, 150, 3), 10)
+        if len(S) < 4:
+            # few-star fields (small cutouts, short/twilight/u-band exposures, nominal-pointing headers): unsaturated
+            # G < 16 stars too (saturated stamps are already 'bad'), a 5-sigma peak, and the offset from a 3 px or a 10 px
+            # histogram (the coarse one for ~15" nominal-pointing headers). Frames that pass above are unchanged.
+            for off in (offset(g < 20.5, 150, 3), offset(g < 20.5, 300, 10)):
+                S2 = measure(fin & (g < 20.5), *off, 5)
+                S = S2 if len(S2) > len(S) else S
         if len(S) < 4:
             raise ValueError(f"{len(S)} Gaia stars measured")
         self.psf_s = float(np.median(S[:, 5]))
@@ -242,12 +257,26 @@ class Frame:
         self.r = self.bad = None
 
 
-def _ls_masked(fr, ra, dec):
+def _ls_masked(fr, ra, dec, mag=None):
+    """An LS DR10 source within its mask radius that could hold the measured flux: brighter than mag + 1 (a fainter one
+    shifts the magnitude by < 0.4 and the position by << 1"; the static test on other nights still runs). With no magnitude
+    every source counts (the old rule, which vetoed ~27% of the sky at LS DR10 density)."""
     L = _ls10(*fr.box)
     if not L:
         return False
     d = images._sep(np.array([float(s["ra"]) for s in L]), np.array([float(s["dec"]) for s in L]), ra, dec) * 3600
-    return bool((d < np.array([_mask_radius(s) for s in L])).any())
+    near = d < np.array([_mask_radius(s) for s in L])
+    if mag is not None:
+        near &= np.array([_ls_mag(s) for s in L]) <= mag + 1.0
+    return bool(near.any())
+
+
+def _ls_mag(s):
+    try:
+        m = float(s["mag_r"] or s["mag_g"] or 25)
+    except ValueError:
+        return 25.0
+    return m if np.isfinite(m) else 25.0
 
 
 def point(fr, ra, dec, radius):
@@ -268,9 +297,9 @@ def point(fr, ra, dec, radius):
     pf, _, _ = images.gauss_fit(im, p[1], p[2], s, sg, free_s=True)
     a, dd = (float(v[0]) for v in fr.pix2sky(p[1] + o[0], p[2] + o[1]))
     sfit = float(np.hypot(e[1], e[2]) / np.sqrt(2) * ps)
+    mag = float(fr.zp - 2.5 * np.log10(p[0])) if p[0] > 0 else None
     return dict(ra=a, dec=dd, sig=float(np.hypot(sfit, fr.wcs_rms)), sig_fit=sfit, snr=float(p[0] / e[0]) if e[0] > 0 else 0.0,
-                mag=float(fr.zp - 2.5 * np.log10(p[0])) if p[0] > 0 else None, shape=float(abs(pf[3]) / s),
-                offset=float(images._sep(a, dd, ra, dec) * 3600), masked=_ls_masked(fr, a, dd))
+                mag=mag, shape=float(abs(pf[3]) / s), offset=float(images._sep(a, dd, ra, dec) * 3600), masked=_ls_masked(fr, a, dd))
 
 
 def _stamp(fr, x, y, h, r_in, r_core):
@@ -343,13 +372,23 @@ def clone_elements(S, t0, k, seed=7):
                                                                   for j in range(len(idx))]
 
 
-def ssois_rows(S, t0, start, end, k):
-    """Union of the SSOIS rows of k clones."""
+def ssois_rows(S, t0, start, end, k, log=print):
+    """Union of the SSOIS rows of k clones. A clone SSOIS cannot propagate (e.g. e >= 1 on a short arc: 'error getting the
+    ephemeris') is skipped; if every clone fails it is an outage and raises (never an empty, 'nothing found' answer)."""
     epoch, els = clone_elements(S, t0, k)
-    rows = {}
+    rows, err = {}, []
     for el in els:
-        for r in archives.ssois(el, epoch, start, end):
+        try:
+            got = archives.ssois(el, epoch, start, end)
+        except net.ServiceError as e:
+            err.append(e)
+            continue
+        for r in got:
             rows.setdefault((r["Image"], r["Ext"]), r)
+    if err:
+        log(f"  SSOIS: {len(err)}/{len(els)} clones failed, skipped")
+        if len(err) == len(els):
+            raise err[0]
     return list(rows.values())
 
 
@@ -417,7 +456,7 @@ def run(arc, V, start, end, names=ARCHIVES, samples=20000, ssois_clones=24, max_
         if o is None:
             break
         S = orbit.sample(a2, o, samples, cloud)
-        for r in ssois_rows(S, o.t0, start, end, ssois_clones):
+        for r in ssois_rows(S, o.t0, start, end, ssois_clones, log):
             rows.setdefault((r["Image"], r["Ext"]), r)
         exps = [x for c in conns.values() for x in c.exposures(list(rows.values()), V)]
         for x in exps:
