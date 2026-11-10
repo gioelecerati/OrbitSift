@@ -38,7 +38,7 @@ Linkable = at least 4 nights with an NSC DR2 single-night object within 2" of th
 | 469750 (2005 PU21) | 353-01 | 39.2 | 22.6 | 9 | 9 | linked, vetoed: miss (found on 5 of 9 expected nights) (9 nights, rms 0.123") |
 | 523675 (2013 PV74) | 336-13 | 40.1 | 21.8 | 6 | 6 | found, survives vetoes (6 nights, rms 0.060") |
 | 523675 (2013 PV74) | 335-13 | 40.1 | 21.8 | 5 | 5 | linked, vetoed: miss (found on 5 of 9 expected nights) (5 nights, rms 0.045") |
-| (2014 WA556) | 019-18 | 40.1 | 22.3 | 6 | 5 | linked, vetoed: kepler (rms 0.59"); the link holds 1 detection(s) that are not the object (5 nights, rms 0.410") |
+| (2014 WA556) | 019-18 | 40.1 | 22.3 | 6 | 5 | linked, vetoed: kepler (rms 0.60"); the link holds 1 detection(s) that are not the object (5 nights, rms 0.410") |
 | (2013 FA28) | 198-10 | 44.1 | 22.7 | 4 | 4 | linked, vetoed: miss (found on 4 of 6 expected nights) (4 nights, rms 0.027") |
 | 768325 Geyagugv (2015 BP519) | 061-35 | 54.9 | 21.9 | 7 | 6 | found, survives vetoes (6 nights, rms 0.062") |
 | 523692 (2014 EZ51) | 232-25 | 55.4 | 21.4 | 4 | 3 | lost to catalogue cuts (1 of 4 detections removed, 1 by a Gaia/Legacy Survey counterpart) |

@@ -230,3 +230,12 @@ def test_dense_block_is_not_searched(monkeypatch, tmp_path, capsys):
     code = cli.main(["link", "--tile", "18.5", "-7.5", "--blocks", "3", "--json"])
     r = json.loads(capsys.readouterr().out)["result"]
     assert r["verdict"] == "not_searched" and r["not_searched"] == "too_dense" and "018-08" in r["tiles_left_out"] and code == 1
+
+
+def test_mid_times_of_a_two_exposure_object():
+    """An NSC object measured on two 300 s exposures has mjd = mean of the starts: it still gets half an exposure."""
+    from orbitsift import vet
+    ex = dict(mjd=np.array([57000.1, 57000.11]), exptime=np.array([300.0, 300.0]), filt=np.array(["r", "r"]),
+              name=np.array(["a", "b"]))
+    t = vet.mid_times([[0, 0, 57000.1, 22], [0, 0, 57000.105, 22]], ex)
+    assert t[0][1] == "r" and abs((t[1][0] - 57000.105) * 86400 - 150) < 1e-3

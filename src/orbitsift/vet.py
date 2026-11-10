@@ -32,7 +32,8 @@ from .orbit import centre_ra, unit
 
 def mid_times(det, ex):
     """Mid-exposure UTC MJD and filter of each detection [[ra, dec, mjd, V], ...]: the NSC exposure
-    starting within 45 s of the object's mjd (else the object mjd and '?')."""
+    starting within 45 s of the object's mjd (else the object mjd, a mean of start times, plus half the nearest
+    exposure's time on that night, and '?')."""
     o = np.argsort(ex["mjd"])
     ms = ex["mjd"][o]
     out = []
@@ -43,6 +44,8 @@ def mid_times(det, ex):
         if len(ms) and abs(ms[i] - mjd) < 5e-4:
             j = o[i]
             out.append((mjd + ex["exptime"][j] / 2 / 86400, str(ex["filt"][j]), str(ex["name"][j])))
+        elif len(ms) and abs(ms[i] - mjd) < 0.5:
+            out.append((mjd + ex["exptime"][o[i]] / 2 / 86400, "?", None))
         else:
             out.append((mjd, "?", None))
     return out
