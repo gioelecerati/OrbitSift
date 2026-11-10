@@ -2,8 +2,8 @@
 
 A link of a few nights within one season gives a distance and an inclination, not an orbit: the semimajor axis of the
 quickstart's 2014 QX441 is anywhere between 37 and 275 AU after its 12-day arc ([one-tile guide](guide-tile.md)).
-`extend` looks for the object in other archives along the whole clone cloud and grows the arc. The commands below
-run in the directory of the one-tile guide; their outputs are pending (see below).
+`extend` looks for the object in other archives along the whole clone cloud and grows the arc. Every command below
+was run as written, in the directory of the one-tile guide (10 November 2026).
 
 ## 1. What would it search?
 
@@ -11,7 +11,16 @@ run in the directory of the one-tile guide; their outputs are pending (see below
 orbitsift extend qx441.psv --dry-run
 ```
 
-(Output pending: this command could not be run on 10 November 2026 because the services were down. Until it is, treat it as untested.)
+```
+  fetch   cadc_ssois       SSOIS orbel search, clone 0 (elements only)
+  fetch   cadc_ssois       SSOIS orbel search, clone 1 (elements only)
+  fetch   cadc_ssois       SSOIS orbel search, clone 2 (elements only)
+  ...  (one SSOIS search per clone, 24 in all)
+  fetch   cadc_ssois       SSOIS orbel search, clone 23 (elements only)
+  fetch   archives         cutouts of up to 40 exposures per iteration (known after SSOIS) (count known after linking)
+would make 24 queries, download ~0 MB, take ~490-2940 s; compute: 20000 clones, stack + PSF fits: ~2 s per CCD, up to 6 iterations
+```
+
 
 Only the clones' orbital elements are sent to CADC SSOIS, never the observations.
 
@@ -21,7 +30,23 @@ Only the clones' orbital elements are sent to CADC SSOIS, never the observations
 orbitsift extend qx441.psv --loo
 ```
 
-(Output pending: this command could not be run on 10 November 2026 because the services were down. Until it is, treat it as untested.)
+```
+iteration 1: 2025 SSOIS rows, 503 exposures on new nights, 4 with cloud < 600"
+  fewer than 2 exposures measured: stop
+0 new points on 0 new nights; arc 12 -> 12 d, rms 0.018", a 39.92 AU e 0.147 i 25.80 deg
+  listed only: 4 HSC exposures (2018-12-31 .. 2018-12-31, ids in the output) -> SMOKA (free account): orbitsift.archives.smoka.request(...) writes the mail body; once the frames are in the SMOKA folder, extend reduces them
+  listed only: 15 INT/WFC exposures (2007-10-08 .. 2009-08-22, ids in the output) -> ING archive (CASU): orbitsift.archives.ing.request(...) prepares the request; submitting it needs an e-mail address, the data link comes by mail
+verdict no_new_nights
+wrote OS0001_extend.json
+```
+
+Three minutes, almost all of it SSOIS. For a 12-day arc the clone cloud is enormous: SSOIS lists 503 exposures on
+other nights, but on only 4 of them is the cloud smaller than `--max-ext` (600"), too few to stack, so nothing is
+measured and `--loo` has no new night to test. HSC and ING exposures are listed with what to do (`smoka.request`
+writes the mail to SMOKA; ING needs a request by e-mail). Such an arc needs more nights first: a second season in
+the catalogue (`precover`), or the same night's other exposures (`forced`). With an arc of a few weeks the cloud is
+small enough: the offline benchmark below starts from 27 days.
+
 
 ## How a night is accepted
 
