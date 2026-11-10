@@ -126,3 +126,10 @@ def test_export_forced_warns(env, capsys):
     assert code == 0 and r["submitted"] is False and r["astcat"] == "Gaia3" and r["observations"] == 3
     assert [w["code"] for w in r["warnings"]] == ["singleton_night"] and r["warnings"][0]["night"] == "2018-09-01"
     assert ades.lint(env / "f.psv", "Gaia2")[-1]["code"] == "astcat_mismatch"
+
+
+def test_far_and_near_vetoes_are_not_reported_as_query_failures():
+    from orbitsift import cli
+    for w in ("nights", "kep", "near"):
+        assert cli._link_verdict({"survives": False, f"veto_{w}": True}) == (f"vetoed:{w}", [w])
+    assert cli._link_verdict({"survives": False, "veto_static": None})[0] == "unchecked:static_query_failed"

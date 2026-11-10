@@ -22,6 +22,7 @@ from . import __version__, ades, catalog, config, net, plugins, tiles
 
 SCHEMA = "orbitsift/1"
 EXIT = {"ok": 0, "no_result": 1, "bad_input": 2, "network": 3, "internal": 4, "interrupted": 130}
+VETOES = ("miss", "crtrail", "intra", "kep", "near", "static", "nights", "kepler")   # vet's veto_<name> flags
 KNOWN_MATCH_ARCSEC = 120.0          # verdict known:<name> when a known object is predicted this close
 CONFIRM = {"nights": 2, "rms_arcsec": 0.12, "dmag": 0.5}   # >= 2 new nights, fit rms, |median mag offset|
 NET_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, net.ServiceError)
@@ -198,7 +199,7 @@ def _link_summary(doc, tag):
 
 
 def _link_verdict(v):
-    vetoes = [w for w in ("miss", "crtrail", "intra", "static", "kepler") if v.get(f"veto_{w}")]
+    vetoes = [w for w in VETOES if v.get(f"veto_{w}")]
     vetoes += [f"plugin_{n}" for n in v.get("veto_plugins", [])]
     if v["survives"]:
         k = v.get("known") or []
@@ -361,7 +362,7 @@ def _vet_table(doc):
     print(" #  nights  dist   rms\"   V     RA        Dec      result")
     for k, l in enumerate(doc["links"]):
         v = l["vet"]
-        why = [w for w in ("miss", "crtrail", "intra", "static", "kepler") if v.get(f"veto_{w}")]
+        why = [w for w in VETOES if v.get(f"veto_{w}")]
         why += [f"plugin:{n}" for n in v.get("veto_plugins", [])]
         res = "SURVIVES" if v["survives"] else ("veto " + ",".join(why) if why else "static check failed (TAP)")
         if v.get("known"):
