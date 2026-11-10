@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- `vet`: the cosmic-ray veto is calibrated on known TNOs. The FWHM-ratio threshold depends on the depth margin
+  (0.468 below 0 mag, 0.651 for 0-0.5, 0.8 above) and cr detections are dropped only when a link has at least 2
+  (`cr_min_flagged`). Offline validation: recall after vetoes 8/18 -> 9/18, rotated-control survivors 0.20 -> 0.25
+  per deg², none with 5 nights.
+
 ### Fixed
 
 - `dynamics.planets` takes the Sun and giant planets from JPL DE440s (via jplephem, downloaded once into
