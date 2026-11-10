@@ -27,6 +27,15 @@
 
 ### Fixed
 
+- Links across RA 0/360 were dropped by every tile (their mean RA came out near 180) and vetted in the wrong place.
+- A truncated HTTP answer was accepted and cached for good; it is now retried and then an error. Cache files are
+  written atomically, and Gaia, CCD and MPC site answers are checked before caching.
+- A tile too dense to link was written as `no_links`; it is now `not_searched` (`tiles_left_out` for a block).
+- Far- and near-mode vetoes were reported as `unchecked:static_query_failed`.
+- NSC objects measured more than once got no half-exposure time correction.
+- `itf` loaded its cache with pickle; ADES header fields could carry line breaks; MCP argument values could become
+  CLI options.
+- The offline tests needed the MPC site list; they now run with no network (tests/conftest.py) and in CI.
 - Network calls could hang for hours on a service that answers 5xx or sends bytes slowly: the socket timeout was
   per read and the retries had no overall limit. `net.fetch` now enforces a wall-clock limit per attempt
   (`[net] timeout_s`, 600 s) and per request (`deadline_s`, 1800 s, retries included), then raises `ServiceError`
