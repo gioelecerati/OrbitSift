@@ -1151,6 +1151,10 @@ def build_parser():
 
 def _execute(a):
     """Run the parsed command -> (result dict, output path, skipped)."""
+    if getattr(a, "plot", False):
+        import importlib.util
+        if importlib.util.find_spec("matplotlib") is None:
+            raise BadInput("--plot needs matplotlib: pip install 'orbitsift[plots]'")
     try:
         cfg = config.load(a.config)
     except (ValueError, OSError) as e:
