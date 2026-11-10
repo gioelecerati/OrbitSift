@@ -192,6 +192,9 @@ def main():
     ap.add_argument("-r", "--repeat", type=int, default=1, help="runs per case (best time is reported)")
     ap.add_argument("--update", action="store_true", help="write the outputs as the new golden files")
     a = ap.parse_args()
+    import fixtures_bundle
+    if not fixtures_bundle.complete():
+        sys.exit("benchmark fixtures not present: see benchmarks/fixtures_bundle.py (the bundle is available on request)")
     bad = 0
     try:
         from orbitsift import _native

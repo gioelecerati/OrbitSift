@@ -17,3 +17,11 @@ orbitsift.toml
 target/
 *.so
 *_extend.json
+
+# large benchmark fixtures: outside the repository (benchmarks/fixtures_bundle.py)
+benchmarks/fixtures/validation/tiles/
+benchmarks/fixtures/validation/extend/
+benchmarks/fixtures/validation/precovery/
+benchmarks/fixtures/cache/nsc/*
+!benchmarks/fixtures/cache/nsc/orphans_17.849_19.151_-8.150_-6.850_0.6.csv.gz
+!benchmarks/fixtures/cache/nsc/exposures_16.226_20.774_-9.750_-5.250.csv.gz

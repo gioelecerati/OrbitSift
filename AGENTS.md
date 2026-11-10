@@ -192,7 +192,7 @@ Plugins (sources, vetters, commands, exporters) are entry points: [docs/plugins.
 
 ```bash
 pip install -e ".[test]"
-pytest -q                         # offline tests
+pytest -q                         # offline tests, 4-6 min (fixture-bundle tests skip without the bundle)
 python benchmarks/run.py          # timings; outputs must stay identical to benchmarks/golden
 ORBITSIFT_NATIVE=0 pytest -q      # the same without the optional Rust kernels
 ```

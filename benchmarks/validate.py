@@ -1142,6 +1142,10 @@ def main():
         extend_refresh()
         return
     offline()
+    import fixtures_bundle
+    if not fixtures_bundle.complete():
+        sys.exit("validation fixtures not present: see benchmarks/fixtures_bundle.py (the bundle is available on request, "
+                 "or rebuild it with --refresh and --extend)")
     sys.exit(1 if report(quick=a.quick)[2] else 0)
 
 

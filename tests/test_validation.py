@@ -3,9 +3,13 @@ its declared threshold (validate.THRESHOLDS)."""
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 from orbitsift import net
 
 
+@pytest.mark.skipif(not (Path(__file__).resolve().parents[1] / "benchmarks" / "fixtures" / "validation" / "tiles").exists(),
+                    reason="validation tiles not present (benchmarks/fixtures_bundle.py)")
 def test_validation_quick(monkeypatch, tmp_path):
     monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path))
     monkeypatch.setattr(net, "fetch", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("offline test: no network")))

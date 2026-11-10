@@ -65,7 +65,7 @@ def test_frame_measures_a_synthetic_source(tmp_path, monkeypatch):
     assert abs((q["ra"] - ra0) * np.cos(np.radians(dec0)) * 3600) < 0.05 and abs((q["dec"] - dec0) * 3600) < 0.05
 
 
-@pytest.mark.skipif(not (FIX / "extend.json").exists(), reason="extend benchmark fixtures not present")
+@pytest.mark.skipif(not (FIX / "extend").exists(), reason="extend cutouts not present (benchmarks/fixtures_bundle.py)")
 def test_extend_benchmark_offline(monkeypatch, tmp_path):
     monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path))
     monkeypatch.setattr(net, "fetch", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("offline test: no network")))
@@ -124,7 +124,7 @@ def test_union_cloud_covers_what_ranging_misses():
     assert worst("auto") > 5 and worst("both") < 2
 
 
-@pytest.mark.skipif(not (FIX / "extend.json").exists(), reason="extend benchmark fixtures not present")
+@pytest.mark.skipif(not (FIX / "extend").exists(), reason="extend cutouts not present (benchmarks/fixtures_bundle.py)")
 def test_leave_one_night_out_offline(monkeypatch, tmp_path):
     """2015 BH518 from its 27-day arc: each of the 7 new nights re-measured at an orbit fitted without it. 6 pass the
     96-control rule, one is on a masked position; every blind prediction is within 0.35" of the accepted point."""

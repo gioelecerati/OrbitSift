@@ -4,6 +4,11 @@
 
 ### Changed
 
+- The large benchmark fixtures (52 MB: NSC DR2 validation and precovery tiles, extend cutouts) left the repository for a
+  bundle (`benchmarks/fixtures_bundle.py pack|unpack|status`; available on request, rebuildable from public services with
+  `validate.py --refresh` and `--extend`). The tree keeps the quickstart tile and the small truth files (2 MB in all);
+  tests that need the bundle are skipped without it, `run.py` and `validate.py` stop with a message.
+
 - `extend --archives` defaults to every connector (`archives.NAMES`: cadc, noirlab, eso, ps1, sdss, smoka, ing, listing).
 - Docs: guides for one tile end to end, extending a short arc, vetting and controls, a single-epoch catalogue from
   images, and several machines (`docs/guide-*.md`, outputs from real runs); README sections on what OrbitSift needs
