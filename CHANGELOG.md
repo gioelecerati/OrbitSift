@@ -4,12 +4,22 @@
 
 ### Changed
 
+- `extend --archives` defaults to every connector (`archives.NAMES`: cadc, noirlab, eso, ps1, sdss, smoka, ing, listing).
+- Docs: guides for one tile end to end, extending a short arc, vetting and controls, a single-epoch catalogue from
+  images, and several machines (`docs/guide-*.md`, outputs from real runs); README sections on what OrbitSift needs
+  and on certificate errors; AGENTS.md runtimes, data locations and the new commands; `examples/tiles_queue.py`.
+
 - `vet`: the cosmic-ray veto is calibrated on known TNOs. The FWHM-ratio threshold depends on the depth margin
   (0.468 below 0 mag, 0.651 for 0-0.5, 0.8 above) and cr detections are dropped only when a link has at least 2
   (`cr_min_flagged`). Offline validation: recall after vetoes 8/18 -> 9/18, rotated-control survivors 0.20 -> 0.25
   per deg², none with 5 nights.
 
 ### Fixed
+
+- Network calls could hang for hours on a service that answers 5xx or sends bytes slowly: the socket timeout was
+  per read and the retries had no overall limit. `net.fetch` now enforces a wall-clock limit per attempt
+  (`[net] timeout_s`, 600 s) and per request (`deadline_s`, 1800 s, retries included), then raises `ServiceError`
+  naming the host, attempts, time and last error (exit 3).
 
 - `dynamics.planets` takes the Sun and giant planets from JPL DE440s (via jplephem, downloaded once into
   the astropy cache) instead of astropy's offline 'builtin' ephemeris, whose velocities are off by

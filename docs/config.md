@@ -19,7 +19,8 @@ site = "W84"            # MPC code of the images: W84 = DECam on the CTIO Blanco
 min_interval_s = 1.0    # minimum spacing of requests to one host
 max_concurrent = 2      # parallel requests per host
 retries = 5             # on network errors, HTTP 429 and 5xx; backoff 10, 20, 40 ... s (max 300 s)
-timeout_s = 600
+timeout_s = 600         # wall clock per attempt [s]
+deadline_s = 1800       # wall clock per request, retries and waits included: then exit 3 ("no answer")
 
 [catalog]
 tap_url = "https://datalab.noirlab.edu/tap/sync"
