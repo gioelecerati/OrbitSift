@@ -19,6 +19,11 @@
 
 ### Added
 
+- `orbitsift classify` (`external.rebound_classes_run`, `dynamics.classify`; MCP tool `dynamical_class`): dynamical
+  class from a 10-Myr REBOUND MERCURIUS run of the nominal orbit and covariance clones, with the Gladman/OSSOS rules and
+  the DES variant. The integration is bit-identical to the survey's script on the same input; Pluto (system
+  barycentre) comes out 3:2 resonant in 11 of 11 orbits under both rule sets.
+
 - `extend --loo` (`extend.leave_one_out`): every new night re-measured at an orbit fitted without it (stacked flux at
   the blind prediction against the 96 controls; masked positions reported as undecided). 2015 BH518 benchmark: 6 of
   7 new nights pass, 1 is masked; blind predictions within 0.016-0.11" of the accepted points.

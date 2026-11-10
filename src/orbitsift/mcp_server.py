@@ -66,6 +66,12 @@ def libration(obs_psv: str, trk: str | None = None, kyr: float = 100.0, clones: 
     return _cli("libration", obs_psv, *(["--trk", trk] if trk else []), "--kyr", kyr, "--clones", clones)
 
 
+def dynamical_class(obs_psv: str, trk: str | None = None, myr: float = 10.0, clones: int = 50) -> dict:
+    """Dynamical class (resonant p:q, Centaur, scattering, detached, classical) of the orbit clones over a long REBOUND
+    run (extra 'rebound'); verdict = the majority class, secure when >= 80% of the orbits agree. Minutes per object."""
+    return _cli("classify", obs_psv, *(["--trk", trk] if trk else []), "--myr", myr, "--clones", clones)
+
+
 def export_ades(input_json: str, output_psv: str, submitter: str, observers: str, links: str | None = None) -> dict:
     """Write the surviving links of a vet output, or the accepted measurements of a forced output, as an
     ADES PSV file, with warnings (singleton nights, astCat). It never submits: a human reviews and
@@ -79,7 +85,7 @@ def list_plugins() -> dict:
     return _cli("plugins")
 
 
-TOOLS = (survey_tile, fit_orbit, precover, forced_photometry, libration, export_ades, list_plugins)
+TOOLS = (survey_tile, fit_orbit, precover, forced_photometry, libration, dynamical_class, export_ades, list_plugins)
 
 
 def build():

@@ -109,3 +109,90 @@ def rebound_integrate(t0, states, years, dt_out=20.0, steps_per_jupiter=25):
         sim.integrate(t - sim.dt / 2, exact_finish_time=0)     # the step that lands on t
         sim.serialize_particle_data(xyz=X[k], vxvyvz=V[k])
     return dict(t=te / 365.25, x=X, v=V, rebound=rebound.__version__)
+
+
+DE440S = "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp"
+
+
+def rebound_classes_run(epoch, state, cov, years=1e7, nclones=50, seed=20261103, infl=1.0, step_yr=250.0, kernel=None):
+    """Long REBOUND run for dynamical classes: the nominal orbit and ``nclones`` clones drawn from ``cov`` (x infl^2),
+    heliocentric ecliptic J2000 state [AU, AU/d] at ``epoch`` (JD TDB; Find_Orb's covariance frame). Sun with Mercury..Mars
+    lumped at their centre of mass, Jupiter..Neptune system barycentres, DE440 GMs and states (``kernel``: a de440s.bsp
+    path, default downloaded once into the astropy cache). MERCURIUS (WHFast, IAS15 within 3 Hill radii), step P_Jup/25
+    (P_Jup/50 if the nominal q < 25 AU); barycentric elements every ``step_yr``; particles beyond 2000 AU or inside 4 AU
+    are removed. -> dict(a, e, i, lam, pom (n_out, n), lamN (n_out,), t_rm (n,) [yr, nan = kept], step_yr, dt_days, q0, dE)
+    for ``dynamics.classify``."""
+    try:
+        import rebound
+    except ImportError:
+        raise ValueError("REBOUND is not installed: pip install 'orbitsift[rebound]'") from None
+    from jplephem.spk import SPK
+    if kernel is None:
+        from astropy.utils.data import download_file
+        kernel = download_file(DE440S, cache=True)
+    C = (np.asarray(cov, float) + np.asarray(cov, float).T) / 2
+    w, V = np.linalg.eigh(C)
+    C = V @ np.diag(np.clip(w, 0, None)) @ V.T * infl ** 2
+    x0 = np.asarray(state, float)
+    clones = np.vstack([x0, np.random.default_rng(seed).multivariate_normal(x0, C, nclones)])
+    au, eps = 149597870.7, np.radians(84381.448 / 3600)
+    R = np.array([[1, 0, 0], [0, np.cos(eps), np.sin(eps)], [0, -np.sin(eps), np.cos(eps)]])
+    GM = {10: 2.9591220828411951e-04, 1: 4.9125001948893182e-11, 2: 7.2434523326441187e-10, 3: 8.9970113929473456e-10,
+          4: 9.5495488297258119e-11, 5: 2.8253458252257917e-07, 6: 8.4597059933762903e-08, 7: 1.2920265649682399e-08,
+          8: 1.5243573478851939e-08}                      # DE440 [AU^3/d^2]: Sun, Mercury..Mars, Jupiter..Neptune systems
+    k = SPK.open(kernel)
+    try:
+        def st(b):
+            p, v = k[0, b].compute_and_differentiate(epoch)
+            return np.concatenate([R @ p, R @ v]) / au
+        S = {b: st(b) for b in GM}
+    finally:
+        k.close()
+    inner = [10, 1, 2, 3, 4]
+    m0 = sum(GM[b] for b in inner)
+    s0 = sum(GM[b] * S[b] for b in inner) / m0
+    sim = rebound.Simulation()
+    sim.G = 1.0
+    sim.add(m=m0, x=s0[0], y=s0[1], z=s0[2], vx=s0[3], vy=s0[4], vz=s0[5])
+    for b in (5, 6, 7, 8):
+        s = S[b]
+        sim.add(m=GM[b], x=s[0], y=s[1], z=s[2], vx=s[3], vy=s[4], vz=s[5])
+    sim.N_active, sim.testparticle_type = 5, 0
+    for x in clones:
+        s = x + S[10]
+        sim.add(x=s[0], y=s[1], z=s[2], vx=s[3], vy=s[4], vz=s[5])
+    sim.move_to_com()
+    o5 = sim.particles[5].orbit(primary=sim.particles[0])
+    q0 = o5.a * (1 - o5.e)
+    sim.integrator = "mercurius"
+    sim.dt = 4332.59 / (50.0 if q0 < 25 else 25.0)
+    sim.integrator.r_crit_hill = 3
+    alive = list(range(len(clones)))                        # alive[k] = clone index of sim.particles[5 + k]
+    E0 = sim.energy()
+    step = step_yr * 365.25
+    nout, n = int(years * 365.25 / step) + 1, len(clones)
+    A = {q: np.full((nout, n), np.nan, np.float32) for q in ("a", "e", "i", "lam", "pom")}
+    lamN = np.full(nout, np.nan, np.float32)
+    t_rm = np.full(n, np.nan)
+    for j in range(nout):
+        sim.integrate(j * step, exact_finish_time=0)
+        bc = sim.com()
+        lamN[j] = sim.particles[4].orbit(primary=bc).l
+        gone = []
+        for kk, i in enumerate(alive):
+            p = sim.particles[5 + kk]
+            h = p - sim.particles[0]
+            r = (h.x ** 2 + h.y ** 2 + h.z ** 2) ** .5
+            if r > 2000 or r < 4:
+                gone.append(kk)
+                t_rm[i] = sim.t / 365.25
+                continue
+            o = p.orbit(primary=bc)
+            A["a"][j, i], A["e"][j, i], A["i"][j, i], A["lam"][j, i], A["pom"][j, i] = o.a, o.e, np.degrees(o.inc), o.l, o.pomega
+        for kk in sorted(gone, reverse=True):
+            sim.remove(5 + kk)
+            del alive[kk]
+        if sim.N <= 5:
+            break
+    return dict(A, lamN=lamN, t_rm=t_rm, step_yr=step_yr, dt_days=sim.dt, q0=q0, dE=abs((sim.energy() - E0) / E0),
+                rebound=rebound.__version__)

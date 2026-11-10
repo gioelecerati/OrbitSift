@@ -9,6 +9,7 @@ DOP853 in the ecliptic J2000 frame centred on the barycentre of the 5 massive bo
 mass is added to the Sun). Libration angle: lambda_rel = mean longitude of the particle minus Neptune's
 (heliocentric osculating elements), sampled every ``dt_out`` years.
 """
+import math
 import time
 
 import numpy as np
@@ -125,3 +126,110 @@ def clones(state, n=20, rel=1e-6, seed=5, cov=None):
     if cov is not None:
         return np.r_[[state], rng.multivariate_normal(state, cov, n)]
     return np.r_[[state], state + rng.normal(0, 1, (n, 6)) * rel * np.r_[np.full(3, np.linalg.norm(state[:3])), np.full(3, np.linalg.norm(state[3:]))]]
+
+
+# ---- dynamical classes (Gladman et al. 2008 as applied by OSSOS; DES variant as in Bernardinelli et al. 2022) ----
+A_NEPTUNE = 30.07
+
+
+def _resonances(abar):
+    """Neptune resonances p:q (q <= 5, p/q <= 12, and 1:1) within 2% of the mean a."""
+    out = [(1, 1)] + [(p, q) for q in range(1, 6) for p in range(q + 1, 12 * q + 1) if math.gcd(p, q) == 1]
+    return [(p, q) for p, q in out if abs(A_NEPTUNE * (p / q) ** (2 / 3) - abar) < 0.02 * abar]
+
+
+def _librates(phi):
+    """One window: (librates, circular range [deg], circular mean [deg]). Librates = the angle does not cover the circle
+    (range < 340 deg) and oscillates about its mean (>= 6 crossings)."""
+    d = np.sort(np.degrees(phi) % 360)
+    rng = 360 - np.diff(np.r_[d, d[0] + 360]).max()
+    c = math.degrees(math.atan2(np.sin(phi).mean(), np.cos(phi).mean())) % 360
+    u = np.unwrap(phi)
+    s = np.sign(u - u.mean())
+    return bool(rng < 340 and int((s[1:] != s[:-1]).sum()) >= 6), float(rng), c
+
+
+def _circulates(phi, nb):
+    """True if the unwrapped sequence of the angle's circular means over blocks of nb samples spans a full turn."""
+    m = len(phi) // nb
+    if m < 2:
+        return False
+    z = np.exp(1j * phi[:m * nb]).reshape(m, nb).mean(1)
+    u = np.unwrap(np.angle(z))
+    return bool(u.max() - u.min() >= 2 * np.pi)
+
+
+def _resonance(a, lam, pom, lamN, win, nb):
+    ok, best = ~np.isnan(a), None
+    for p, q in _resonances(float(np.nanmean(a))):
+        phi = p * lam - q * lamN - (p - q) * pom
+        W = [_librates(phi[k:k + win]) if ok[k:k + win].all() else (False, 360.0, None) for k in range(0, len(a) - win + 1, win)]
+        f = sum(w[0] for w in W) / len(W)
+        if best is None or f > best["frac"]:
+            L = [w for w in W if w[0]]
+            best = dict(res=f"{p}:{q}", frac=f, amp=float(np.median([w[1] for w in L]) / 2) if L else None,
+                        centre=float(np.median([w[2] for w in L])) if L else None, circ=_circulates(phi[ok], nb) if ok.all() else True)
+    return best or dict(res=None, frac=0.0, amp=None, centre=None, circ=True)
+
+
+def _rest(a0, e0, i0):
+    if a0 * (1 - e0) < 7.35:
+        return "inner (q < 7.35 au)"
+    if a0 < A_NEPTUNE:
+        return "Centaur"
+    if e0 > 0.24:
+        return "detached"
+    if a0 < 39.4:
+        return "inner classical"
+    if a0 < 48.4:
+        return "main classical " + ("cold" if i0 < 5 else "hot")
+    return "outer classical"
+
+
+def _resname(r):
+    return ("Neptune Trojan " + ("L4" if r["centre"] < 180 else "L5")) if r["res"] == "1:1" else f"resonant {r['res']}"
+
+
+def classify(run, tmax_yr=1e7):
+    """Dynamical class of every clone of a long run (``external.rebound_classes_run``), first match wins:
+    resonant p:q if >= 50% of the 1-Myr windows librate, the clone survives and the angle does not circulate (its
+    100-kyr means never turn a full circle); Centaur if a0 < a_Neptune (q >= 7.35 AU); scattering if a varies by more
+    than 1.5 AU within tmax_yr or the clone is removed; else inner (q < 7.35), detached (e0 > 0.24) or classical (inner
+    < 39.4 AU, main to 48.4 AU, cold if i < 5 deg, outer). ``des``: the DES variant (>= 90% of windows librate,
+    scattering if da/a0 > 0.0375). -> dict(clones=[per-clone dict(lab, des, da, removed, res, frac, amp, centre, circ)],
+    cls, agree (fraction with the majority class), labels, des, des_agree)."""
+    st = float(run["step_yr"])
+    win, nb = int(round(1e6 / st)), int(round(1e5 / st))
+    a, e, inc = (np.asarray(run[k], float) for k in ("a", "e", "i"))
+    lam, pom, lamN, trm = (np.asarray(run[k], float) for k in ("lam", "pom", "lamN", "t_rm"))
+    n10 = int(tmax_yr / st) + 1
+    per = []
+    for j in range(a.shape[1]):
+        r = _resonance(a[:, j], lam[:, j], pom[:, j], lamN, win, nb)
+        rm = not np.isnan(trm[j])
+        rm10 = rm and trm[j] <= tmax_yr
+        a0, e0, i0 = a[0, j], e[0, j], inc[0, j]
+        da = float(np.nanmax(a[:n10, j]) - np.nanmin(a[:n10, j]))
+        if r["frac"] >= 0.5 and not rm and not r["circ"]:
+            lab = _resname(r)
+        elif a0 < A_NEPTUNE and a0 * (1 - e0) >= 7.35:
+            lab = "Centaur"
+        elif rm10 or da > 1.5:
+            lab = "scattering"
+        else:
+            lab = _rest(a0, e0, i0)
+        if r["frac"] >= 0.9 and not rm:
+            des = _resname(r)
+        elif rm10 or da / a0 > 0.0375:
+            des = "scattering"
+        else:
+            des = _rest(a0, e0, i0)
+        per.append(dict(lab=lab, des=des, da=da, removed=float(trm[j]) if rm else None, **r))
+    out = dict(clones=per)
+    for key, name in (("lab", "cls"), ("des", "des")):
+        labs = [p[key] for p in per]
+        top = max(set(labs), key=labs.count)
+        out[name], out[name + "_agree" if key == "des" else "agree"] = top, labs.count(top) / len(labs)
+        if key == "lab":
+            out["labels"] = {x: labs.count(x) for x in sorted(set(labs))}
+    return out

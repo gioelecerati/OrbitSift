@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from orbitsift import dynamics, orbit
 
@@ -41,3 +42,30 @@ def test_planet_velocities_match_positions():
     _, W = dynamics.planets(EPOCH)
     err = np.linalg.norm((X2 - X1) - W, axis=1) / np.linalg.norm(W, axis=1)
     assert err[1:].max() < 1e-5             # astropy 'builtin' gives 1e-3..4e-3 here
+
+
+def test_classify_resonant_circulating_and_scattering():
+    """dynamics.classify on synthetic runs (250-yr samples over 3 Myr): a 3:2 angle librating about 180 deg, the same
+    clone with the angle circulating, and a clone whose a wanders by 3 AU."""
+    n = 12001
+    t = np.arange(n) * 250.0
+    lamN = (2 * np.pi * t / 164.8) % (2 * np.pi)
+    a = np.full((n, 3), 39.4)
+    a[:, 2] = 44.0 + 1.5 * np.sin(2 * np.pi * t / 2e6)
+    phi = np.c_[np.pi + 1.2 * np.sin(2 * np.pi * t / 2e4), 2 * np.pi * t / 4e5, 2 * np.pi * t / 4e5]
+    pom = np.zeros((n, 3))
+    lam = (2 * lamN[:, None] + phi) / 3                       # phi = 3 lam - 2 lamN - pom
+    run = dict(a=a, e=np.full((n, 3), 0.25), i=np.full((n, 3), 10.0), lam=lam, pom=pom, lamN=lamN, t_rm=np.full(3, np.nan), step_yr=250.0)
+    labs = [c["lab"] for c in dynamics.classify(run)["clones"]]
+    assert labs == ["resonant 3:2", "detached", "scattering"]
+
+
+def test_rebound_classes_pluto():
+    """Pluto (system barycentre, JPL Horizons heliocentric ecliptic J2000 state at JD 2461000.5) and 10 near-identical
+    clones over 2 Myr with the MERCURIUS setup: all 3:2 resonant under both the OSSOS and the DES rules."""
+    pytest.importorskip("rebound")
+    from orbitsift import external
+    x = [19.11653073340727, -29.69358705886045, -2.350815879884498, 0.002719348165634998, 0.001001192583978724, -0.000895675837488105]
+    r = external.rebound_classes_run(2461000.5, x, np.diag([1e-8] * 3 + [1e-10] * 3) ** 2, years=2e6, nclones=10)
+    k = dynamics.classify(r)
+    assert (k["cls"], k["agree"], k["des"], k["des_agree"]) == ("resonant 3:2", 1.0, "resonant 3:2", 1.0)

@@ -156,8 +156,7 @@ test removes the chance links that only that model, or only a hyperbolic orbit, 
 
 ## 7. Dynamics (`dynamics`)
 
-Sun (with the inner planets' mass) + Jupiter, Saturn, Uranus, Neptune from astropy's built-in ephemeris
-at the epoch, test particles = orbit samples (or clones of given elements), DOP853 with rtol 1e-10,
+Sun (with the inner planets' mass) + Jupiter, Saturn, Uranus, Neptune from JPL DE440s at the epoch, test particles = orbit samples (or clones of given elements), DOP853 with rtol 1e-10,
 output every 20 years. lambda_rel = mean longitude - Neptune's, from heliocentric osculating elements.
 
 | Class | Rule |
@@ -169,3 +168,20 @@ output every 20 years. lambda_rel = mean longitude - Neptune's, from heliocentri
 
 A Trojan claim needs most clones of a well-constrained (multi-opposition) orbit to librate; the libration
 period is ~10 kyr, so integrate >= 100 kyr.
+
+**Dynamical classes** (`classify`, extra `rebound`). The nominal orbit and 50 clones from the fit covariance
+(`--fit-backend findorb` uses Find_Orb's) are integrated for 10 Myr with REBOUND's MERCURIUS (WHFast, IAS15 within 3
+Hill radii): Sun with Mercury-Mars lumped, Jupiter-Neptune system barycentres, DE440 masses and states, step
+P_Jupiter / 25 (/ 50 when q < 25 AU), barycentric elements every 250 yr, particles beyond 2000 AU or inside 4 AU
+removed. Each orbit is classified, first match wins (Gladman et al. 2008, as applied by OSSOS):
+
+| Class | Rule |
+|---|---|
+| resonant p:q | for every p:q with Neptune (q <= 5, p/q <= 12, and 1:1) within 2% of the mean a, the resonant angle is tested in 1-Myr windows (librates: range < 340 deg and >= 6 crossings of its mean); resonant if >= 50% of the windows librate, the orbit survives and the 100-kyr means of the angle never complete a full turn |
+| Centaur | a0 < a_Neptune (q >= 7.35 AU) |
+| scattering | a varies by > 1.5 AU in 10 Myr, or removed |
+| detached / classical | e0 > 0.24; else inner (< 39.4 AU), main (to 48.4 AU; cold if i < 5 deg) or outer classical |
+
+The object's class is the majority; secure when >= 80% agree (for arcs under 3 yr, also run `--infl 3` and require
+the same). Arcs under 300 days or sigma_a/a > 5% are reported as not classified. `des` repeats the vote with the
+criteria of Bernardinelli et al. (2022): >= 90% of windows librate, scattering if da/a0 > 0.0375.

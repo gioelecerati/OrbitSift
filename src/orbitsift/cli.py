@@ -580,6 +580,34 @@ def cmd_libration(a, cfg):
     return summary
 
 
+def cmd_classify(a, cfg):
+    from . import dynamics, external, orbit
+    trk, obs = _obs(a.obs, a.trk)
+    arc = _arc(obs, cfg)
+    o = _fit(arc, cfg, backend=a.fit_backend, obs=obs)
+    if o is None or o.cov is None:
+        raise BadInput(f"{trk}: no orbit with a covariance to draw clones from")
+    x = orbit.convert(o.state, o.t0, "ecliptic", "heliocentric")      # the frame of Find_Orb's covariance
+    B = np.kron(np.eye(2), orbit.ECL)
+    print(f"{trk}: REBOUND MERCURIUS, nominal + {a.clones} clones, {a.myr:g} Myr ...")
+    t = time.time()
+    run = external.rebound_classes_run(o.t0, x, B @ o.cov @ B.T, a.myr * 1e6, a.clones, infl=a.infl)
+    k = dynamics.classify(run)
+    amp = [c["amp"] for c in k["clones"] if c["lab"] == k["cls"] and c["amp"] is not None]
+    a0 = run["a"][0][np.isfinite(run["a"][0])]
+    sa = float(np.diff(np.percentile(a0[1:], [16, 84]))[0] / 2 / a0[0]) if len(a0) > 2 else float("inf")
+    verdict = k["cls"]
+    if arc.days < 300 or sa > 0.05:                  # one apparition, or a too uncertain: the class means nothing
+        verdict = f"not classified ({'single apparition' if arc.days < 300 else 'sigma_a/a > 5%'})"
+    summary = dict(verdict=verdict, majority=k["cls"], sigma_a_rel=sa, arc_days=arc.days, trk=trk, agree=k["agree"], secure=k["agree"] >= 0.8, labels=k["labels"], des=k["des"],
+                   des_agree=k["des_agree"], libration_amp_deg=float(np.median(amp)) if amp else None, clones=a.clones, myr=a.myr,
+                   infl=a.infl, removed=int(np.isfinite(run["t_rm"]).sum()), dE=run["dE"], rebound=run["rebound"], seconds=round(time.time() - t))
+    print(f"{verdict}: majority {k['cls']} ({k['agree']:.0%} of {a.clones + 1} orbits{', secure' if summary['secure'] else ''}); "
+          f"DES rules: {k['des']} ({k['des_agree']:.0%}); sigma_a/a {sa:.2%}, arc {arc.days:.0f} d")
+    _dump(dict(trk=trk, t0_jd_tdb=o.t0, summary=summary, clones=k["clones"]), a.out, a)
+    return summary
+
+
 def cmd_export(a, cfg):
     c = cfg["ades"]
     submitter = a.submitter or c["submitter"]
@@ -834,6 +862,12 @@ def dry_libration(a, cfg):
     return _plan([], f"N-body integration of {n} particles for {a.kyr:g} kyr, no network", (0.5 * s, 3 * s))
 
 
+def dry_classify(a, cfg):
+    s = 0.32 * a.myr * (a.clones + 1)                 # measured: Pluto, 11 orbits, 2 Myr, 7 s on a laptop core
+    return _plan([dict(service="naif", what="JPL DE440s kernel (once, astropy cache)", cached=False, mb=32, s=(5, 60))],
+                 f"REBOUND run of {a.clones + 1} orbits for {a.myr:g} Myr and the class test", (0.5 * s, 5 * s))
+
+
 def dry_export(a, cfg):
     doc = json.load(open(a.input))
     items = []
@@ -848,7 +882,7 @@ def dry_export(a, cfg):
 
 
 DRY = {"fetch": dry_fetch, "link": dry_link, "vet": dry_vet, "run": dry_run, "fit": dry_fit, "precover": dry_precover,
-       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "export-ades": dry_export}
+       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "export-ades": dry_export}
 
 
 # ---- inputs key: an output whose stored key matches is up to date and is not recomputed ----
@@ -878,6 +912,8 @@ def _out(a):
         return str(Path(a.outdir) / f"{tiles.tile(*a.tile)['id']}_vet.json")
     if c in ("fit", "precover", "forced", "extend"):
         return a.output or f"{_obs(a.obs, a.trk)[0]}_{dict(fit='orbit', precover='precovery', forced='forced', extend='extend')[c]}.json"
+    if c == "classify":
+        return a.output or f"{_obs(a.obs, a.trk)[0]}_classes.json"
     if c == "libration":
         return a.output or f"{'elements' if a.elements else _obs(a.obs, a.trk)[0]}_libration.json"
     return None
@@ -1032,6 +1068,16 @@ def build_parser():
     fitter(p, "--fit-backend")
     p.add_argument("-o", "--output", help="output JSON")
     p.set_defaults(fn=cmd_libration)
+
+    p = add("classify", help="dynamical class (resonant, Centaur, scattering, detached, classical) from a long REBOUND run")
+    p.add_argument("obs", help="ADES PSV file (orbit and covariance are fitted; --fit-backend findorb as in the survey)")
+    p.add_argument("--trk", help="track id if the file holds several")
+    p.add_argument("--myr", type=float, default=10.0, help="integration length [Myr] (default 10)")
+    p.add_argument("--clones", type=int, default=50, help="covariance clones besides the nominal orbit (default 50)")
+    p.add_argument("--infl", type=float, default=1.0, help="covariance inflation in sigma (3: the check for arcs under 3 yr)")
+    fitter(p, "--fit-backend")
+    p.add_argument("-o", "--output", help="output JSON (default <trk>_classes.json)")
+    p.set_defaults(fn=cmd_classify)
     p = add("export-ades", help="write vetted links or accepted forced measurements as ADES PSV (never submits)")
     p.add_argument("input", help="output of 'vet' or 'forced'")
     p.add_argument("-o", "--output", required=True, help="PSV file to write")
