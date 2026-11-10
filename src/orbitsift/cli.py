@@ -608,6 +608,30 @@ def cmd_classify(a, cfg):
     return summary
 
 
+def cmd_unused(a, cfg):
+    from . import archives, orbit, unused
+    trk, obs = _obs(a.obs, a.trk)
+    arc = _arc(obs, cfg)
+    o = _fit(arc, cfg)
+    if o is None:
+        raise BadInput(f"{trk}: no orbit")
+    V = a.V if a.V is not None else float(np.median([x["mag"] for x in obs if x.get("mag")] or [22.5])) + 0.3   # TNO V - r
+    S = orbit.sample(arc, o, a.clones + 1, "both")
+    ex = unused.eligible(S, o.t0, V, [x["mjd"] for x in obs], a.start, a.end, cfg["site"])
+    print(f"{trk}: V {V:.2f}, {len(ex)} eligible unused exposures (NSC DR2 era)")
+    rows = []
+    for x in ex[: a.max_exposures]:
+        r = dict(x, **unused.measure(x, archives.cache("unused", "x").parent))
+        rows.append(r)
+        print(f"  {x['name']} {x['filt']:2s} margin {x['margin']:.2f} ext95 {x['ext95']:.1f}\" -> "
+              + (f"S/N {r['snr']:.1f}" if r["status"] == "ok" else r["status"]))
+    s = unused.summarize(rows)
+    print(f"{s['verdict']}: N {s['n']}, f_det {s['f_det']}, stack S/N {s['stack']}; controls passing {s['controls_pass']} of {s['controls']}")
+    summary = dict(s, trk=trk, V=V, eligible=len(ex))
+    _dump(dict(trk=trk, summary=summary, rows=[{k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in r.items()} for r in rows]), a.out, a)
+    return summary
+
+
 def cmd_identify(a, cfg):
     from astropy.time import Time
 
@@ -903,6 +927,13 @@ def dry_libration(a, cfg):
     return _plan([], f"N-body integration of {n} particles for {a.kyr:g} kyr, no network", (0.5 * s, 3 * s))
 
 
+def dry_unused(a, cfg):
+    return _plan([dict(service="datalab_tap", what="DECam exposure tables along the track (cached per tile)", cached=False, mb=0.2, s=(5, 60)),
+                  dict(service="noirlab_archive", what=f"up to {a.max_exposures} CCDs, cut and kept small", cached=False,
+                       n=a.max_exposures, mb=CCD_MB * a.max_exposures, s=(30 * a.max_exposures, 120 * a.max_exposures))],
+                 "forced S/N at the prediction and 32 controls per exposure", (1, 60))
+
+
 def dry_identify(a, cfg):
     return _plan([dict(service="jpl_sbdb", what="SBDB TNO + Centaur orbits (once, cached)", cached=False, mb=3, s=(5, 60)),
                   dict(service="jpl_sb_ident", what="forward check, second pass", cached=False, s=(10, 600))],
@@ -933,7 +964,7 @@ def dry_export(a, cfg):
 
 
 DRY = {"fetch": dry_fetch, "link": dry_link, "vet": dry_vet, "run": dry_run, "fit": dry_fit, "precover": dry_precover,
-       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "extract": dry_extract, "identify": dry_identify, "export-ades": dry_export}
+       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "extract": dry_extract, "identify": dry_identify, "unused": dry_unused, "export-ades": dry_export}
 
 
 # ---- inputs key: an output whose stored key matches is up to date and is not recomputed ----
@@ -963,6 +994,8 @@ def _out(a):
         return str(Path(a.outdir) / f"{tiles.tile(*a.tile)['id']}_vet.json")
     if c in ("fit", "precover", "forced", "extend"):
         return a.output or f"{_obs(a.obs, a.trk)[0]}_{dict(fit='orbit', precover='precovery', forced='forced', extend='extend')[c]}.json"
+    if c == "unused":
+        return a.output or f"{_obs(a.obs, a.trk)[0]}_unused.json"
     if c == "identify":
         return a.output or f"{_obs(a.obs, a.trk)[0]}_identify.json"
     if c == "extract":
@@ -1125,6 +1158,17 @@ def build_parser():
     fitter(p, "--fit-backend")
     p.add_argument("-o", "--output", help="output JSON")
     p.set_defaults(fn=cmd_libration)
+
+    p = add("unused", help="the unused-exposure test: forced S/N at the predicted position on DECam exposures no fit used")
+    p.add_argument("obs", help="ADES PSV file (every position you have: exposures they come from are excluded)")
+    p.add_argument("--trk", help="track id if the file holds several")
+    p.add_argument("--V", type=float, help="expected V (default: median magnitude of the observations + 0.3)")
+    p.add_argument("--clones", type=int, default=400, help="orbit clones for the uncertainty (default 400)")
+    p.add_argument("--start", default="2012-09-01", help="first date (default 2012-09-01)")
+    p.add_argument("--end", default="2019-12-31", help="last date (default 2019-12-31: the NSC DR2 exposure table)")
+    p.add_argument("--max-exposures", type=int, default=40, help="exposures measured at most (default 40; ~1 CCD download each)")
+    p.add_argument("-o", "--output", help="output JSON (default <trk>_unused.json)")
+    p.set_defaults(fn=cmd_unused)
 
     p = add("identify", help="known objects near the whole orbit cloud: inverse SBDB screen + forward check to a recent date")
     p.add_argument("obs", help="ADES PSV file")

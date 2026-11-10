@@ -57,6 +57,11 @@ The catalogue is not enough. Confirmation comes from images the link did not use
   final orbit must find every point again. `--loo` re-measures each new night at an orbit fitted without it: a night
   that passes was predicted, not just fitted ([extend guide](guide-extend.md)).
 
+- `unused` measures the object where the orbit puts it on every NSC-era DECam exposure that contributed no position,
+  with the centroid fixed at the prediction: it tests the orbit without the selection that "keep a point if the fit
+  stays good" brings. Pass: at least 3 exposures, the source at S/N >= 3 on at least half, and a depth-weighted stack
+  at S/N >= 5; the same on 32 control tracks gives the false-pass rate (0.7% in the survey).
+
 A candidate needs at least two such new nights, fitted with the arc at rms <= 0.12" with consistent magnitudes,
 before anyone should call it an object (see [AGENTS.md](../AGENTS.md)).
 
