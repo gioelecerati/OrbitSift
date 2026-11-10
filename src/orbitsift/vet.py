@@ -275,9 +275,10 @@ def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0
                 l["vet"]["static"] = st
                 l["vet"]["veto_static"] = None if st is None else sum(st) >= 2
         todo = [l for l in todo if l["vet"]["veto_static"] is False]
-    far = doc["params"].get("mode") == "far"           # far mode: >= 5 nights and a bound fit within 0.3"
+    mode = doc["params"].get("mode")
+    far = mode in ("far", "multiyear")                 # far / multi-year: a bound fit within 0.3"; far also >= 5 nights
     for l in todo:
-        if far and l["nights"] < 5:
+        if mode == "far" and l["nights"] < 5:
             l["vet"]["veto_nights"] = True
             l["vet"]["survives"] = False
             continue

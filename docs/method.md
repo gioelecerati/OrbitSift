@@ -69,7 +69,11 @@ so cross-tile survivors need the same image checks as any other link. Example: t
 
 Defaults: 30-150 AU, astrometric sigma 0.2", magnitude agreement 1 mag. Presets (`--mode`): `mid` 15-30 AU with seed
 nights within 20 days; `far` 80-1500 AU with seed nights within 120 days, where `vet` keeps only links of >= 5 nights
-whose bound two-body fit is within 0.3" (over months the linking model fits chance alignments). For distant planets
+whose bound two-body fit is within 0.3" (over months the linking model fits chance alignments); `multiyear`
+80-3000 AU in three passes, 80-150 / 150-300 / 300-3000 AU with seed nights within 120 / 250 / 600 days, each link
+then extended over every night of every year, for slow movers that the archive caught only on scattered nights.
+Multi-year links of four nights are common in controls (epochs scrambled, real movers destroyed); treat them as
+leads that need images. For distant planets
 alone, `--dist 300 1500` (the seeds' gamma tolerance then dominates and fewer chance links appear).
 
 ## 3. Vetting (`vet`)

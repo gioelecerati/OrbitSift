@@ -34,6 +34,10 @@
 
 ### Added
 
+- `link --mode multiyear`: 80-3000 AU in three distance passes with seed windows of 120, 250 and 600 days, extended over
+  every year (the survey's multi-year linker). Synthetic test: 3 of 3 movers at 160-290 AU on six nights over 600 days
+  linked on all nights; the far preset links none of them.
+
 - `orbitsift itf` (`orbitsift.itf`): the MPC Isolated Tracklet File as one more archive (a file the user downloads):
   tracklets inside the orbit-clone cloud that move like the nearest clone and fit jointly with the arc, with shifted-ITF
   controls. Synthetic test: a tracklet made from the orbit of 2014 QX441 is found, a decoy is not, controls find nothing.

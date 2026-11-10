@@ -162,3 +162,33 @@ def test_far_mode_links_slow_movers():
             got[s.pop()] = (l["nights"], l["dist_au"])
     assert sorted(got) == list(range(len(movers)))
     assert all(n == len(mjd_n) and abs(r * movers[k][0][4] - 1) < 0.2 for k, (n, r) in got.items())
+
+
+def test_multiyear_links_what_season_seeds_miss():
+    """Slow movers on scattered nights (no 3 nights within 40 days; 3 within 250): the multiyear passes link them on all
+    their nights; the far preset (seeds within 120 days) cannot seed the ones beyond 150 AU."""
+    from orbitsift.cli import MODES, _one_per_object
+    rng = np.random.default_rng(4)
+    mjd_n = 57000 + np.array([0, 90, 200, 365, 370, 600.0])
+    movers = link.synthetic_movers(rng, 3, RA0, DEC0, mjd_n, dist=(160, 290))[2]
+    th, mjd, lab = [], [], []
+    for k, mj in enumerate(mjd_n):
+        th += [rng.uniform(-0.009, 0.009, (300, 2)), np.array([mv[1][k] + rng.normal(0, 0.1 * link.AS, 2) for mv in movers])]
+        mjd += [mj] * (300 + len(movers))
+        lab += [-1] * 300 + list(range(len(movers)))
+    ra, dec = link.from_plane(np.vstack(th), RA0, DEC0)
+    d = dict(ra=ra, dec=dec, mjd=np.array(mjd), V=np.full(len(mjd), 22.0), night=np.floor(np.array(mjd) - 0.5).astype(int),
+             id=np.array([str(k) for k in range(len(mjd))]))
+    lab = np.array(lab)
+
+    def found(links):
+        got = {}
+        for l in links:
+            s = set(lab[[int(i) for i in l["ids"]]])
+            if len(s) == 1 and -1 not in s:
+                got[s.pop()] = l["nights"]
+        return got
+    multi = _one_per_object([l for r0, r1, dt in MODES["multiyear"]["passes"]
+                             for l in link.link_detections(d, RA0, DEC0, dist_min=r0, dist_max=r1, dtmax=dt)])
+    far = link.link_detections(d, RA0, DEC0, dist_min=80, dist_max=1500, dtmax=120)
+    assert found(multi) == {k: len(mjd_n) for k in range(len(movers))} and found(far) == {}
