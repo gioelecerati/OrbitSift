@@ -185,3 +185,17 @@ removed. Each orbit is classified, first match wins (Gladman et al. 2008, as app
 The object's class is the majority; secure when >= 80% agree (for arcs under 3 yr, also run `--infl 3` and require
 the same). Arcs under 300 days or sigma_a/a > 5% are reported as not classified. `des` repeats the vote with the
 criteria of Bernardinelli et al. (2022): >= 90% of windows librate, scattering if da/a0 > 0.0375.
+
+## 8. Single-epoch catalogues (`extract`)
+
+For DECam data the NSC DR2 does not cover (after 2019, or programmes it left out), `extract` builds a source catalogue
+from a Community Pipeline image and its data-quality file. Per CCD: pixels with a DQ code other than 7 are masked;
+background and noise are medians and MADs on a 128-px mesh, interpolated linearly; sources are peaks of the image
+smoothed with a 1.6-px Gaussian that exceed 5 sigma, are maxima over 5x5 px and have no masked pixel within 2 px and
+no image edge within 6 px; positions are first moments in 5x5 px through the CP WCS, fluxes 4-px aperture sums on the
+CP zero point (MAGZERO), widths from second moments in 9x9 px. DQ code 7 marks a transient (present in this exposure
+only), which is what a moving object is: masking it lost most known TNOs on 120-s VR exposures taken in dense
+sequences, so those pixels are kept and their sources tagged `dq7`. Nothing is cut: drop artefacts with `fwhm` well
+below the exposure's `fwhm_med` (cosmic rays) or `nbad` > 0. Limits: first moments lock to the pixel grid (~0.05" per
+axis on bright stars); reprocessed (`ls9`) files can lack MAGZERO (magnitudes are then nan; the `v1` file of the same
+exposure has it); linking these catalogues needs single-night objects built from many exposures (not in this version).

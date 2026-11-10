@@ -608,6 +608,23 @@ def cmd_classify(a, cfg):
     return summary
 
 
+def cmd_extract(a, cfg):
+    from . import extract
+    for f in (a.image, a.mask):
+        if not Path(f).exists():
+            raise BadInput(f"{f}: no such file")
+    rows, meta = extract.extract(a.image, a.mask)
+    meta = extract.summarize(rows, meta)
+    csv = str(Path(a.out).with_suffix("").with_suffix("")) + ".csv.gz" if a.out.endswith(".json") else a.out + ".csv.gz"
+    extract.write_csv(rows, csv)
+    f = lambda x, fmt: "-" if x is None else fmt.format(x)
+    print(f"{a.image}: {meta['n']} sources, 5-sigma depth {f(meta['depth5'], '{:.2f}')}, FWHM {f(meta['fwhm_med'], '{:.2f}')}\""
+          + ("" if np.isfinite(meta["zp"]) else " (no MAGZERO in the header: magnitudes are nan)") + f" -> {csv}")
+    summary = dict(verdict="extracted", catalogue=csv, image=a.image, mask=a.mask, **meta)
+    _dump(dict(summary=summary, columns=list(extract.COLUMNS)), a.out, a)
+    return summary
+
+
 def cmd_export(a, cfg):
     c = cfg["ades"]
     submitter = a.submitter or c["submitter"]
@@ -862,6 +879,10 @@ def dry_libration(a, cfg):
     return _plan([], f"N-body integration of {n} particles for {a.kyr:g} kyr, no network", (0.5 * s, 3 * s))
 
 
+def dry_extract(a, cfg):
+    return _plan([], "source extraction: ~1 s per CCD, no network", (1, 120))
+
+
 def dry_classify(a, cfg):
     s = 0.32 * a.myr * (a.clones + 1)                 # measured: Pluto, 11 orbits, 2 Myr, 7 s on a laptop core
     return _plan([dict(service="naif", what="JPL DE440s kernel (once, astropy cache)", cached=False, mb=32, s=(5, 60))],
@@ -882,7 +903,7 @@ def dry_export(a, cfg):
 
 
 DRY = {"fetch": dry_fetch, "link": dry_link, "vet": dry_vet, "run": dry_run, "fit": dry_fit, "precover": dry_precover,
-       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "export-ades": dry_export}
+       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "extract": dry_extract, "export-ades": dry_export}
 
 
 # ---- inputs key: an output whose stored key matches is up to date and is not recomputed ----
@@ -912,6 +933,8 @@ def _out(a):
         return str(Path(a.outdir) / f"{tiles.tile(*a.tile)['id']}_vet.json")
     if c in ("fit", "precover", "forced", "extend"):
         return a.output or f"{_obs(a.obs, a.trk)[0]}_{dict(fit='orbit', precover='precovery', forced='forced', extend='extend')[c]}.json"
+    if c == "extract":
+        return a.output or Path(a.image).name.split(".")[0] + "_cat.json"
     if c == "classify":
         return a.output or f"{_obs(a.obs, a.trk)[0]}_classes.json"
     if c == "libration":
@@ -1068,6 +1091,12 @@ def build_parser():
     fitter(p, "--fit-backend")
     p.add_argument("-o", "--output", help="output JSON")
     p.set_defaults(fn=cmd_libration)
+
+    p = add("extract", help="single-epoch source catalogue of a DECam Community Pipeline exposure (image + data-quality mask)")
+    p.add_argument("image", help="CP image (*_ooi_*.fits.fz), all CCDs or some")
+    p.add_argument("mask", help="its data-quality file (*_ood_*.fits.fz, same CCDs)")
+    p.add_argument("-o", "--output", help="output JSON (default <image>_cat.json; the rows go to <same name>.csv.gz)")
+    p.set_defaults(fn=cmd_extract)
 
     p = add("classify", help="dynamical class (resonant, Centaur, scattering, detached, classical) from a long REBOUND run")
     p.add_argument("obs", help="ADES PSV file (orbit and covariance are fitted; --fit-backend findorb as in the survey)")

@@ -19,6 +19,10 @@
 
 ### Added
 
+- `orbitsift extract` (`orbitsift.extract`): single-epoch source catalogue of a DECam Community Pipeline exposure, for
+  data the NSC DR2 does not cover; DQ code 7 (transients, i.e. movers) is tagged, not masked. On two CCDs of a public
+  2018 exposure it gives the same 1926 rows, bit for bit, as the survey's extractor.
+
 - `known.identify(..., two_pass=True)`: JPL sb_ident's second pass (numerical integration of every object beyond 5.5 AU),
   used by `vet --ident` (`vet.ident_two_pass`, default true). 2014 QX441 comes out 0.08" from its NSC DR2 detection.
 
