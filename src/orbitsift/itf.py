@@ -36,8 +36,11 @@ def load(path, exclude=(), since=2003):
     path = Path(path)
     npz = path.with_name(path.name.split(".")[0] + "_tracklets.npz")
     if npz.exists() and npz.stat().st_mtime >= path.stat().st_mtime and not exclude:
-        z = np.load(npz, allow_pickle=True)
-        return {k: z[k] for k in z.files}
+        z = np.load(npz)                                         # never unpickle a file found next to the input
+        if "off" in z.files:
+            z = {k: z[k] for k in z.files}
+            z["pts"] = _ragged(np.split(z.pop("flat"), z.pop("off")[1:-1]))
+            return z
     T = {}
     with (gzip.open(path, "rt", errors="replace") if path.suffix == ".gz" else open(path, errors="replace")) as f:
         for ln in f:
@@ -70,13 +73,20 @@ def load(path, exclude=(), since=2003):
                 g = []
             if p is not None:
                 g.append(p)
-    pts = np.empty(len(P), dtype=object)
-    pts[:] = P
     z = dict(trk=np.array([k[0] for k in K], str), stn=np.array([k[1] for k in K], str), t=np.array([p[0, 0] for p in P], float),
-             ra=np.array([p[0, 1] for p in P], float), dec=np.array([p[0, 2] for p in P], float), pts=pts, mag=np.array(M, str))
-    if not exclude:
-        np.savez(npz, **z)
+             ra=np.array([p[0, 1] for p in P], float), dec=np.array([p[0, 2] for p in P], float), mag=np.array(M, str))
+    if not exclude:                                                       # ragged points as one array + offsets
+        np.savez(npz, **z, flat=np.vstack(P) if P else np.empty((0, 3)), off=np.cumsum([0] + [len(p) for p in P]))
+    z["pts"] = _ragged(P)
     return z
+
+
+def _ragged(parts):
+    """Object array of the (n_i, 3) point arrays (a plain assignment would stack equal-length tracklets)."""
+    pts = np.empty(len(parts), dtype=object)
+    for k, p in enumerate(parts):
+        pts[k] = p
+    return pts
 
 
 def _site(stn):

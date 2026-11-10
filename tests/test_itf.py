@@ -31,6 +31,8 @@ def test_itf_finds_the_tracklet_of_the_orbit(tmp_path):
     lines += [mpc_line("DECOY1", m, r + 2e-4 * k, d) for k, (m, r, d) in enumerate(zip(t, R[0], D[0]))]   # ~25"/h too fast
     (tmp_path / "itf.txt").write_text("\n".join(lines) + "\n")
     Z = itf.load(tmp_path / "itf.txt")
+    Z2 = itf.load(tmp_path / "itf.txt")                            # again, from the .npz (no pickle)
+    assert list(Z2["trk"]) == list(Z["trk"]) and all(np.array_equal(a, b) for a, b in zip(Z2["pts"], Z["pts"]))
     assert sorted(Z["trk"]) == ["DECOY1", "TRUE01"]
     r = itf.search(arc, Z, samples=500)
     assert [h["trk"] for h in r["hits"]] == ["TRUE01"] and r["hits"][0]["rms"] < 0.2 and r["controls"] == [0, 0]
