@@ -40,6 +40,7 @@ trail_min = 5           # trail: aligned objects in the same exposure
 static_radius = 1.0     # arcsec
 kepler_rms_max = 0.2    # arcsec
 ident_backend = "jpl"   # known-object lookup with --ident: "jpl" (sb_ident) or "skybot" (IMCCE, seconds per field)
+ident_two_pass = true   # jpl: sb_ident's second pass (numerical integration of objects beyond 5.5 AU; exact, slower)
 
 [orbit]
 sigma = 0.15            # arcsec per coordinate used for every observation in fits

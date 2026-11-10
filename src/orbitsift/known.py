@@ -23,23 +23,28 @@ def _sexa(x):
     return f"{sg}{int(d):02d}-{int(m):02d}-{s:04.1f}"
 
 
-def identify(ra, dec, mjd_utc, site="W84", half_width=0.05, max_dist=300.0, backend="jpl"):
+def identify(ra, dec, mjd_utc, site="W84", half_width=0.05, max_dist=300.0, backend="jpl", two_pass=False):
     """Known small bodies near (ra, dec) [deg] at a UTC MJD seen from an MPC site.
 
     half_width: half size of the search box [deg]; max_dist: keep objects within this many arcsec.
     Returns [(name, distance from centre ["], V)], nearest first. backend 'jpl': the two-body first pass
     of sb_ident (~1' accuracy for a TNO a decade from its orbit epoch; can take minutes per field);
-    'skybot': IMCCE SkyBoT cone search of radius half_width x sqrt(2) (seconds; same kind of answer)."""
+    'skybot': IMCCE SkyBoT cone search of radius half_width x sqrt(2) (seconds; same kind of answer).
+    two_pass (jpl): sb_ident's second pass, a numerical integration of every object beyond 5.5 AU to the epoch (exact to
+    ~0.1" where the first pass can be off by arcminutes; slower)."""
     if backend == "skybot":
         return _skybot(ra, dec, mjd_utc, site, half_width * 2 ** 0.5, max_dist)
     if backend != "jpl":
         raise ValueError(f"unknown identify backend {backend!r}")
     q = urllib.parse.urlencode({"mpc-code": site, "obs-time": f"{mjd_utc + 2400000.5:.5f}",
                                 "fov-ra-center": _sexa(ra / 15), "fov-dec-center": _sexa(dec),
-                                "fov-ra-hwidth": half_width, "fov-dec-hwidth": half_width})
+                                "fov-ra-hwidth": half_width, "fov-dec-hwidth": half_width,
+                                **({"two-pass": "true", "suppress-first-pass": "true", "mag-required": "false",
+                                    "sb-cdata": json.dumps({"AND": ["a|GT|5.5"]})} if two_pass else {})})
     r = json.loads(net.fetch(f"{SB_IDENT}?{q}", timeout=600))
-    f = r.get("fields_first", [])
-    rows = [dict(zip(f, x)) for x in r.get("data_first_pass", [])]
+    k = "second" if two_pass else "first"
+    f = r.get(f"fields_{k}", [])
+    rows = [dict(zip(f, x)) for x in r.get(f"data_{k}_pass", [])]
     key = 'Dist. from center Norm (")'
     out = [(x["Object name"].strip(), float(x[key]), x.get("Visual magnitude (V)")) for x in rows if float(x[key]) < max_dist]
     return sorted(out, key=lambda x: x[1])

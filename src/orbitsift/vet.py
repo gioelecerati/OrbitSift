@@ -216,7 +216,7 @@ def apply_vetters(doc, vetters):
 
 
 def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0.7, cr_fwhm_ratio=0.8,
-        cr_margins=CR_MARGINS, cr_min_flagged=2, trail_min=5, static_radius=1.0, kepler_rms_max=0.2, workers=2, ident_backend="jpl", vetters=None):
+        cr_margins=CR_MARGINS, cr_min_flagged=2, trail_min=5, static_radius=1.0, kepler_rms_max=0.2, workers=2, ident_backend="jpl", vetters=None, ident_two_pass=True):
     """Apply all vetoes to the links of a ``link`` output document (in place) and return it.
 
     Each link gets a ``vet`` dict with the test results, the veto flags and ``survives``; with
@@ -295,6 +295,6 @@ def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0
         if ident and l["vet"]["survives"]:
             k = len(l["det"]) // 2
             l["vet"]["known"] = known.identify(l["det"][k][0], l["det"][k][1], l["det"][k][2], site, half_width=0.5, max_dist=1800,
-                                                backend=ident_backend)
+                                                backend=ident_backend, two_pass=ident_two_pass)
     doc["vetted"] = dict(static=static, kepler=kepler, ident=ident, survivors=sum(l["vet"]["survives"] for l in doc["links"]))
     return doc

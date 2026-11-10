@@ -51,3 +51,9 @@ def test_cross_tile_block_adds_nights_of_2015_vu207(tmp_path, monkeypatch):
         assert cli.main(["link", "--tile", "37.44", "-27.78", "--blocks", str(n), "-o", f"b{n}.json"]) == 0
         links = json.load(open(f"b{n}.json"))["links"]
         assert max(l["nights"] for l in links if ids & set(l["ids"])) == want
+
+
+def test_sb_ident_second_pass_is_exact():
+    """The two-pass sb_ident (numerical integration, a > 5.5 AU) puts 2014 QX441 within 1" of its NSC DR2 detection."""
+    out = known.identify(18.5171, -7.58594, 58369.2137, "W84", half_width=0.1, max_dist=600, two_pass=True)
+    assert any("QX441" in name and d < 1.0 for name, d, _ in out)

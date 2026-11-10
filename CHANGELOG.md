@@ -19,6 +19,9 @@
 
 ### Added
 
+- `known.identify(..., two_pass=True)`: JPL sb_ident's second pass (numerical integration of every object beyond 5.5 AU),
+  used by `vet --ident` (`vet.ident_two_pass`, default true). 2014 QX441 comes out 0.08" from its NSC DR2 detection.
+
 - More archives for `extend`: SDSS frames (`sdss`), Subaru HSC through SMOKA (`smoka`: raw frames reduced here, overscan,
   bias, flat and a Gaia DR3 TAN-SIP solution per CCD; requests are written as mail bodies for the user to send, no
   password is ever handled), the ING archive (`ing`), and raw frames of older imagers (ESO VIMOS, WFI, EMMI; NOIRLab
