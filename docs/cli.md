@@ -152,7 +152,7 @@ Links (in `link`, `vet`, `run`): `index`, `nights`, `n` (detections), `dist_au`,
 | Command | `verdict` | Other `result` fields |
 |---|---|---|
 | `fetch` | `fetched` | `region`, `box`, `single_night_objects`, `detections`, `nights`, `exposures`, `nights_covering_centre`, `cache_dir` |
-| `link` | `linked`, `no_links` | `region`, `source`, `detections`, `nights`, `n_links`, `edge_links_dropped`, `links` |
+| `link` | `linked`, `no_links`, `not_searched` (a tile too dense to link: `--blocks`, `--near`) | `region`, `source`, `detections`, `nights`, `n_links`, `edge_links_dropped`, `links`; `not_searched` (`too_dense`) and `tiles_left_out` (dense neighbours of a block) when set |
 | `vet`, `run` | `candidates` (a link survives, not known), `known_only`, `no_survivors` | `region`, `n_links`, `survivors`, `vetted`, `complete`, `links` |
 | `fit` | `fitted`, `no_bound_orbit` | `trk`, `n_obs`, `arc_days`, `rms_arcsec`, `r_au`, `bound`, `short_arc`, `frame`, `center`, `t0_jd_tdb`, `elements_bary`, `elements_helio`, `sample_percentiles`; `backend`, `findorb` with `--backend findorb` |
 | `precover` | `consistent`, `not_consistent`, `no_candidates` | `trk`, `searched_exposures`, `expected_detections`, `tiles`, `tiles_searched`, `n_candidates`, `n_consistent`, `candidates` (first 50), `confirm_rules` |

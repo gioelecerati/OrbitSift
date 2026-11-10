@@ -172,14 +172,17 @@ def vlimit(ex):
 MAX_DENSITY = 30000      # detections per deg^2 after the cuts: denser tiles (Galactic plane, bulge) are not linked
 
 
-def block_orphans(centre, block, max_density=MAX_DENSITY):
+def block_orphans(centre, block, max_density=MAX_DENSITY, left_out=None):
     """Single-night rows of the tiles in ``block`` (from tiles.block), merged with each id once. A tile with more
-    than max_density detections per deg^2 (after the cuts) is left out; if it is the centre, nothing is returned."""
+    than max_density detections per deg^2 (after the cuts) is left out (its id appended to ``left_out``); if it is
+    the centre, nothing is returned."""
     from .tiles import area
     rows, seen = [], set()
     for t in block:
         rr = orphans(t["box"])
         if len(detections(rr)["ra"]) / area(t["box"]) > max_density:
+            if left_out is not None:
+                left_out.append(t["id"])
             if t["id"] == centre["id"]:
                 return []
             continue

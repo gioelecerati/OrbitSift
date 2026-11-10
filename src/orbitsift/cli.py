@@ -188,9 +188,13 @@ def _link_rows(doc):
 
 
 def _link_summary(doc, tag):
-    return dict(verdict="linked" if doc["links"] else "no_links", region=tag, source=doc.get("source", "nsc_dr2"),
-                detections=doc["n_detections"], nights=doc["nights"], n_links=len(doc["links"]),
-                edge_links_dropped=doc["edge_links_dropped"], links=_link_rows(doc))
+    s = dict(verdict="not_searched" if doc.get("not_searched") else "linked" if doc["links"] else "no_links", region=tag,
+             source=doc.get("source", "nsc_dr2"), detections=doc["n_detections"], nights=doc["nights"],
+             n_links=len(doc["links"]), edge_links_dropped=doc["edge_links_dropped"], links=_link_rows(doc))
+    for k in ("not_searched", "tiles_left_out"):
+        if doc.get(k):
+            s[k] = doc[k]
+    return s
 
 
 def _link_verdict(v):
@@ -260,6 +264,7 @@ def cmd_link(a, cfg, out=None):
         if v:
             p[k] = v
     blocks = getattr(a, "blocks", 1) or 1
+    left, dense = [], False                    # tiles of the block left out as too dense; the centre was one
     if getattr(a, "near", False):
         if blocks > 1 or getattr(a, "source", None):
             raise BadInput("--near takes neither --blocks nor --source")
@@ -267,11 +272,13 @@ def cmd_link(a, cfg, out=None):
     if blocks > 1:                           # cross-tile: the n x n neighbours' rows, links kept in the centre tile
         if not t or getattr(a, "source", None):
             raise BadInput("--blocks needs --tile and NSC DR2 (no --source)")
-        rows = catalog.block_orphans(t, tiles.block(t, blocks))
+        rows = catalog.block_orphans(t, tiles.block(t, blocks), left_out=left)
         n_rows, d = len(rows), catalog.detections(rows)
         p["rms_max"] = BLOCK_RMS_MAX
-        if len(d["ra"]) > BLOCK_MAX_DETECTIONS:
-            print(f"{tag}: {len(d['ra'])} detections in the {blocks}x{blocks} block > {BLOCK_MAX_DETECTIONS}: skipped")
+        dense = len(d["ra"]) > BLOCK_MAX_DETECTIONS or t["id"] in left
+        if dense:
+            print(f"{tag}: too dense ({len(d['ra'])} detections in the {blocks}x{blocks} block, max {BLOCK_MAX_DETECTIONS}, "
+                  f"or > {catalog.MAX_DENSITY}/deg2 in the tile): not searched")
             d = {k: v[:0] for k, v in d.items()}
     else:
         n_rows, d = _detections(a, box)
@@ -293,6 +300,9 @@ def cmd_link(a, cfg, out=None):
                edge_links_dropped=edge, links=links)
     if blocks > 1:
         doc["blocks"] = blocks
+        doc["tiles_left_out"] = left
+        if dense:
+            doc["not_searched"] = "too_dense"
     if getattr(a, "source", None):
         doc["source"] = a.source
     print(f"{tag}: {len(d['ra'])} detections, {doc['nights']} nights -> {len(links)} links "
@@ -323,7 +333,8 @@ def _link_near(a, cfg, box, t, tag, out):
     falls (neighbouring cores can report the same object: merge on shared detections)."""
     from .link import link_detections
     core, data, ts = _near_core(box, t)
-    rows = catalog.block_orphans(tiles.tile((core[0] + core[1]) / 2, (core[2] + core[3]) / 2), ts)
+    centre, left = tiles.tile((core[0] + core[1]) / 2, (core[2] + core[3]) / 2), []
+    rows = catalog.block_orphans(centre, ts, left_out=left)
     d = catalog.detections(rows, veto="lsnd")
     ra0, dec0 = (core[0] + core[1]) / 2, (core[2] + core[3]) / 2
     amask = ((d["ra"] - core[0]) % 360 < core[1] - core[0]) & (d["dec"] >= core[2]) & (d["dec"] < core[3])
@@ -336,7 +347,9 @@ def _link_near(a, cfg, box, t, tag, out):
     p = dict(near=True, dist_min=8.0, dist_max=35.0, passes=[list(x) for x in NEAR_PASSES], margin=NEAR_MARGIN, **NEAR_KW)
     doc = dict(orbitsift=__version__, tile=t, box=core, data_box=data, site=cfg["site"], params=p, n_orphans=len(rows),
                n_detections=len(d["ra"]), nights=int(len(np.unique(d["night"]))), seconds=round(time.time() - t0, 1),
-               edge_links_dropped=0, links=keep)
+               edge_links_dropped=0, links=keep, tiles_left_out=left)
+    if centre["id"] in left:
+        doc["not_searched"] = "too_dense"
     print(f"{tag} (near, core + {NEAR_MARGIN} deg): {len(d['ra'])} detections, {doc['nights']} nights -> {len(keep)} links "
           f"(>= 5 nights: {sum(l['nights'] >= 5 for l in keep)}) in {doc['seconds']} s")
     doc["summary"] = _link_summary(doc, tag)

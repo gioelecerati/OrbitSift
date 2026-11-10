@@ -217,3 +217,16 @@ def test_link_across_ra_zero_is_kept_and_vetted():
     ex = dict(mjd=mjd, ra=np.zeros(7), dec=np.full(7, dec0))
     r = vet.miss_test(l, (d["ra"], d["dec"], d["mjd"]), ex, np.full(7, 24.0), {})
     assert r["exp_nights"] == 7 and r["found_nights"] == 7
+
+
+def test_dense_block_is_not_searched(monkeypatch, tmp_path, capsys):
+    """A centre tile too dense to link is written as not_searched, not as a field with no links."""
+    import json
+    from orbitsift import catalog, cli
+    row = lambda i: dict(id=i, ra="0", dec="0", mjd="57000", fwhm="1.5", flags="0", gaia="", ls="", gmag="22", rmag="",
+                         imag="", zmag="", ymag="", vrmag="")
+    monkeypatch.setattr(catalog, "orphans", lambda box: [row(f"d{k}") for k in range(80000)])
+    monkeypatch.chdir(tmp_path)
+    code = cli.main(["link", "--tile", "18.5", "-7.5", "--blocks", "3", "--json"])
+    r = json.loads(capsys.readouterr().out)["result"]
+    assert r["verdict"] == "not_searched" and r["not_searched"] == "too_dense" and "018-08" in r["tiles_left_out"] and code == 1
