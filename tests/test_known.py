@@ -31,7 +31,7 @@ def test_jpl_one_request_at_a_time(monkeypatch):
 
     class R:
         def __init__(self, *a, **k):
-            pass
+            self.body, self.headers = [b"{}"], {}
 
         def __enter__(self):
             with lock:
@@ -44,8 +44,8 @@ def test_jpl_one_request_at_a_time(monkeypatch):
             with lock:
                 busy[0] -= 1
 
-        def read(self):
-            return b"{}"
+        def read(self, n=-1):
+            return self.body.pop() if self.body else b""
     monkeypatch.setattr(net.urllib.request, "urlopen", R)
     ts = [threading.Thread(target=net.fetch, args=(f"{known.SB_IDENT}?k={k}",)) for k in range(4)]
     [t.start() for t in ts]

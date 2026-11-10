@@ -282,7 +282,7 @@ Found: 136199 Eris (2003 UB313) (96 AU), (2014 UZ224) (93 AU), 225088 Gonggong (
 
 One-line: from a 27-day NSC DR2 arc of the Centaur (2015 BH518) (4 nights), `extend` added 7 points on 7 new nights (0 false) from DECam 6, OmegaCAM 1; the arc grew to 1217 days and abs(Δa)/a against JPL went from 2.0% to 0.01%.
 
-Start: its NSC DR2 detections between MJD 57810 and 57841 (truth.json). Run (`--extend`, 2026-10-31): names=['cadc', 'noirlab', 'eso', 'listing'], samples=20000, ssois_clones=12, max_exposures=8, per_night=2, max_iter=3, dates 2009-01-01 to 2026-10-01; the offline run replays it from the fixtures (SSOIS answers, archive selections, RICE-compressed cutouts, Gaia and Legacy Survey stars). False = a point more than 1" from JPL Horizons. Points rejected by the rules: 3 (3 of them within 1" of JPL, i.e. real but below the cuts); exposures only listed (login archives): 51; frames measured: 16.
+Start: its NSC DR2 detections between MJD 57810 and 57841 (truth.json). Run (`--extend`, 2026-10-31): names=['cadc', 'noirlab', 'eso', 'listing'], samples=20000, ssois_clones=12, max_exposures=8, per_night=2, max_iter=3, dates 2009-01-01 to 2026-10-01; the offline run replays it from the fixtures (SSOIS answers, archive selections, RICE-compressed cutouts, Gaia and Legacy Survey stars). False = a point more than 1" from JPL Horizons. Points rejected by the rules: 3 (3 of them within 1" of JPL, i.e. real but below the cuts); exposures only listed (no cutout service): 3; frames measured: 16.
 
 |  | a (AU) | JPL a (AU) | abs(Δa)/a | e / JPL | i (°) / JPL | arc (d) | rms (") |
 |---|---|---|---|---|---|---|---|
