@@ -1056,12 +1056,14 @@ def build_parser():
             description="Extend a short arc with archival images: orbit clones -> CADC SSOIS 'orbel' search (only the clones' "
             "elements are sent) -> CCD cutouts from the archives -> shift-and-stack along the clones against 96 control tracks -> "
             "PSF fit per exposure and static test -> refit; repeated while the smaller cloud reaches new nights. Archives: cadc "
-            "(CFHT MegaCam), noirlab (DECam), eso (VST raw), ps1 (Pan-STARRS1 warps, V <= 23.5), listing (Subaru/SMOKA, Gemini, "
-            "INT: listed with instructions, never downloaded). Confirmed = >= 2 new nights, refit rms <= 0.12\", consistent "
+            "(CFHT MegaCam), noirlab (DECam; older Mosaic and 90Prime raw), eso (VST raw; VIMOS, WFI, EMMI raw), ps1 (Pan-STARRS1 "
+            "warps, V <= 23.5), sdss (SDSS frames), ing (INT WFC), smoka (Subaru HSC: request mail bodies written for you, frames "
+            "used once downloaded; an account is needed), listing (Gemini: listed with instructions, never downloaded). Confirmed = >= 2 new nights, refit rms <= 0.12\", consistent "
             "magnitudes, every point found again by a second forced pass at the final orbit; do the known-object check yourself.")
     obs_opts(p, 20000)
-    p.add_argument("--archives", default=",".join(("cadc", "noirlab", "eso", "ps1", "listing")),
-                   help="comma-separated archives (default: all: cadc,noirlab,eso,ps1,listing)")
+    from .archives import NAMES as archive_names
+    p.add_argument("--archives", default=",".join(archive_names),
+                   help=f"comma-separated archives (default: all: {','.join(archive_names)})")
     p.add_argument("--start", default="2003-01-01", help="first date searched (default 2003-01-01)")
     p.add_argument("--end", help="last date searched (default today)")
     p.add_argument("--ssois-clones", type=int, default=24, help="orbit clones sent to SSOIS per iteration (default 24)")
