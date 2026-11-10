@@ -34,6 +34,10 @@
 
 ### Added
 
+- `orbitsift itf` (`orbitsift.itf`): the MPC Isolated Tracklet File as one more archive (a file the user downloads):
+  tracklets inside the orbit-clone cloud that move like the nearest clone and fit jointly with the arc, with shifted-ITF
+  controls. Synthetic test: a tracklet made from the orbit of 2014 QX441 is found, a decoy is not, controls find nothing.
+
 - `orbitsift unused` (`orbitsift.unused`): the unused-exposure test of the survey, fixed-centroid forced S/N on NSC-era
   DECam exposures that no input position comes from, against 32 control tracks; rules as fixed on 30 designated TNOs
   (pass: N >= 3, f_det >= 0.5, stack S/N >= 5). Offline tests cover the rules and the eligibility; a live reproduction

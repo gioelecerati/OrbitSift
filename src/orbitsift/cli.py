@@ -608,6 +608,22 @@ def cmd_classify(a, cfg):
     return summary
 
 
+def cmd_itf(a, cfg):
+    from . import itf
+    trk, obs = _obs(a.obs, a.trk)
+    if not Path(a.itf).exists():
+        raise BadInput(f"{a.itf}: no such file (download https://www.minorplanetcenter.net/iau/ITF/itf.txt.gz)")
+    Z = itf.load(a.itf, exclude=tuple(x.strip() for x in (a.exclude or "").split(",") if x.strip()))
+    r = itf.search(_arc(obs, cfg), Z, a.samples)
+    print(f"{trk}: {len(Z['t'])} ITF tracklets, {r['searched']} at times when the cloud is < {itf.CAP:.0f}\", {r['in_cloud']} inside it; "
+          f"{len(r['hits'])} fit with the arc (controls on the shifted ITF: {r['controls']})")
+    for h in r["hits"]:
+        print(f"  {h['trk']} {h['stn']} MJD {h['mjd']:.4f} n {h['n']} rms {h['rms']:.3f}\" max {h['res_max']:.2f}\" cloud {h['ext']:.0f}\"")
+    summary = dict(verdict="tracklets_to_verify" if r["hits"] else "none_found", trk=trk, **r)
+    _dump(dict(trk=trk, summary=summary), a.out, a)
+    return summary
+
+
 def cmd_unused(a, cfg):
     from . import archives, orbit, unused
     trk, obs = _obs(a.obs, a.trk)
@@ -927,6 +943,10 @@ def dry_libration(a, cfg):
     return _plan([], f"N-body integration of {n} particles for {a.kyr:g} kyr, no network", (0.5 * s, 3 * s))
 
 
+def dry_itf(a, cfg):
+    return _plan([], "parse the ITF once (minutes), then the clone cloud against every tracklet; no network", (10, 600))
+
+
 def dry_unused(a, cfg):
     return _plan([dict(service="datalab_tap", what="DECam exposure tables along the track (cached per tile)", cached=False, mb=0.2, s=(5, 60)),
                   dict(service="noirlab_archive", what=f"up to {a.max_exposures} CCDs, cut and kept small", cached=False,
@@ -964,7 +984,7 @@ def dry_export(a, cfg):
 
 
 DRY = {"fetch": dry_fetch, "link": dry_link, "vet": dry_vet, "run": dry_run, "fit": dry_fit, "precover": dry_precover,
-       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "extract": dry_extract, "identify": dry_identify, "unused": dry_unused, "export-ades": dry_export}
+       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "extract": dry_extract, "identify": dry_identify, "unused": dry_unused, "itf": dry_itf, "export-ades": dry_export}
 
 
 # ---- inputs key: an output whose stored key matches is up to date and is not recomputed ----
@@ -994,6 +1014,8 @@ def _out(a):
         return str(Path(a.outdir) / f"{tiles.tile(*a.tile)['id']}_vet.json")
     if c in ("fit", "precover", "forced", "extend"):
         return a.output or f"{_obs(a.obs, a.trk)[0]}_{dict(fit='orbit', precover='precovery', forced='forced', extend='extend')[c]}.json"
+    if c == "itf":
+        return a.output or f"{_obs(a.obs, a.trk)[0]}_itf.json"
     if c == "unused":
         return a.output or f"{_obs(a.obs, a.trk)[0]}_unused.json"
     if c == "identify":
@@ -1158,6 +1180,15 @@ def build_parser():
     fitter(p, "--fit-backend")
     p.add_argument("-o", "--output", help="output JSON")
     p.set_defaults(fn=cmd_libration)
+
+    p = add("itf", help="the object's own unlinked tracklets in the MPC Isolated Tracklet File (a file you download)")
+    p.add_argument("obs", help="ADES PSV file")
+    p.add_argument("--itf", required=True, help="path of itf.txt.gz (MPC; about 1 GB; parsed once into an .npz next to it)")
+    p.add_argument("--trk", help="track id if the file holds several")
+    p.add_argument("--exclude", help="comma-separated ITF trkSubs to ignore (your own submissions are not independent)")
+    p.add_argument("--samples", type=int, default=2000, help="orbit clones (default 2000)")
+    p.add_argument("-o", "--output", help="output JSON (default <trk>_itf.json)")
+    p.set_defaults(fn=cmd_itf)
 
     p = add("unused", help="the unused-exposure test: forced S/N at the predicted position on DECam exposures no fit used")
     p.add_argument("obs", help="ADES PSV file (every position you have: exposures they come from are excluded)")
