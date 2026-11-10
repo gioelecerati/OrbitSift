@@ -154,6 +154,45 @@ def static_test(link, static_radius=1.0):
     return out
 
 
+NEAR_KEP_RMS, NEAR_R_MIN = 0.3, 8.0       # near mode: exact two-body fit within 0.3" at >= 8 AU (main belt, Hildas out)
+
+
+def near_rms_max(V):
+    """Two-body rms allowed for a near-mode survivor of median magnitude V: NSC single-epoch astrometry is
+    ~0.03-0.05" at V < 21 and ~0.1-0.15" at V 23."""
+    return 0.2 if V <= 22.5 else 0.25
+
+
+def near_rules(links, site="W84"):
+    """Near-mode survivors among links that passed the local vetoes: >= 5 nights; two-body rms <= near_rms_max(V) or
+    heliocentric e > 1.1; a physical orbit (e <= 1.1, or a bound fit within near_rms_max(V): one-season arcs leave e
+    free and real TNOs drift hyperbolic); and not in a cluster: a link sharing >= 4 nights with >= 2 other such
+    links within 3 deg is dropped with them unless its orbit is TNO-like (chance links in dense fields come in
+    bunches on one set of nights). Sets l["vet"]["near"] = list of failed rules (empty: survives)."""
+    S = []
+    for l in links:
+        v, k = l["vet"], l["vet"].get("kep") or {}
+        why = [] if l["nights"] >= 5 else ["nights"]
+        if not k.get("rms", np.inf) <= near_rms_max(l["V"]) and not k.get("e", 9) > 1.1:
+            why.append("rms")
+        if k.get("e", 9) > 1.1:
+            t = v["times"]
+            arc = orbit.Arc([x[0] for x in t], [d[0] for d in l["det"]], [d[1] for d in l["det"]], 0.2, site)
+            if not orbit.kepler_test(arc, near_rms_max(l["V"]), r_guess=l["dist_au"])["passed"]:
+                why.append("unbound")
+        v["near"] = why
+        if not why:
+            S.append(l)
+    U = np.array([unit(l["ra"], l["dec"]) for l in S]).reshape(-1, 3)
+    N = [{int(np.floor(d[2] - 0.5)) for d in l["det"]} for l in S]
+    for q, l in enumerate(S):
+        mates = sum(1 for j in np.flatnonzero(U @ U[q] > np.cos(np.radians(3))) if j != q and len(N[j] & N[q]) >= 4)
+        k = l["vet"]["kep"]
+        tno_like = k["rms"] <= 0.1 and k["e"] < 0.35 and k["i"] < 35 and 25 < k["a"] < 80
+        if mates >= 2 and not tno_like:
+            l["vet"]["near"] = ["cluster"]
+
+
 def apply_vetters(doc, vetters):
     """Run plugin vetters ({name: object with check(link, ctx)}, see ``plugins.Vetter``) on every link of a
     vetted document. They can only add: each result goes to ``vet.plugins[name]``; a result with a true
@@ -186,8 +225,12 @@ def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0
     ones (``apply_vetters``)."""
     box = doc["box"]
     dr = (doc["params"]["dist_min"], doc["params"]["dist_max"])
-    nb = doc.get("blocks", 1)
-    if nb > 1:                                   # cross-tile link: the same merged rows, exposures around the whole block
+    nb, near = doc.get("blocks", 1), doc["params"].get("near")
+    if near:                                     # near mode: the same rows as the linker (core + margin)
+        rows = catalog.block_orphans(tiles.tile((box[0] + box[1]) / 2, (box[2] + box[3]) / 2), tiles.tiles_in(*doc["data_box"]))
+        ex = catalog.exposures(box, margin=1.6 + doc["params"]["margin"])
+        kepler = False                           # near_rules replace the bound two-body test
+    elif nb > 1:                                   # cross-tile link: the same merged rows, exposures around the whole block
         rows = catalog.block_orphans(doc["tile"], tiles.block(doc["tile"], nb))
         ex = catalog.exposures(box, margin=1.6 + nb // 2)
     else:
@@ -209,8 +252,22 @@ def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0
         v["veto_crtrail"] = len({int(np.floor(d[2] - 0.5)) for d, b in zip(l["det"], bad) if not b}) < 4
         # one unconfirmed night is tolerated for a tight fit
         v["veto_intra"] = bool(mi["intra_conf"] == 0 and (mi["intra_nights"] >= 2 or (mi["intra_nights"] == 1 and l["rms"] >= 0.15)))
-        v["pass_local"] = not (v["veto_miss"] or v["veto_crtrail"] or v["veto_intra"])
         v["times"] = mid_times(l["det"], ex)
+        if near:
+            arc = orbit.Arc([x[0] for x in v["times"]], [d[0] for d in l["det"]], [d[1] for d in l["det"]], 0.2, site)
+            try:
+                o = orbit.free_fit(arc, l["dist_au"])
+                el = orbit.helio_elements(o.x0, o.v0, o.t0)
+                v["kep"] = dict(rms=o.rms, r=o.r, a=el["a"], e=el["e"], i=el["i"])
+            except Exception as e:                 # no fit: vetoed below
+                v["kep"] = dict(error=f"{type(e).__name__}: {e}")
+            v["veto_kep"] = not (v["kep"].get("rms", np.inf) <= NEAR_KEP_RMS and v["kep"].get("r", 0) >= NEAR_R_MIN)
+        v["pass_local"] = not (v["veto_miss"] or v["veto_crtrail"] or v["veto_intra"] or v.get("veto_kep"))
+    if near:
+        near_rules([l for l in doc["links"] if l["vet"]["pass_local"]], site)
+        for l in doc["links"]:
+            l["vet"]["veto_near"] = bool(l["vet"].get("near"))
+            l["vet"]["pass_local"] &= not l["vet"]["veto_near"]
     todo = [l for l in doc["links"] if l["vet"]["pass_local"]]
     if static:
         with ThreadPoolExecutor(workers) as P:
@@ -218,11 +275,16 @@ def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0
                 l["vet"]["static"] = st
                 l["vet"]["veto_static"] = None if st is None else sum(st) >= 2
         todo = [l for l in todo if l["vet"]["veto_static"] is False]
+    far = doc["params"].get("mode") == "far"           # far mode: >= 5 nights and a bound fit within 0.3"
     for l in todo:
+        if far and l["nights"] < 5:
+            l["vet"]["veto_nights"] = True
+            l["vet"]["survives"] = False
+            continue
         if kepler:
             t = l["vet"]["times"]
             arc = orbit.Arc([x[0] for x in t], [d[0] for d in l["det"]], [d[1] for d in l["det"]], 0.15, site)
-            k = l["vet"]["kepler"] = orbit.kepler_test(arc, kepler_rms_max, r_guess=l["dist_au"])
+            k = l["vet"]["kepler"] = orbit.kepler_test(arc, 0.3 if far else kepler_rms_max, r_guess=l["dist_au"])
             l["vet"]["veto_kepler"] = not k["passed"]
         l["vet"]["survives"] = not l["vet"].get("veto_kepler", False)
     for l in doc["links"]:

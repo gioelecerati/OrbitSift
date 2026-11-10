@@ -19,6 +19,14 @@
 
 ### Added
 
+- `link --mode mid|far` presets (15-30 AU with seeds within 20 days; 80-1500 AU within 120 days, and `vet` keeps only
+  links of >= 5 nights with a bound fit within 0.3"). 6 of 6 synthetic movers at 80-1500 AU are linked on all nights.
+
+- Near mode: `link --near` / `run --near` (8-35 AU, any direction of motion) and the matching `vet` rules
+  (`vet.near_rules`, `orbit.free_fit`, `catalog.detections(veto="lsnd")`); `link.link` gains `vfac`, `curvature`,
+  `amask`, `ext_days` (defaults unchanged). The linker gives the same links as the survey's near linker on synthetic
+  fields; 8 of 8 synthetic movers at 8-35 AU in random directions are linked on all their nights.
+
 - Cross-tile linking: `link --blocks 3` / `run --blocks 3` links the merged single-night objects of the 3x3 tiles
   around `--tile` and keeps the links centred in it (`tiles.block`, `catalog.block_orphans`); `vet` reads the same
   rows. 2015 VU207 (L4 Neptune Trojan): 7 nights in its tile, 9 with the block, all within 0.11" of JPL.

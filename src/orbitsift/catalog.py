@@ -198,8 +198,11 @@ def clean(rows, fwhm_range=(0.7, 3.0), max_flags=4):
 
 def detections(rows, veto=True):
     """Orphan rows -> dict of arrays ra, dec, mjd, V (brightest band converted to V), night, id, after
-    ``clean`` and (veto=True) dropping objects with a Gaia or Legacy Survey counterpart (static sources)."""
-    keep = [r for r in clean(rows) if not veto or not (r["gaia"] or r["ls"])]
+    ``clean`` and (veto=True) dropping objects with a Gaia or Legacy Survey counterpart (static sources).
+    veto="lsnd": a Legacy Survey counterpart counts only for objects measured once (ndet = 1): at a multi-exposure
+    single-night object it is often the mover itself in the LS coadd (6 of 19 NSC detections of C/2014 UN271)."""
+    static = (lambda r: r["gaia"] or (r["ls"] and float(r["ndet"] or 0) <= 1)) if veto == "lsnd" else (lambda r: r["gaia"] or r["ls"])
+    keep = [r for r in clean(rows) if not veto or not static(r)]
     cols = list(MAG_COLUMNS.values())
     m = np.array([[float(r[k]) if r[k] and float(r[k]) < 50 else np.nan for k in cols] for r in keep]).reshape(-1, len(cols))
     off = np.array([VCOL[b] for b in MAG_COLUMNS])

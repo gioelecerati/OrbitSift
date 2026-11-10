@@ -554,6 +554,22 @@ def state_from_elements(a, e, i, node, peri, M, t0, helio=True, frame=EQUATORIAL
     return s if (frame, center) == (EQUATORIAL, BARYCENTRIC) else convert(s, t0, frame, center)
 
 
+def free_fit(arc, r_guess, vr_guess=0.0):
+    """Exact barycentric two-body fit, bound or not, started near a known distance: the best of the (r, vr) nodes at
+    r_guess x (0.94 ... 1.06) and vr in {0, vr_guess}, then a free 6-parameter fit. Two least-squares problems instead of
+    ``fit``'s grid: for links whose distance the linker already knows (near mode). -> Orbit or None."""
+    nodes, q = [], None
+    for r in r_guess * np.array([0.94, 0.97, 1.0, 1.03, 1.06]):
+        for vr in sorted({0.0, float(vr_guess)}):
+            n = arc.fit_node(r, vr, q)
+            q = n.q
+            nodes.append(n)
+    best = min(nodes, key=lambda n: n.chi2)
+    p0 = arc.to_p6(*arc.state(best.q, best.r, best.vr))
+    p, chi2 = arc.fit6(p0)
+    return _orbit(arc, p if chi2 <= best.chi2 else p0)
+
+
 def kepler_test(arc, kepler_rms_max=0.2, r_guess=None, **fit_kw):
     """Does a bound barycentric orbit fit these detections to within ``kepler_rms_max`` arcsec rms?
     Linking assumes a simplified motion model; this rejects chance alignments that it lets through.

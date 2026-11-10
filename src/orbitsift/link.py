@@ -187,7 +187,7 @@ def _maybe_near(grid, Q, cell):
 
 
 def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin=4, rms_max=None, mag=None,
-         dmag=1.0, dtmax=40.0, rcap=600.0, gate=None):
+         dmag=1.0, dtmax=40.0, rcap=600.0, gate=None, vfac=1.0, curvature=False, amask=None, ext_days=None):
     """All sets of detections on >= nmin distinct nights that fit one bound orbit at 1/gamma in [1/gmax, 1/gmin].
 
     theta, t (days from the frame epoch), night (int), E: from to_plane. sig: astrometric sigma [arcsec].
@@ -201,15 +201,26 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
     gate * sqrt((rms_max / sig)^2 (n + 1) + 12) * sig * sqrt(1 + lambda_max(J H J^T)) (H: the set's fit covariance
     / sig^2 with the priors, n: set size) are not fitted. The linearised refit could not bring them under
     rms_max, so the links are the same (gate 3 and 4: identical on the dense test tiles; 2 was not).
+    Near mode (8-35 AU, any direction of motion; defaults keep the TNO behaviour):
+    vfac: speed bound in units of the escape speed (1.1 admits near-parabolic comets).
+    curvature: seed tolerance from the Earth's real deviation from a straight line over dtmax (GM dtmax^2 / 8, x1.5,
+    + 0.002 AU) instead of a fixed 2 AU, and the pair radius grows by the u-plane offset a gamma mismatch adds between
+    the two nights; this allows dgam ~ 2e-3 at 8-35 AU with a tolerance of ~8" instead of 42".
+    amask (bool per detection): only these start a seed pair (the core of a region; the margin supplies later nights).
+    ext_days: extend only to nights within this many days of the seed's mean epoch (the motion model is not meant
+    for multi-season arcs at 8-14 AU).
     Returns [(sorted detection indices, p, rms ["])], longest first, no two sharing >= 2 detections."""
     rms_max = rms_max or 2.5 * sig
     nseed = 3 if dtmax else nmin
     nights = np.unique(night)
     by = {n: np.flatnonzero(night == n) for n in nights}
+    byA = by if amask is None else {n: v[np.asarray(amask)[v]] for n, v in by.items()}
     tn = {n: t[by[n]].mean() for n in nights}
+    En = {n: E[by[n]].mean(0) for n in nights}
     ttree = {n: cKDTree(theta[by[n]]) for n in nights}
     w = E[:, :2] - theta * E[:, 2:]                     # u = theta + gamma * w   (exact)
-    tol = 4 * sig * AS + dgam / 2 * 2.0                 # seed tolerance: astrometry + gamma grid mismatch (|dE| <= 2 AU)
+    dev = 1.5 * GM_SUN * dtmax ** 2 / 8 + 0.002 if curvature else 2.0     # AU: the observer's deviation from a line
+    tol = 4 * sig * AS + dgam / 2 * dev                 # seed tolerance: astrometry + gamma grid mismatch
     cell = tol * 1.001
     gsig = (gmax - gmin) / 2
 
@@ -269,7 +280,8 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
         ss = set(ss)
         have = set(night[list(ss)])
         tc = t[list(ss)].mean()
-        todo = sorted((n for n in nights if n not in have), key=lambda n: abs(tn[n] - tc))
+        todo = sorted((n for n in nights if n not in have and (ext_days is None or abs(tn[n] - tc) <= ext_days)),
+                      key=lambda n: abs(tn[n] - tc))
         # ponytail: budget 40 first (most seeds are chance: nothing accepted), 1 after an acceptance (real
         # movers accept night after night), x4 after a stack with none; tuned on dense survey tiles, not per tile
         cands, pos, off, budget = {}, 0, 0, 40
@@ -327,13 +339,17 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
         """Detection pairs (i of night A, j of night B) within r of each other in u, mag-consistent: one block in the
         kd-tree's own order or, when the expected count exceeds _PAIRCHUNK, blocks of A's detections (the same pairs
         in another order, same links; memory stays bounded on dense tiles)."""
-        nA = len(by[A])
+        iA = byA[A]
+        nA = len(iA)
+        if not nA:
+            return
         k = 1 + int(4 * nA * len(by[B]) * min(1.0, np.pi * r * r / area) / _PAIRCHUNK)
         for blk in [None] if k == 1 else np.array_split(np.arange(nA), k):
-            pr = trees[B].sparse_distance_matrix(trees[A] if blk is None else cKDTree(u[by[A][blk]]), r, output_type="ndarray")
+            tA = (trees[A] if amask is None else cKDTree(u[iA])) if blk is None else cKDTree(u[iA[blk]])
+            pr = trees[B].sparse_distance_matrix(tA, r, output_type="ndarray")
             if not len(pr):
                 continue
-            j, i = by[B][pr["i"]], by[A][pr["j"] if blk is None else blk[pr["j"]]]
+            j, i = by[B][pr["i"]], iA[pr["j"] if blk is None else blk[pr["j"]]]
             del pr
             if mag is not None:
                 keep = np.abs(mag[i] - mag[j]) < dmag
@@ -353,13 +369,14 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
         trees = {n: cKDTree(u[by[n]]) for n in nights}
         grids = {}
         gh = min(g + dgam / 2, gmax)
-        vmax = gh * np.sqrt(2 * GM_SUN * gh)            # escape speed / distance [rad/day]
+        vmax = vfac * gh * np.sqrt(2 * GM_SUN * gh)     # vfac x escape speed / distance [rad/day]
         for ia, A in enumerate(nights):
             for B in nights[ia + nseed - 1:]:
                 if dtmax and tn[B] - tn[A] > dtmax:
                     break
                 mids = [C for C in nights if A < C < B]
-                for i, j in pairs(A, B, vmax * (tn[B] - tn[A]) + 2 * tol, u):
+                r = vmax * (tn[B] - tn[A]) + 2 * tol + (dgam / 2 * 1.1 * np.linalg.norm(En[B] - En[A]) if curvature else 0.0)
+                for i, j in pairs(A, B, r, u):
                     exact = nat is not None
                     if exact:                                   # same hits; near-tol distances go to the kd-tree
                         npass, S, Kk, amb = nat.seed_hits(theta, w, u, t, mag, i, j, [(tn[C], by[C]) for C in mids], tol, cell,

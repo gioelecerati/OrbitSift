@@ -109,3 +109,56 @@ def test_block_tiles_and_merged_rows(monkeypatch):
     assert sorted(r["id"] for r in catalog.block_orphans(t, b)) == sorted(["shared"] + [x["id"] for x in b[1:]])
     rows[t["id"]] = rows[b[0]["id"]]
     assert catalog.block_orphans(t, b) == []                                              # a crowded centre: nothing
+
+
+def test_near_mode_finds_8_to_35_au_movers_in_any_direction():
+    """The near options (two passes, Earth-curvature seed tolerance, 1.1 x escape speed, core seed mask) link
+    synthetic 8-35 AU movers moving in random directions, each on all of its nights and with nothing else."""
+    rng = np.random.default_rng(5)
+    mjd_n = 57000 + np.array([0, 1, 3, 8, 15, 22, 30, 38.0])
+    movers = link.synthetic_movers(rng, 4, RA0, DEC0, mjd_n, dist=(8, 14))[2] + link.synthetic_movers(rng, 4, RA0, DEC0, mjd_n, dist=(14, 35))[2]
+    th, mjd, lab = [], [], []
+    for k, m in enumerate(mjd_n):
+        th += [rng.uniform(-0.03, 0.03, (300, 2)), np.array([mv[1][k] + rng.normal(0, 0.1 * link.AS, 2) for mv in movers])]
+        mjd += [m] * (300 + len(movers))
+        lab += [-1] * 300 + list(range(len(movers)))
+    ra, dec = link.from_plane(np.vstack(th), RA0, DEC0)
+    mjd, lab = np.array(mjd), np.array(lab)
+    theta, E = link.to_plane(ra, dec, mjd, RA0, DEC0)
+    night, t = np.floor(mjd - 0.5).astype(int), mjd - mjd.mean()
+    found = {}
+    for gmin, gmax, dtmax in ((1 / 14, 1 / 8, 20.0), (1 / 35, 1 / 14, 40.0)):
+        for s, p, rms in link.link(theta, t, night, E, gmin=gmin, gmax=gmax, dtmax=dtmax, dgam=2e-3, rcap=900.0, vfac=1.1,
+                                   curvature=True, amask=np.ones(len(t), bool), ext_days=3 * dtmax, mag=np.full(len(t), 22.0)):
+            m = set(lab[list(s)])
+            if len(m) == 1 and -1 not in m:
+                k = m.pop()
+                found[k] = max(found.get(k, 0), len(s))
+    assert found == {k: len(mjd_n) for k in range(len(movers))}
+
+
+def test_far_mode_links_slow_movers():
+    """Preset far (80-1500 AU, seeds within 120 days): synthetic movers at 80-1500 AU on 6 nights over ~110 days are
+    linked on all their nights, at the right distance to within 20%."""
+    from orbitsift.cli import MODES
+    m = MODES["far"]
+    rng = np.random.default_rng(2)
+    mjd_n = 57000 + np.array([0, 2, 30, 31, 70, 110.0])
+    _, _, movers = link.synthetic_movers(rng, 6, RA0, DEC0, mjd_n, dist=(m["dist_min"], m["dist_max"]))
+    th, mjd, lab = [], [], []
+    for k, mj in enumerate(mjd_n):
+        th += [rng.uniform(-0.009, 0.009, (400, 2)), np.array([mv[1][k] + rng.normal(0, 0.1 * link.AS, 2) for mv in movers])]
+        mjd += [mj] * (400 + len(movers))
+        lab += [-1] * 400 + list(range(len(movers)))
+    ra, dec = link.from_plane(np.vstack(th), RA0, DEC0)
+    d = dict(ra=ra, dec=dec, mjd=np.array(mjd), V=np.full(len(mjd), 22.0), night=np.floor(np.array(mjd) - 0.5).astype(int),
+             id=np.array([str(k) for k in range(len(mjd))]))
+    lab = np.array(lab)
+    L = link.link_detections(d, RA0, DEC0, dist_min=m["dist_min"], dist_max=m["dist_max"], dtmax=m["dtmax"])
+    got = {}
+    for l in L:
+        s = set(lab[[int(i) for i in l["ids"]]])
+        if len(s) == 1 and -1 not in s:
+            got[s.pop()] = (l["nights"], l["dist_au"])
+    assert sorted(got) == list(range(len(movers)))
+    assert all(n == len(mjd_n) and abs(r * movers[k][0][4] - 1) < 0.2 for k, (n, r) in got.items())

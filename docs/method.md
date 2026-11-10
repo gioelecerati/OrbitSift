@@ -45,6 +45,18 @@ the quantity u = theta + gamma (E_xy - theta E_z) moves on a straight line. So:
 6. Links with >= `nmin` = 4 nights are kept, longest and tightest first, dropping any that shares two
    detections with a kept one. A link belongs to the tile whose cell holds its mean position.
 
+**Near mode** (`link --near`, `run --near`; 8-35 AU: Centaurs, Uranus Trojans, retrograde and near-parabolic
+orbits). Two passes: 8-14 AU with seed nights within 20 days and 14-35 AU within 40 days (the linking model is good
+to < 0.05" there), gamma step 2e-3, speeds up to 1.1 x escape and no constraint on the direction of motion. The seed
+tolerance uses the Earth's real deviation from a straight line over the seed window instead of a fixed 2 AU (~8"
+instead of 42"), and the pair radius adds the u-plane offset of a gamma mismatch. Seeds start only from detections
+in the core (the tile's cell or the `--box`); the data extend 2.5 degrees around it and supply the later nights;
+extension reaches nights within 3 x the seed window. A Legacy Survey counterpart vetoes a detection only when the
+object was measured once (on multi-exposure nights the LS coadd often holds the mover itself). `vet` then requires an
+exact two-body fit (any eccentricity) within 0.3" at >= 8 AU, the usual local vetoes at 8-35 AU, >= 5 nights, a fit
+rms <= 0.2" (V <= 22.5) or 0.25" (fainter), a physical orbit (heliocentric e <= 1.1, or a bound fit at that rms), and
+no cluster: a link that shares >= 4 nights with >= 2 others within 3 degrees is dropped unless its orbit is TNO-like.
+
 **Cross-tile linking** (`link --tile RA DEC --blocks 3`). An object near 30 AU moves about 1.5 degrees in 40 days and
 leaves its tile before it collects four nights. With `--blocks 3` the single-night objects of the 3x3 tiles around
 the tile are merged (each object once) and linked together, and only links centred in the middle tile are kept, so
@@ -55,8 +67,10 @@ links. The price is about ten times more links (in tile 037-28: 535 against 59, 
 so cross-tile survivors need the same image checks as any other link. Example: the L4 Neptune Trojan 2015 VU207
 (2016-2017) is linked on 7 nights in its tile alone and on 9 with `--blocks 3`, all within 0.11" of JPL.
 
-Defaults: 30-150 AU, astrometric sigma 0.2", magnitude agreement 1 mag. For distant planets use
-`--dist 300 1500` (the seeds' gamma tolerance then dominates and fewer chance links appear).
+Defaults: 30-150 AU, astrometric sigma 0.2", magnitude agreement 1 mag. Presets (`--mode`): `mid` 15-30 AU with seed
+nights within 20 days; `far` 80-1500 AU with seed nights within 120 days, where `vet` keeps only links of >= 5 nights
+whose bound two-body fit is within 0.3" (over months the linking model fits chance alignments). For distant planets
+alone, `--dist 300 1500` (the seeds' gamma tolerance then dominates and fewer chance links appear).
 
 ## 3. Vetting (`vet`)
 
