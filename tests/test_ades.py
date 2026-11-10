@@ -47,6 +47,8 @@ def test_header_and_row_checks():
         ades.header("", ["A. Observer"])
     with pytest.raises(ValueError):
         ades.header("J. Smith", [])
+    with pytest.raises(ValueError):                                    # no extra header lines through a field
+        ades.header("J. Smith\n! name Someone Else", ["A. Observer"])
     with pytest.raises(ValueError):
         ades.row("TOOLONG01", 58363.0, 1, 1, 0.1, 0.1, 21, 0.1, "r")
     assert ades.initials("Jane Q Public") == "J. Q. Public" and ades.initials("J. Public") == "J. Public"

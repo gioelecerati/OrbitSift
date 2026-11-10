@@ -11,6 +11,8 @@ def test_tools_return_cli_json():
     assert r["schema"] == "orbitsift/1" and r["command"] == "plugins" and r["ok"]
     r = mcp_server.fit_orbit("missing.psv")
     assert r["exit_code"] == 2 and r["error"]["kind"] == "bad_input"
+    r = mcp_server.fit_orbit("--version")                              # a value never becomes an option
+    assert r["exit_code"] == 2 and "may not start with" in r["error"]["message"]
 
 
 def test_server_lists_tools():

@@ -41,6 +41,9 @@ def header(submitter, observers, measurers=None, stn="W84", design="Reflector", 
         raise ValueError("ADES needs a submitter name (config [ades] submitter or --submitter)")
     if not observers:
         raise ValueError("ADES needs the observers of the images (config [ades] observers or FITS OBSERVER)")
+    for v in [submitter, stn, design, detector, *observers, *(measurers or []), *comment]:
+        if "\n" in str(v) or "\r" in str(v):
+            raise ValueError(f"ADES header field with a line break: {v!r}")
     L = [f"# version={version}"] if version else []
     L += ["# observatory", f"! mpcCode {stn}", "# submitter", f"! name {submitter}", "# observers"]
     L += [f"! name {n}" for n in observers]

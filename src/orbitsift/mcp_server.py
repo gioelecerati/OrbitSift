@@ -17,8 +17,16 @@ from pathlib import Path
 SRC = str(Path(__file__).resolve().parent.parent)
 
 
+FLAGS = {"--tile", "--outdir", "--dist", "--ident", "--no-static", "--force", "--trk", "--samples", "--max-tiles", "--start",
+         "--end", "--kyr", "--clones", "--myr", "-o", "--submitter", "--observers", "--links"}
+
+
 def _cli(*args, dry_run=False):
     argv = [str(x) for x in args if x is not None] + ["--json"] + (["--dry-run"] if dry_run else [])
+    bad = [x for x in argv if x.startswith("-") and x not in FLAGS | {"--json", "--dry-run"} and not _number(x)]
+    if bad:                                         # a value from the client must not become an option
+        return dict(schema="orbitsift/1", ok=False, exit_code=2,
+                    error=dict(kind="bad_input", message=f"argument values may not start with '-': {bad}"))
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [SRC, os.environ.get("PYTHONPATH")])))
     p = subprocess.run([sys.executable, "-m", "orbitsift.cli", *argv], capture_output=True, text=True, env=env)
     try:
@@ -26,6 +34,14 @@ def _cli(*args, dry_run=False):
     except ValueError:                              # argparse errors (exit 2) print usage only
         return dict(schema="orbitsift/1", ok=False, exit_code=p.returncode,
                     error=dict(kind="bad_input" if p.returncode == 2 else "internal", message=p.stderr.strip()[-2000:]))
+
+
+def _number(x):
+    try:
+        float(x)
+        return True
+    except ValueError:
+        return False
 
 
 def _flag(on, name):
