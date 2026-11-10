@@ -6,8 +6,9 @@ import shutil
 
 import pytest
 from astropy.time import Time
+from astropy.utils.data import is_url_in_cache
 
-from orbitsift import ades, cli, dynamics, orbit
+from orbitsift import ades, cli, dynamics, external, orbit
 
 # 2005 TN53: MPC observations 2005-10-07 .. 2007-09-18 (MPS 147646, 163855, 188726, 246769)
 TN53_OBS = [
@@ -66,6 +67,7 @@ def test_missing_findorb_is_bad_input(tn53, capsys, monkeypatch):
     assert code == cli.EXIT["bad_input"] and "Find_Orb" in doc["error"]["message"]
 
 
+@pytest.mark.skipif(not is_url_in_cache(external.DE440S), reason="DE440s kernel not in the astropy cache")
 def test_rebound_libration_agrees_with_internal():
     pytest.importorskip("rebound")
     EPOCH = 2461200.5                       # 2005 TN53 elements of test_dynamics

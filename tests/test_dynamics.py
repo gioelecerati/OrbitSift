@@ -1,7 +1,12 @@
 import numpy as np
 import pytest
 
-from orbitsift import dynamics, orbit
+from astropy.utils.data import is_url_in_cache
+
+from orbitsift import dynamics, external, orbit
+
+pytestmark = pytest.mark.skipif(not is_url_in_cache(external.DE440S),
+                                reason="DE440s kernel not in the astropy cache (one-time 32 MB download, needs the network)")
 
 EPOCH = 2461200.5
 TN53 = (30.27173372567155, 0.07037824859610423, 24.99960356378421, 9.304773057031948, 86.41521750627403, 324.8745321844738)
