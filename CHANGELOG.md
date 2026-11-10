@@ -12,6 +12,10 @@
 
 ### Added
 
+- Point-source window by S/N (`images.SHAPE_WINDOWS`, `images.point_like`), used by `forced` and `extend`:
+  PSF-width ratio 0.5-1.6 at S/N 4-6 and 0.7-1.5 above (was 0.6-1.6 everywhere), calibrated on 115 detections of
+  real objects. The forced benchmark keeps the same 12 of 14 measurements; extend keeps the same 7 points.
+
 - `orbit.sample(..., method="both")` and `extend --cloud both`: clones from the union of the ranging grid and the
   fit covariance. From the 27-day arc of 2015 BH518 the ranging cloud alone misses its 2019 positions by 13";
   the union holds a clone within 0.6" of all 10 checked positions of 2015-2019 (20,000 clones). Default unchanged.

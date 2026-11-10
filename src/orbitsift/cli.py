@@ -367,7 +367,7 @@ def cmd_forced(a, cfg):
             r, st = dict(file=p.name, err=repr(e)), None
         r["validation"] = any(abs(x["mjd"] - r.get("mid", 0)) < 30 / 86400 for x in rep)
         r["accepted"] = bool(not r.get("err") and not r["validation"] and r.get("snr_fit", 0) >= (a.min_snr or f["min_snr"])
-                             and r.get("dmah_psf", 99) <= 3 and 0.6 < r.get("s_ratio", 0) < 1.6 and r.get("stars", {}).get("n", 0) >= 3)
+                             and r.get("dmah_psf", 99) <= 3 and images.point_like(r.get("snr_fit", 0), r.get("s_ratio", 0)) and r.get("stars", {}).get("n", 0) >= 3)
         R.append(r)
         if st:
             stamps.append((st, f"{r['date_obs'][:10]} {r['filt']} S/N {r.get('snr_fit', 0):.0f}" + (" (val)" if r["validation"] else "")))

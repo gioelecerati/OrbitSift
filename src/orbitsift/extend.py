@@ -35,7 +35,7 @@ CONTROLS = np.r_[[(60, 0), (-60, 0), (0, 60), (0, -60), (42.4, 42.4), (-42.4, 42
 _rng = np.random.default_rng(12)
 _ang, _rad = _rng.uniform(0, 2 * np.pi, 64), _rng.uniform(60, 180, 64)
 CONTROLS = np.r_[CONTROLS, np.c_[_rad * np.cos(_ang), _rad * np.sin(_ang)]]     # 96: the first 32 are the 60-120" ones
-RULES = dict(snr=5.0, shape=(0.6, 1.6), dmag_point=1.0, static_snr=4.0, radius=2.0, radius2=1.0, wmin_frac=0.5, clip=4.0)
+RULES = dict(snr=5.0, dmag_point=1.0, static_snr=4.0, radius=2.0, radius2=1.0, wmin_frac=0.5, clip=4.0)
 ARCHIVES = archives.NAMES
 SKIP = (OSError, ValueError, IndexError, KeyError, TimeoutError, http.client.HTTPException, net.ServiceError)   # logged, not fatal
 
@@ -466,7 +466,7 @@ def run(arc, V, start, end, names=ARCHIVES, samples=20000, ssois_clones=24, max_
                 if q is None:
                     continue
                 q.update(fr.calib(), archive=x["archive"], night=night(fr.mid, fr.site), iteration=it + 1, stack_only=x.get("points") is False)
-                why = [w for w, bad in (("snr", q["snr"] < min_snr), ("shape", not RULES["shape"][0] < q["shape"] < RULES["shape"][1]),
+                why = [w for w, bad in (("snr", q["snr"] < min_snr), ("shape", not images.point_like(q["snr"], q["shape"])),
                                         ("masked", q["masked"]), ("stack_only", q["stack_only"])) if bad]
                 (rejected if why else new).append(dict(q, reject=",".join(why)) if why else q)
         if new:                                                           # consistent magnitudes among the new points

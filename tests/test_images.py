@@ -80,3 +80,20 @@ def test_gaia_prefetch_cuts_the_same_rows(monkeypatch):
         assert len(x["ra"]) > 50
         o, p = np.lexsort((x["dec"], x["ra"])), np.lexsort((y["dec"], y["ra"]))
         assert all(np.array_equal(x[k][o], y[k][p]) for k in x)
+
+
+def test_point_like_window_by_snr():
+    assert images.point_like(5, 0.55) and not images.point_like(8, 0.55)        # widened at S/N 4-6 only
+    assert images.point_like(5, 1.6) and not images.point_like(8, 1.55)
+    assert images.point_like(30, 0.7) and images.point_like(30, 1.5) and not images.point_like(30, 0.25)   # cosmic-ray widths 0.20-0.26
+
+
+def test_point_like_keeps_the_forced_benchmark():
+    """The 14 forced measurements of known TNOs (benchmarks validate --forced): the S/N-dependent window accepts the same 12."""
+    from pathlib import Path
+    p = Path(__file__).resolve().parents[1] / "benchmarks" / "fixtures" / "validation" / "forced.json"
+    if not p.exists():
+        pytest.skip("forced fixture not present")
+    M = json.loads(p.read_text())["measurements"]
+    acc = [m["snr"] >= 5 and m["dmah"] <= 3 and images.point_like(m["snr"], m["s_ratio"]) and m["stars"] >= 3 for m in M]
+    assert acc == [m["accepted"] for m in M] and sum(acc) == 12

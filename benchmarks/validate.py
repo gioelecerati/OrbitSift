@@ -1101,7 +1101,7 @@ def forced(net_cache, per_object=4, n_objects=4):
                 h = hz(o["pdes"], [r["mid"]])[0]
                 dx, dy = sep(r["ra"], r["dec"], h[0], h[1])
                 acc = bool(r.get("snr_fit", 0) >= config.DEFAULTS["forced"]["min_snr"] and r.get("dmah_psf", 99) <= 3
-                           and 0.6 < r.get("s_ratio", 0) < 1.6 and r["stars"].get("n", 0) >= 3)      # = forced's default cuts
+                           and images.point_like(r.get("snr_fit", 0), r.get("s_ratio", 0)) and r["stars"].get("n", 0) >= 3)      # = forced's default cuts
                 out.append(dict(name=name, file=r["file"], filt=r["filt"], snr=r.get("snr_fit"), dra=float(dx), ddec=float(dy),
                                 stars=r["stars"].get("n"), s_ratio=r.get("s_ratio"), dmah=r.get("dmah_psf"), accepted=acc))
                 print(f"  {name} {r['file']} S/N {r.get('snr_fit', 0):.0f}: {dx:+.3f} {dy:+.3f}\"", flush=True)

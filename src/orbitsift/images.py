@@ -25,6 +25,15 @@ ARCHIVE = "https://astroarchive.noirlab.edu"
 GAIA_TAP = "https://gea.esac.esa.int/tap-server/tap/sync"
 PIX = 0.263                     # DECam pixel scale ["]
 CCD_HALF = (0.152, 0.077)       # deg: half size of a DECam CCD in RA cos(Dec) and Dec
+# point-source window on the free-width / PSF width ratio, by S/N: (snr_lo, snr_hi, ratio_lo, ratio_hi). Calibrated on 115
+# detections of real objects (SNR >= 4, within 1"): 0.7-1.5 rejects 4 of 19 at S/N 4-6 and none of 96 above.
+SHAPE_WINDOWS = ((4.0, 6.0, 0.5, 1.6), (6.0, float("inf"), 0.7, 1.5))
+
+
+def point_like(snr, ratio):
+    """True if a detection of this S/N with this PSF-width ratio (free fit / PSF) is a point source."""
+    lo, hi = next(((a, b) for s0, s1, a, b in SHAPE_WINDOWS if s0 <= snr < s1), (0.7, 1.5))
+    return bool(lo <= ratio <= hi)
 D2R = np.pi / 180
 
 
