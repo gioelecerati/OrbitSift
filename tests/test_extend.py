@@ -18,7 +18,7 @@ def test_stack_beats_controls_only_on_the_object():
     s = np.full(e, 0.2)
     F = rng.normal(0, 0.2, (e, n)).astype(np.float32)
     C = rng.normal(0, 0.2, (e, 32, n)).astype(np.float32)
-    assert not extend.stack(F, C, s)["detected"]          # noise: the best clone does not beat all 32 controls
+    assert not extend.stack(F, C, s)["detected"]          # noise: the best clone does not beat the controls
     F[:, j] += 0.6                                         # S/N 3 per exposure, ~7 stacked
     r = extend.stack(F, C, s)
     assert r["detected"] and r["best"] == j and r["n"] == e
@@ -101,3 +101,4 @@ def test_cli_dry_run_lists_the_ssois_searches(tmp_path, monkeypatch, capsys):
     doc = json.loads(capsys.readouterr().out)
     assert code == 0 and doc["result"]["verdict"] == "dry_run"
     assert sum(i["service"] == "cadc_ssois" and not i["cached"] for i in doc["result"]["fetch"]) == 5
+

@@ -12,6 +12,10 @@
 
 ### Added
 
+- `extend`: 96 control tracks (60-180") instead of 32, and the best clone must exceed max(95th percentile, 1.5 x
+  90th percentile) of their maxima instead of all of them, so a control on a star no longer vetoes the object
+  (the rule of the survey's confirmation chain). The offline 2015 BH518 benchmark keeps the same 7 points.
+
 - `orbitsift extend`: grows a short arc with images from several archives. Orbit clones are sent as
   orbital elements (never observations) to CADC SSOIS; small connectors in `orbitsift.archives` (one
   module per archive, one protocol: `INSTRUMENTS`, `exposures(rows, V)`, `fetch(exp, pos, outdir)`) cut

@@ -1020,9 +1020,9 @@ def markdown(R, N, fails, truth):
                       f(E["days_start"], "{:.0f}"), ""],
                      ["after extend", f(E["a"], "{:.3f}"), f(E["a_jpl"], "{:.3f}"), f(E["da_rel"], "{:.3%}"),
                       f"{E['e']:.4f} / {E['e_jpl']:.4f}", f"{E['i']:.3f} / {E['i_jpl']:.3f}", f(E["days"], "{:.0f}"), f(E["rms"])]]), "",
-              table(["iteration", "exposures stacked", "clones", "best clone S/N", "max of 32 controls", "new nights"],
+              table(["iteration", "exposures stacked", "clones", "best clone S/N", "max of 96 controls", "threshold", "new nights"],
                     [[i["iteration"], i["exposures"], i["clones"], f((i["stack"] or {}).get("snr"), "{:.1f}"),
-                      f((i["stack"] or {}).get("ctl_max"), "{:.1f}"), len(i["new_nights"])] for i in E["iterations"]]), "",
+                      f((i["stack"] or {}).get("ctl_max"), "{:.1f}"), f((i["stack"] or {}).get("threshold"), "{:.1f}"), len(i["new_nights"])] for i in E["iterations"]]), "",
               f"Offsets of the accepted points from JPL: median {f(np.median(E['offsets']) if E['offsets'] else None)}\", "
               f"max {f(max(E['offsets'], default=None))}\". Second forced pass: {E['second_pass']} found again.", ""]
     else:

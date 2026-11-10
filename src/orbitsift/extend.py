@@ -7,8 +7,9 @@ One iteration:
   3. the archive connectors (``archives``) cut the CCDs where the clones fall, on dates when the clone cloud is
      small enough (95% extent < max_ext);
   4. shift-and-stack: the PSF-matched-filter flux at every clone's position in every exposure (Gaia-tied WCS, Legacy
-     Survey DR10 sources masked), combined per clone with inverse-variance weights; the same for 32 control tracks
-     (the whole cloud shifted by 60-120"). The best clone must beat every control;
+     Survey DR10 sources masked), combined per clone with inverse-variance weights; the same for 96 control tracks
+     (the whole cloud shifted by 60-180"). The best clone must beat max(95th percentile, 1.5 x 90th percentile)
+     of the 96 control maxima (a control that falls on a star must not veto the object);
   5. a PSF fit per exposure at the best clone's track (S/N, PSF width ratio, magnitude, Gaia-tied position), and a
      static test (forced flux at the same sky position on the other nights' exposures);
   6. refit with the accepted points (internal fitter); the smaller cloud reaches more dates.
@@ -30,7 +31,10 @@ warnings.filterwarnings("ignore", category=FITSFixedWarning)     # archive heade
 _rng = np.random.default_rng(11)
 _ang, _rad = _rng.uniform(0, 2 * np.pi, 24), _rng.uniform(60, 120, 24)
 CONTROLS = np.r_[[(60, 0), (-60, 0), (0, 60), (0, -60), (42.4, 42.4), (-42.4, 42.4), (42.4, -42.4), (-42.4, -42.4)],
-                 np.c_[_rad * np.cos(_ang), _rad * np.sin(_ang)]]       # 32 control tracks: (east, north) offsets ["]
+                 np.c_[_rad * np.cos(_ang), _rad * np.sin(_ang)]]       # control tracks: (east, north) offsets ["]
+_rng = np.random.default_rng(12)
+_ang, _rad = _rng.uniform(0, 2 * np.pi, 64), _rng.uniform(60, 180, 64)
+CONTROLS = np.r_[CONTROLS, np.c_[_rad * np.cos(_ang), _rad * np.sin(_ang)]]     # 96: the first 32 are the 60-120" ones
 RULES = dict(snr=5.0, shape=(0.6, 1.6), dmag_point=1.0, static_snr=4.0, radius=2.0, radius2=1.0, wmin_frac=0.5, clip=4.0)
 ARCHIVES = archives.NAMES
 SKIP = (OSError, ValueError, IndexError, KeyError, TimeoutError, http.client.HTTPException, net.ServiceError)   # logged, not fatal
@@ -203,8 +207,8 @@ class Frame:
         return ndimage.binary_dilation(self.bad | st, np.ones((3, 3), bool), iterations=max(1, int(self.psf_s)))
 
     def stack_fluxes(self, ra, dec):
-        """PSF-matched-filter flux (in units of a G = 23 source) at the clone positions and at the 32 control
-        tracks -> (flux (n,), controls (32, n), 1-sigma flux error)."""
+        """PSF-matched-filter flux (in units of a G = 23 source) at the clone positions and at the 96 control
+        tracks -> (flux (n,), controls (96, n), 1-sigma flux error)."""
         if self.r is None:
             self._maps()
         s = self.psf_s
@@ -307,7 +311,7 @@ def _combine(F, s, clip):
 
 
 def stack(F, C, s, wmin_frac=RULES["wmin_frac"], clip=RULES["clip"]):
-    """Per-clone inverse-variance stack over exposures. F (e, n) fluxes, C (e, 32, n) control fluxes, s (e,) errors.
+    """Per-clone inverse-variance stack over exposures. F (e, n) fluxes, C (e, k, n) control fluxes, s (e,) errors.
     Clones on >= 2 exposures holding >= wmin_frac of the best-covered clone's total weight compete (deep exposures
     count more than shallow ones). -> dict(best clone, snr, n exposures, control maxima)."""
     snr, n, w = _combine(F, s, clip)
@@ -321,9 +325,11 @@ def stack(F, C, s, wmin_frac=RULES["wmin_frac"], clip=RULES["clip"]):
         cs, cn, cw = _combine(C[:, j], s, clip)
         ctl.append(float(np.max(np.where((cn >= 2) & (cw >= wmin), cs, -np.inf))))
     ctl = np.array(ctl)
+    c = ctl[np.isfinite(ctl)]
+    p90, p95 = (float(np.percentile(c, q)) for q in (90, 95)) if len(c) else (None, None)
+    thr = max(p95, 1.5 * p90) if len(c) else -np.inf
     return dict(best=best, snr=float(snr[best]), n=int(n[best]), clones=int(ok.sum()), ctl_max=float(ctl.max()),
-                ctl_p90=float(np.percentile(ctl[np.isfinite(ctl)], 90)) if np.isfinite(ctl).any() else None,
-                detected=bool(snr[best] > ctl.max()))
+                ctl_p90=p90, ctl_p95=p95, threshold=float(thr), detected=bool(snr[best] > thr))
 
 
 # ---------------------------------------------------------------- the loop

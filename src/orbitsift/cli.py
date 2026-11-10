@@ -901,7 +901,7 @@ def build_parser():
     p.set_defaults(fn=cmd_forced)
     p = add("extend", help="extend a short-arc orbit with images from several archives (SSOIS + shift-and-stack)",
             description="Extend a short arc with archival images: orbit clones -> CADC SSOIS 'orbel' search (only the clones' "
-            "elements are sent) -> CCD cutouts from the archives -> shift-and-stack along the clones against 32 control tracks -> "
+            "elements are sent) -> CCD cutouts from the archives -> shift-and-stack along the clones against 96 control tracks -> "
             "PSF fit per exposure and static test -> refit; repeated while the smaller cloud reaches new nights. Archives: cadc "
             "(CFHT MegaCam), noirlab (DECam), eso (VST raw), ps1 (Pan-STARRS1 warps, V <= 23.5), listing (Subaru/SMOKA, Gemini, "
             "INT: listed with instructions, never downloaded). Confirmed = >= 2 new nights, refit rms <= 0.12\", consistent "

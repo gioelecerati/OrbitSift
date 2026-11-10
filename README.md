@@ -125,7 +125,7 @@ flowchart LR
 | Orbit | `fit` | Barycentric two-body fit from any MPC site, light time, covariance; samples by statistical ranging (short arcs) or linear draws. |
 | Precovery | `precover` | Exposures the orbit cloud crosses, weighted by detection probability; catalogue objects inside the cloud are refit with the arc and grown with companions. |
 | Images | `forced` | Public archive CCDs that contain the prediction, one CCD at a time; Gaia-tied forced PSF photometry; static check on other nights; stamp montage. |
-| Extend | `extend` | A short arc grown with other archives: CADC SSOIS lists the CFHT, DECam, VST, Pan-STARRS1, Subaru and Gemini exposures of the orbit clones; cutouts are stacked along the clones against 32 control tracks; PSF fits and a refit, repeated while the cloud shrinks. |
+| Extend | `extend` | A short arc grown with other archives: CADC SSOIS lists the CFHT, DECam, VST, Pan-STARRS1, Subaru and Gemini exposures of the orbit clones; cutouts are stacked along the clones against 96 control tracks; PSF fits and a refit, repeated while the cloud shrinks. |
 | Dynamics | `libration` | Sun + 4 giants N-body of the orbit clones for 100 kyr: L4 / L5 librator, escaped, or other. |
 | Report | `export-ades` | ADES PSV with mid-exposure times and the right station per instrument; warnings for single-observation nights and astCat. |
 
@@ -148,7 +148,8 @@ anonymous access: **CADC** (CFHT MegaCam, server-side cutouts), **NOIRLab** (DEC
 with instructions, never downloaded: no login is attempted and no credentials are read.
 
 The cutouts are stacked along every clone (PSF matched filter, Gaia-tied WCS, Legacy Survey DR10 sources
-masked) and the best clone must beat 32 control tracks (the whole cloud shifted by 60-120"). On that
+masked) and the best clone must beat max(95th percentile, 1.5 x 90th percentile) of 96 control tracks (the
+whole cloud shifted by 60-180"; a control on a star must not veto the object). On that
 track each exposure gets a PSF fit; a point is kept at S/N >= 5, PSF width ratio 0.6-1.6, a magnitude
 within 1 mag of the others and nothing at that sky position on other nights. The refit shrinks the
 cloud, the next iteration reaches farther dates, and the loop ends when no new night comes in. A second
