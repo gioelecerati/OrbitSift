@@ -15,6 +15,29 @@ def test_tools_return_cli_json():
     assert r["exit_code"] == 2 and "may not start with" in r["error"]["message"]
 
 
+def test_lov_and_known_check_tools(tmp_path):
+    """Dry runs only (offline); values that look like options are refused before the CLI runs."""
+    from orbitsift import ades, orbit
+    X = orbit.state_from_elements(44.0, 0.08, 12.0, 110.0, 60.0, 0.0, 2457450.5)
+    am = [57447.1, 57447.12, 57457.1, 57457.12, 57468.1, 57468.12]
+    ra, de = orbit.predict(X, 2457450.5, am, "W84")
+    psv = tmp_path / "syn.psv"
+    ades.write(psv, [(ades.header("J. Smith", ["A. Observer"]), [ades.row("OS0001", m, r, d, 0.1, 0.1, 22.0, 0.1, "r")
+                                                                 for m, r, d in zip(am, ra[0], de[0])])])
+    r = mcp_server.known_check(str(psv), mpcorb=True, dry_run=True)
+    assert r["ok"] and r["command"] == "known-check" and r["result"]["verdict"] == "dry_run"
+    assert "MPCORB.DAT.gz" in str(r["result"]["fetch"])
+    r = mcp_server.lov_search(str(psv), controls="", verify=True, dry_run=True)
+    assert r["ok"] and r["command"] == "lov" and r["result"]["tiles"] > 0
+    assert any(i["service"] == "noirlab_archive" for i in r["result"]["fetch"])
+    for r in (mcp_server.lov_search(str(psv), controls="-1,2"), mcp_server.lov_search(str(psv), end="--output"),
+              mcp_server.known_check(str(psv), trk="--refresh"), mcp_server.known_check("--backend")):
+        assert r["exit_code"] == 2 and "may not start with" in r["error"]["message"]
+    for r in (mcp_server.lov_search(str(psv), start="--verify"), mcp_server.known_check("--mpcorb")):
+        assert r["exit_code"] == 2 and r["error"]["kind"] == "bad_input"     # an option's name as a value: argparse refuses
+    assert mcp_server.known_check("missing.psv")["error"]["kind"] == "bad_input"
+
+
 def test_server_lists_tools():
     pytest.importorskip("mcp")
     server = mcp_server.build()

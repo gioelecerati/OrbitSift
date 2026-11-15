@@ -18,7 +18,7 @@ SRC = str(Path(__file__).resolve().parent.parent)
 
 
 FLAGS = {"--tile", "--outdir", "--dist", "--ident", "--no-static", "--force", "--trk", "--samples", "--max-tiles", "--start",
-         "--end", "--kyr", "--clones", "--myr", "-o", "--submitter", "--observers", "--links"}
+         "--end", "--kyr", "--clones", "--myr", "-o", "--submitter", "--observers", "--links", "--controls", "--verify", "--mpcorb"}
 
 
 def _cli(*args, dry_run=False):
@@ -88,6 +88,24 @@ def dynamical_class(obs_psv: str, trk: str | None = None, myr: float = 10.0, clo
     return _cli("classify", obs_psv, *(["--trk", trk] if trk else []), "--myr", myr, "--clones", clones)
 
 
+def known_check(obs_psv: str, trk: str | None = None, clones: int = 40, mpcorb: bool = False, dry_run: bool = False) -> dict:
+    """Designated objects compared at THEIR observed dates (catches one-opposition objects a cone at our dates misses):
+    MPC bulk orbits (Distant.txt; mpcorb adds MPCORB.DAT.gz, ~80 MB), a local linkage, then a joint fit with their
+    published rows. Verdict known:<designation>, possible:<designation> or none_found. Nothing about the object is sent;
+    re-run after the MPC's daily updates."""
+    return _cli("known-check", obs_psv, *(["--trk", trk] if trk else []), "--clones", clones, _flag(mpcorb, "--mpcorb"),
+                dry_run=dry_run)
+
+
+def lov_search(obs_psv: str, trk: str | None = None, start: str = "2012-09-01", end: str = "2019-12-31",
+               controls: str = "1,2,3,4", verify: bool = False, dry_run: bool = False) -> dict:
+    """Other seasons of a short-arc object in NSC DR2, along its line of variations, with rotated controls ("1,2,3,4",
+    "" for none). Verdict strong / strong_not_clean / hit / no_hit; a hit is a locator. verify measures the best hit's
+    points on their DECam CCDs (~32 MB download each: use dry_run first); a point whose download failed is 'failed'."""
+    return _cli("lov", obs_psv, *(["--trk", trk] if trk else []), "--start", start, "--end", end, "--controls", controls,
+                _flag(verify, "--verify"), dry_run=dry_run)
+
+
 def export_ades(input_json: str, output_psv: str, submitter: str, observers: str, links: str | None = None) -> dict:
     """Write the surviving links of a vet output, or the accepted measurements of a forced output, as an
     ADES PSV file, with warnings (singleton nights, astCat). It never submits: a human reviews and
@@ -101,7 +119,8 @@ def list_plugins() -> dict:
     return _cli("plugins")
 
 
-TOOLS = (survey_tile, fit_orbit, precover, forced_photometry, libration, dynamical_class, export_ades, list_plugins)
+TOOLS = (survey_tile, fit_orbit, precover, forced_photometry, libration, dynamical_class, known_check, lov_search, export_ades,
+         list_plugins)
 
 
 def build():
