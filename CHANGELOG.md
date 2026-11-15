@@ -27,6 +27,17 @@
 
 ### Fixed
 
+- Image chain (found in the survey on 15 Nov 2026, where it recorded real objects as unmeasurable): the CCD list of a
+  DECam exposure (`archives.noirlab.ccds`) was cached under the exposure only, so the first object measured on an
+  exposure fixed the CCDs of every later one (an empty answer hid the next object's CCD, a cloud reaching a second CCD
+  got only the first, header-found lists were reused anywhere). Lists are now cached per exposure and position set,
+  empty lists are not cached, and every position set has its own cut folder (old per-exposure lists and cuts in the
+  cache are no longer read). Regression tests fail on the old code.
+- Gaia DR3 for the calibration of `forced` comes from Data Lab (cached boxes of a fixed 0.1-deg grid) when the ESA
+  archive does not answer or answers with an error page; `gaia_prefetch` is best effort. In `forced` a CCD whose
+  calibration query still failed is `failed: network`, counted in `failed`, and `complete` is false (it was listed with
+  the CCDs that cannot be measured).
+
 - Links across RA 0/360 were dropped by every tile (their mean RA came out near 180) and vetted in the wrong place.
 - A truncated HTTP answer was accepted and cached for good; it is now retried and then an error. Cache files are
   written atomically, and Gaia, CCD and MPC site answers are checked before caching.
@@ -48,6 +59,21 @@
   New dependency: jplephem.
 
 ### Added
+
+- `link --mode dense` (`orbitsift.dense`): the anchor linker of the survey's NSC DR2 production, 25-80 AU on one tile.
+  Before any pairing each row gets its DECam exposure, exposures with > 100,000 rows are dropped and the clump mask
+  drops over-dense cells of an exposure (30" then 120"); links grow only from rows confirmed on their night or that no
+  other exposure covered, with per-row sigma, and carry evidence counters (`tn`, `found`/`expn`, `intra_n`/`intra_c`,
+  `vet_ok`). Survey pilot (20 DECam tiles): the mask kept known recall at 33/38 and cut control links from 167,064 to
+  12,032 for 1-2% of the exposure area; core time 2.6x lower. On the 13 validation tiles: 9 of 15 known objects with 10
+  links and no control link in 0.25 s, against 12 of 15 with 914 links (1,754 in controls) in 70 s for the default
+  linker (dense links stay in one season). A tile with > 1,000,000 rows after the reductions is `not_searched`. The
+  compiled core (`orbitsift-native` `dense_link`, `native/src/dense.rs`) is the survey's `dlcore`; the Python fallback is
+  the same algorithm; both give the survey binary's links bit for bit on the test tile (`tests/fixtures/dense`).
+  `catalog.detections` also returns `ndet`, `fwhm`, `flags`, `bmag`.
+- `extract --mask-dq7` (`extract(..., keep_dq7=False)`): masking DQ code 7 is now an explicit option; the default keeps
+  it, as before, because it sits on movers in repeat sequences (survey, 2020-2026: 0 of 407 known-mover detections
+  flagged at 0-3 same-night same-band repeats, 132 of 183 at 10 or more). The summary says which (`dq7_kept`).
 
 - `lov`: the archive search along the line of variations of a short arc (`orbitsift.lov`, [guide](docs/guide-lov.md)).
   Stage A takes every catalogue detection within the LOV's width at its epoch and the magnitude window (one vectorised

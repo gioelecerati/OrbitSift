@@ -72,7 +72,8 @@ orbitsift lov cand.psv --dry-run --json
 orbitsift lov cand.psv --json
 orbitsift lov cand.psv --verify --json                 # a point with status "failed" is unknown, not absent: re-run
 
-# 5. Archival images: forced photometry where the orbit predicts the object (32 MB per CCD).
+# 5. Archival images: forced photometry where the orbit predicts the object (32 MB per CCD). failed > 0 (a service did not
+#    answer for a CCD's calibration) means not complete: re-run, it is not "not on the image".
 orbitsift forced cand.psv --dry-run --json
 orbitsift forced cand.psv --plot --json
 
@@ -95,7 +96,8 @@ orbitsift export-ades OS0001_forced.json -o report.psv --submitter "NAME" --json
 
 Other searches: `run --tile RA DEC --blocks 3` (cross-tile, objects near 30 AU that leave their tile), `run --tile RA
 DEC --near` (8-35 AU, any direction; data 2.5 deg around the tile), `--mode far` (80-1500 AU) or `--mode mid`
-(15-30 AU). Images the NSC DR2 does not cover: `extract IMAGE MASK` builds a single-epoch catalogue
+(15-30 AU), `--mode dense` (25-80 AU, crowded tiles: the survey's anchor linker with exposure cap and clump mask; links
+stay in one season; build `./native` first, the Python fallback is hundreds of times slower there). Images the NSC DR2 does not cover: `extract IMAGE MASK` builds a single-epoch catalogue
 ([guide](docs/guide-catalogue.md)). Guides for humans, with real outputs: [docs/guide-*.md](docs/).
 
 `precover` does not change your PSV. To use precovered detections, add their points (from the
@@ -126,7 +128,8 @@ behind them.
 - On exit code 3, wait and re-run; do not loop on retries (each request already retries with backoff
   up to 5 times).
 
-Runtimes measured on a laptop core (10 Nov 2026): `run --tile` on a cached tile 2-20 s plus the static check
+Runtimes measured on a laptop core (10 Nov 2026; dense 15 Nov): `link --mode dense` on a cached tile 0.01-0.05 s of linking
+with the compiled core (validation tiles), `run --tile` on a cached tile 2-20 s plus the static check
 (minutes, network); `run --blocks 3` about 80 s of linking on a 3x3 block of 89,000 detections; `--near` loads
 ~40 tiles; `extend` 5-30 min (network); `classify` 7 s for 2 Myr x 11 orbits (10 Myr x 51 orbits scales to ~3 min, more with close encounters); `extract`
 ~0.5 s per CCD; `pytest` 4-5 min offline; `python benchmarks/validate.py --quick` 30 s, full 20 min.
@@ -158,6 +161,11 @@ anywhere else, and nothing is uploaded.
 - **`CERTIFICATE_VERIFY_FAILED`** on JPL: Python's CA bundle is outdated; `export SSL_CERT_FILE="$(python -m
   certifi)"` after `pip install certifi`. Do not disable verification.
 - **NSC DR2 ends in 2019** and reaches V ~ 23-23.5; `forced` reaches later DECam images.
+- **`extract` keeps DQ code 7** (CP "diff detect", movers in repeat sequences) unless `--mask-dq7`; catalogues built
+  with it masked miss most movers in sequences of >= 10 same-band exposures.
+- **`--mode dense`** links fewer chance alignments (no control link on the validation tiles) but misses objects that
+  span seasons or have fewer than 6 nights and no night with two detections: run the default linker too where recall
+  matters. Its `not_searched: too_dense` is a tile left out, not an empty one.
 - **Short arcs.** Days-to-weeks arcs give distance and inclination, not a and e. Do not classify a
   dynamical class (detached, resonant, Trojan) from a one-season arc (`classify` refuses arcs under
   300 days and sigma_a/a > 5%). Short-arc covariances are optimistic far from the arc: search the
