@@ -77,7 +77,8 @@ cd orbitsift
 python -m venv .venv && . .venv/bin/activate
 pip install -e .                 # core: numpy, scipy, astropy
 pip install -e ".[plots]"        # + matplotlib, for stamp montages and libration plots
-pip install ./native             # optional compiled kernels (needs Rust), same results, faster;
+pip install ./native             # optional compiled kernels (needs Rust), same results, faster (link --mode dense:
+                                 # hundreds of times on crowded tiles);
                                  # or a prebuilt wheel from the 'native wheels' workflow: pip install orbitsift_native-*.whl
 pip install -e ".[mcp]"          # optional MCP server for agents: orbitsift-mcp
 ```
@@ -124,7 +125,7 @@ flowchart LR
 |---|---|---|
 | Fetch | `fetch` | NSC DR2 objects seen on one night only, with Gaia DR3 / Legacy Survey DR10 crossmatch, and the DECam exposure list; rate-limited, retried, cached. |
 | Clean | | Shape and flag cuts; objects with a Gaia or Legacy Survey counterpart are static and dropped. |
-| Link | `link` | Bernstein & Khushalani (2000) motion with exact parallax: night pairs <= 40 days apart with a detection in between seed a closed-form distance; seeds are fitted and extended night by night. 30-150 AU, >= 4 nights by default; `--blocks 3` links over the 3x3 tiles around a tile (objects near 30 AU leave a tile within a season); `--near` covers 8-35 AU in any direction of motion; `--mode mid` 15-30 AU, `--mode far` 80-1500 AU. |
+| Link | `link` | Bernstein & Khushalani (2000) motion with exact parallax: night pairs <= 40 days apart with a detection in between seed a closed-form distance; seeds are fitted and extended night by night. 30-150 AU, >= 4 nights by default; `--blocks 3` links over the 3x3 tiles around a tile (objects near 30 AU leave a tile within a season); `--near` covers 8-35 AU in any direction of motion; `--mode mid` 15-30 AU, `--mode far` 80-1500 AU; `--mode dense` (25-80 AU) is the anchor linker of the survey's production for crowded tiles, with an exposure cap and a clump mask (compiled core in `orbitsift-native`, Python fallback). |
 | Vet | `vet` | Missing nights (deep exposures where the orbit predicts it but nothing is there), cosmic rays (threshold calibrated on known TNOs by depth margin), satellite trails, intra-night confirmation, static sources on other nights, and a bound two-body orbit within 0.2" rms. Optional known-object lookup (JPL sb_ident, two passes). |
 | Orbit | `fit` | Barycentric two-body fit from any MPC site, light time, covariance; samples by statistical ranging (short arcs) or linear draws. |
 | Precovery | `precover` | Exposures the orbit cloud crosses, weighted by detection probability; catalogue objects inside the cloud are refit with the arc and grown with companions. |

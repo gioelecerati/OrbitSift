@@ -76,6 +76,50 @@ Multi-year links of four nights are common in controls (epochs scrambled, real m
 leads that need images. For distant planets
 alone, `--dist 300 1500` (the seeds' gamma tolerance then dominates and fewer chance links appear).
 
+**Dense tiles** (`link --tile RA DEC --mode dense`, `orbitsift.dense`). The linker of the survey's NSC DR2 production
+(23,561 tiles at 25-80 AU, 13-14 Nov 2026), for tiles with many exposures per night and many artefacts. What it does
+that the default linker does not:
+
+- *Row reductions before any pairing.* Each row gets its DECam exposure (the exposure whose time span holds the row's
+  mjd; rows of other instruments are dropped). An exposure with more than 100,000 rows in the tile is dropped whole and
+  covers nothing (the static veto failed there: up to 789,000 rows in one exposure against a median of 26-1,600). The
+  *clump mask* drops the rows of a sky cell that holds more rows of its own exposure than max(6, 5 x the exposure's
+  mean density), in 30" cells and then in 120" cells: ghosts, halos, stray light and trails, 13-74% of the rows of a
+  heavy tile in about 1% of the exposure area, which drift coherently from night to night where no control reproduces
+  them. A real object gives one row per exposure and loses only the rows inside a masked cell. As in the survey, rows
+  with NSC flags > 1 or a band magnitude brighter than 20 are dropped first.
+- *Anchors that use the exposures.* A row seeds links only if it is confirmed on its night (an NSC object of >= 2
+  detections, or a row of another exposure at a bound-orbit offset) or if no other deep enough exposure of the night
+  covered it; rows that could have been confirmed and were not (the single junk detections of multi-exposure nights)
+  never seed. Seed nights are the 8 nearest ones within 40 days with an exposure covering the anchor deeply enough.
+- *Per-row astrometric sigma* (0.07" floor + FWHM / (2.355 S/N), at most 0.3"), a chi^2 fit with one fixed distance
+  prior, growth inside the fit's prediction ellipse, and *evidence counters* per link: nights with >= 2 detections
+  (`tn`), nights with a deep exposure on the prediction against nights with the object (`expn`, `found`), same-night
+  confirmations (`intra_n`, `intra_c`); `vet_ok` applies the survey's completeness and same-night rules to them.
+- A link without any night of >= 2 detections needs 6 nights. Links stay in one season (the extension reaches 60
+  days beyond the arc): multi-season and four-night single-detection objects are for the default linker.
+
+Measured by the survey (pilot of 20 DECam tiles at 25-80 AU, pre-registered rule, 11-12 Nov 2026), unmasked against
+masked: known objects linked 33 / 38 in both; links in 5 controls (3 rigid per-night shifts of 20-60", mirror, time
+reversal) 167,064 against 12,032 (x 0.072; x 0.056 on light tiles, x 0.54 on medium, x 0.047 on heavy); injection
+recall 0.939 against 0.941 (25-80 AU) and 0.965 against 0.968 (Trojan-like orbits). The cost is area: the mask removed
+26-85% of the rows of those tiles while covering 1-2% of the exposures' area, and injected detections in a masked
+cell are lost (inside the recall above). Time: core 9.6 s -> 3.7 s on a heavy reference tile (2.6x), the pilot 4.24
+-> 0.62 core-hours. In the production run 479 of 618 known object-tile pairs with linkable nights were linked.
+On the 13 NSC DR2 validation tiles of `benchmarks/validate.py` (25-80 AU, 15 Nov 2026): the default linker links 12
+of 15 linkable known objects with 914 links, and 1,754 links in 2 rotated controls per tile (27 of >= 5 nights), in
+70 s; `--mode dense` links 9 of 15 with 10 links and none in the controls, in 0.25 s (the three it misses span two
+seasons or have no night of two detections); there the mask takes 1.2% of the rows and 0.05% of the area and changes
+no link. A tile with more than 1,000,000 rows left after the reductions is `not_searched` (`too_dense`). The survey's 22
+heaviest tiles (up to 1.2 x 10^8 catalogue rows, COSMOS) did not fit its 6 GB catalogue build at all; their catalogue
+query alone is a problem here too.
+
+The compiled core (`orbitsift-native`, `dense_link`) is the survey's `dlcore` with only its input and output changed;
+`dense._link_py` is the same algorithm in Python. On the synthetic test tile both return the links and counters of the
+survey's binary for four parameter sets, bit for bit on macOS arm64 (elsewhere fit parameters may differ in the last
+bits: `dense.RTOL` = 1e-9 relative is what the tests allow). The Python code is 6x slower on a sparse catalogue tile
+and several hundred times slower where many seeds grow.
+
 ## 3. Vetting (`vet`)
 
 Four-night links in real catalogue data are mostly chance alignments of noise, cosmic rays, asteroid
@@ -145,8 +189,14 @@ test removes the chance links that only that model, or only a hyperbolic orbit, 
 - **Download.** One CCD per exposure (`/api/retrieve/<md5>/?hdus=0,<hdu_idx+1>`: the archive's
   `hdu_idx` does not count the primary HDU).
 - **WCS.** The Community Pipeline TPV polynomial is evaluated directly.
+- **CCD lists and cuts** are cached per exposure *and* position set (1e-5 deg): a list holds only the CCDs that hold
+  those positions, empty lists are not cached, and each position set has its own cut folder. (Until 15 Nov 2026 the
+  list was cached per exposure, and the first object measured on an exposure fixed the CCDs of every later one; in the
+  survey ~1,900 frames of real objects were recorded as unmeasurable that way.)
 - **Calibration.** Gaia DR3 stars (G 17-20.3, unsaturated) on the CCD, propagated with proper motion:
-  median WCS offset (applied), PSF sigma, aperture correction.
+  median WCS offset (applied), PSF sigma, aperture correction. When the ESA archive does not answer, the same stars
+  come from Data Lab's copy of Gaia DR3 in cached boxes of a fixed 0.1-degree grid. A CCD whose calibration query still
+  gets no answer is `failed` (network), not unmeasurable: the result is not `complete` until a re-run.
 - **Measurement.** Forced PSF flux at the prediction; then a free Gaussian fit started at the
   matched-filter peak inside the 3-sigma ellipse of (prediction covariance + PSF). Exposures that hold
   one of the input detections are measured at the reported position instead: they validate the
@@ -206,9 +256,12 @@ from a Community Pipeline image and its data-quality file. Per CCD: pixels with 
 background and noise are medians and MADs on a 128-px mesh, interpolated linearly; sources are peaks of the image
 smoothed with a 1.6-px Gaussian that exceed 5 sigma, are maxima over 5x5 px and have no masked pixel within 2 px and
 no image edge within 6 px; positions are first moments in 5x5 px through the CP WCS, fluxes 4-px aperture sums on the
-CP zero point (MAGZERO), widths from second moments in 9x9 px. DQ code 7 marks a transient (present in this exposure
-only), which is what a moving object is: masking it lost most known TNOs on 120-s VR exposures taken in dense
-sequences, so those pixels are kept and their sources tagged `dq7`. Nothing is cut: drop artefacts with `fwhm` well
+CP zero point (MAGZERO), widths from second moments in 9x9 px. DQ code 7 ("diff detect") marks a transient the CP
+found by differencing against the other exposures of the field, which is what a moving object is, so by default those
+pixels are kept and their sources tagged `dq7` (`--mask-dq7` masks them). Measured by the survey on 3,830 exposures of
+2020-2026: it sits on known movers in same-night same-band repeat sequences, 0 of 407 detections at 0-3 repeats, 132
+of 183 at 10 or more, down to the detection limit; 21.7% of all known-mover detections need it kept (numbers in the
+[catalogue guide](guide-catalogue.md)). Nothing is cut: drop artefacts with `fwhm` well
 below the exposure's `fwhm_med` (cosmic rays) or `nbad` > 0. Limits: first moments lock to the pixel grid (~0.05" per
 axis on bright stars); reprocessed (`ls9`) files can lack MAGZERO (magnitudes are then nan; the `v1` file of the same
 exposure has it); linking these catalogues needs single-night objects built from many exposures (not in this version).
