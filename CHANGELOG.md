@@ -65,6 +65,10 @@
   in a joint fit (internal, or `--backend findorb`). Finds one-opposition objects that a cone at our epochs misses
   (test: 2018 GT15, 16-34' from our rows by its own MPC orbit). Nothing about the object is sent; screening the 9,371
   Distant.txt orbits takes 0.1 s. `net.fetch` takes `method` (get-obs wants a GET with a JSON body).
+- `lov --verify`: the image check of the best hit from the command line (its DECam CCDs through `archives.noirlab`).
+  In `lov.verify` a failed download or calibration query is a `failed` point with its error, never `off_image`; an
+  output with failed points is not final (a re-run measures them again).
+- MCP tools `known_check` and `lov_search`.
 
 - `forced`: field-star calibration against Pan-STARRS1 DR2 (`images.ps1_offset`, legacypipe colour terms): every
   measurement gains `mag_ps1` and `ps1` (n, offset, MAD) where PS1 covers the field, for colours on one scale.

@@ -67,9 +67,10 @@ orbitsift identify cand.psv --json
 orbitsift known-check cand.psv --json
 
 # 4d. Short arc (weeks): other seasons in NSC DR2 along the line of variations, with 4 rotated controls. A hit is a
-#     locator: measure its points on the images (lov.verify, forced) before using them.
+#     locator: measure its points on the images (--verify: one ~32 MB CCD per point; or forced) before using them.
 orbitsift lov cand.psv --dry-run --json
 orbitsift lov cand.psv --json
+orbitsift lov cand.psv --verify --json                 # a point with status "failed" is unknown, not absent: re-run
 
 # 5. Archival images: forced photometry where the orbit predicts the object (32 MB per CCD).
 orbitsift forced cand.psv --dry-run --json
@@ -108,8 +109,8 @@ behind them.
 
 | Service | Used by | Typical cost |
 |---|---|---|
-| Astro Data Lab TAP (NSC DR2) | `fetch`, `link`, `run`, `vet` (static check), `precover`, `export-ades` | 20-200 s per tile download (0.5-10 MB); 1 query per detection for the static check |
-| NOIRLab Astro Data Archive | `forced` | 5-120 s per CCD search; ~32 MB per CCD download |
+| Astro Data Lab TAP (NSC DR2) | `fetch`, `link`, `run`, `vet` (static check), `precover`, `lov`, `export-ades` | 20-200 s per tile download (0.5-10 MB); 1 query per detection for the static check |
+| NOIRLab Astro Data Archive | `forced`, `lov --verify` | 5-120 s per CCD search; ~32 MB per CCD download |
 | Gaia archive TAP | `forced` | one bulk query per 40 CCDs |
 | JPL sb_ident | `vet --ident` | seconds to minutes per field, one request at a time; two passes by default (`[vet] ident_two_pass`; `ident_backend = "skybot"` is faster but first-pass quality) |
 | JPL DE440s kernel | `libration`, `classify` | 32 MB once (astropy cache) |
