@@ -483,6 +483,8 @@ def cmd_forced(a, cfg):
             return float(RA[0, 0]), float(DE[0, 0]), np.cov(xy[m].T) + np.eye(2) * 1e-4
         try:
             r, st = measure(p, pred)
+        except (net.ServiceError, urllib.error.URLError) as e:     # a calibration query that got no answer: unknown, not absent
+            r, st = dict(file=p.name, err=repr(e), failed="network"), None
         except Exception as e:
             r, st = dict(file=p.name, err=repr(e)), None
         r["validation"] = any(abs(x["mjd"] - r.get("mid", 0)) < 30 / 86400 for x in rep)
@@ -523,7 +525,10 @@ def cmd_forced(a, cfg):
     point = link_point_sources(val)
     if not point["passed"]:
         verdict = "rejected:link_not_point_like"
-    summary = dict(verdict=verdict, trk=trk, ccds=len(T), measured=sum("err" not in r for r in R),
+    failed = sum(r.get("failed") == "network" for r in R)
+    if failed:
+        print(f"{failed} CCD(s) not measured because a service did not answer: re-run (downloads and answers are cached)")
+    summary = dict(verdict=verdict, trk=trk, ccds=len(T), measured=sum("err" not in r for r in R), failed=failed, complete=not failed,
                    validation=dict(n=len(val), rms_arcsec=vrms, **point), accepted=len(acc), checks=checks, confirm_rules=CONFIRM,
                    measurements=[dict(file=r["file"], date_obs=r.get("date_obs"), filt=r.get("filt"), snr=r.get("snr_fit"),
                                       validation=r["validation"], accepted=r["accepted"],

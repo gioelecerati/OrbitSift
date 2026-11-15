@@ -133,3 +133,24 @@ def test_far_and_near_vetoes_are_not_reported_as_query_failures():
     for w in ("nights", "kep", "near"):
         assert cli._link_verdict({"survives": False, f"veto_{w}": True}) == (f"vetoed:{w}", [w])
     assert cli._link_verdict({"survives": False, "veto_static": None})[0] == "unchecked:static_query_failed"
+
+
+def test_forced_reports_a_calibration_outage_as_failed(env, capsys, monkeypatch):
+    """A CCD whose calibration query got no answer is 'failed' (network: re-run) and the result is not complete; it is
+    not counted with the CCDs that could not be measured (edge, bad pixels)."""
+    from orbitsift import images
+    psv = qx441_psv(env / "c.psv")
+    h = dict(archive_filename="/x/c4d_180901_000000_ooi_r_v1.fits.fz", hdu_idx=1, md5sum="m", file_dateobs="2018-09-01T09:00:00",
+             mjd_arch=58362.375)
+    monkeypatch.setattr(images, "ccd_targets", lambda *a, **k: [h, dict(h, hdu_idx=2)])
+    monkeypatch.setattr(images, "gaia_prefetch", lambda c: None)
+    monkeypatch.setattr(images, "retrieve", lambda rec, d: Path(d) / f"ccd{rec['hdu_idx']}.fits")
+
+    def measure(path, pred):
+        if path.name == "ccd1.fits":
+            raise net.ServiceError("gea.esac.esa.int: no answer after 6 attempt(s)")
+        raise ValueError("edge or bad pixels")
+    monkeypatch.setattr(images, "measure", measure)
+    code, doc = run(capsys, "forced", str(psv))
+    r = doc["result"]
+    assert r["ccds"] == 2 and r["measured"] == 0 and r["failed"] == 1 and r["complete"] is False
