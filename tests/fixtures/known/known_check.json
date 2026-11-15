@@ -1,0 +1,215 @@
+{
+ "about": "Public MPC data of designated objects (Distant.txt lines and get-obs rows of 2018 GT15) and a synthetic 'our' arc built by build.py; no data of undesignated objects.",
+ "distant": [
+  "K18G15T  7.59  0.15 K2669 349.93112   17.92239  171.30774   26.26862  0.0989253  0.00229021  57.0013957  9 E2024-V74    10   1   32 days 0.21 M-v 3El Alexanders 200A          2018 GT15          20180514",
+  "D6199   -1.26  0.15 K2669 211.78227  150.79139   36.00470   43.92597  0.4382371  0.00176021  67.9348568  2 E2026-VW3  3628  35 1954-2026 0.66 M-v 3Ek MPCORBFIT  000A (136199) Eris               20261113",
+  "50000    2.39  0.15 K2669 292.85050  163.20706  188.91916    7.99158  0.0351987  0.00347647  43.1562200  1 E2026-TG8   755  34 1954-2026 0.74 M-v 3Ek MPCORBFIT  000A  (50000) Quaoar             20260714"
+ ],
+ "getobs": {
+  "2018 GT15": [
+   {
+    "rmsdec": null,
+    "astcat": "USNOA2",
+    "mag": "24.5",
+    "mode": "CCD",
+    "stn": "807",
+    "ra": "168.759542",
+    "disc": "*",
+    "rmsra": null,
+    "obstime": "2018-04-12T01:50:35.520Z",
+    "band": "r",
+    "dec": "3.511681",
+    "Obstype": "optical"
+   },
+   {
+    "rmsdec": null,
+    "astcat": "USNOA2",
+    "mag": "24.6",
+    "mode": "CCD",
+    "stn": "807",
+    "ra": "168.747450",
+    "disc": null,
+    "rmsra": null,
+    "obstime": "2018-04-13T01:57:33.696Z",
+    "band": "r",
+    "dec": "3.518422",
+    "Obstype": "optical"
+   },
+   {
+    "rmsdec": null,
+    "astcat": "Gaia3E",
+    "mag": "24.5",
+    "mode": "CCD",
+    "stn": "309",
+    "ra": "168.73512",
+    "disc": null,
+    "rmsra": null,
+    "obstime": "2018-04-14T02:51:41.472Z",
+    "band": "r",
+    "dec": "3.52533",
+    "Obstype": "optical"
+   },
+   {
+    "rmsdec": null,
+    "astcat": "Gaia3E",
+    "mag": null,
+    "mode": "CCD",
+    "stn": "309",
+    "ra": "168.73508",
+    "disc": null,
+    "rmsra": null,
+    "obstime": "2018-04-14T02:58:25.824Z",
+    "band": null,
+    "dec": "3.52533",
+    "Obstype": "optical"
+   },
+   {
+    "rmsdec": null,
+    "astcat": "Gaia3E",
+    "mag": null,
+    "mode": "CCD",
+    "stn": "309",
+    "ra": "168.73496",
+    "disc": null,
+    "rmsra": null,
+    "obstime": "2018-04-14T03:11:54.528Z",
+    "band": null,
+    "dec": "3.52544",
+    "Obstype": "optical"
+   },
+   {
+    "rmsdec": null,
+    "astcat": "Gaia3E",
+    "mag": "24.7",
+    "mode": "CCD",
+    "stn": "309",
+    "ra": "168.73492",
+    "disc": null,
+    "rmsra": null,
+    "obstime": "2018-04-14T03:18:38.880Z",
+    "band": "r",
+    "dec": "3.52547",
+    "Obstype": "optical"
+   },
+   {
+    "rmsdec": null,
+    "astcat": "Gaia2",
+    "mag": null,
+    "mode": "CCD",
+    "stn": "G37",
+    "ra": "168.481229",
+    "disc": null,
+    "rmsra": null,
+    "obstime": "2018-05-14T05:44:02.688Z",
+    "band": null,
+    "dec": "3.682906",
+    "Obstype": "optical"
+   },
+   {
+    "rmsdec": null,
+    "astcat": "Gaia2",
+    "mag": null,
+    "mode": "CCD",
+    "stn": "G37",
+    "ra": "168.481163",
+    "disc": null,
+    "rmsra": null,
+    "obstime": "2018-05-14T05:54:29.952Z",
+    "band": null,
+    "dec": "3.682875",
+    "Obstype": "optical"
+   },
+   {
+    "rmsdec": null,
+    "astcat": "Gaia2",
+    "mag": null,
+    "mode": "CCD",
+    "stn": "G37",
+    "ra": "168.481004",
+    "disc": null,
+    "rmsra": null,
+    "obstime": "2018-05-14T06:41:31.776Z",
+    "band": null,
+    "dec": "3.683039",
+    "Obstype": "optical"
+   },
+   {
+    "rmsdec": null,
+    "astcat": "Gaia2",
+    "mag": null,
+    "mode": "CCD",
+    "stn": "G37",
+    "ra": "168.481017",
+    "disc": null,
+    "rmsra": null,
+    "obstime": "2018-05-14T06:52:10.272Z",
+    "band": null,
+    "dec": "3.683008",
+    "Obstype": "optical"
+   }
+  ]
+ },
+ "sites": {
+  "807": [
+   289.1941,
+   0.8656,
+   -0.4998
+  ],
+  "309": [
+   289.59569,
+   0.909943,
+   -0.414336
+  ],
+  "G37": [
+   248.57779,
+   0.8229,
+   0.566927
+  ]
+ },
+ "ours": {
+  "mjd": [
+   59660.2,
+   59660.229999999996,
+   59675.2,
+   59675.229999999996,
+   60030.2,
+   60030.229999999996,
+   60045.2,
+   60045.229999999996,
+   60400.2,
+   60400.229999999996,
+   60415.2,
+   60415.229999999996
+  ],
+  "ra": [
+   172.89570292755457,
+   172.89527477227531,
+   172.68922397143106,
+   172.688809569256,
+   173.7230151355578,
+   173.72257560504016,
+   173.52450138747588,
+   173.52415945032027,
+   174.5289494611089,
+   174.52853529677125,
+   174.33901815933498,
+   174.33865810702974
+  ],
+  "dec": [
+   3.595473527301179,
+   3.595664319547091,
+   3.7014477621678923,
+   3.7016693423303777,
+   3.683012863646112,
+   3.6832501914015467,
+   3.7843654809051235,
+   3.784572695569296,
+   3.7663712440094077,
+   3.7666202348176183,
+   3.8626661210131195,
+   3.862886844539911
+  ],
+  "sigma": 0.1,
+  "site": "W84"
+ }
+}

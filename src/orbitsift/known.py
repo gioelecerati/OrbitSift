@@ -4,6 +4,7 @@ Always check survivors against known objects with a *wide* search: objects with 
 degrees away from their nominal prediction after a decade.
 """
 import json
+import time
 import urllib.parse
 
 import numpy as np
@@ -157,3 +158,338 @@ def forward(states, t0, mjd_utc, site="500", backend="jpl"):
     hw = min(1.5, max(0.05, (ext + 70) / 3600))
     k = identify(float(ra[0]), float(dec[0]), mjd_utc, site, half_width=hw, max_dist=ext + 70, backend=backend, two_pass=True)
     return dict(ra=float(ra[0]), dec=float(dec[0]), ext99_arcsec=ext, half_width_deg=hw, known=k)
+
+
+# ---------------------------------------------------------------- the check at the designated objects' own epochs
+# A cone at OUR epochs misses designated objects with arcs of days to weeks: their ephemeris years away is off by far
+# more than any cone. ``check`` goes the other way round: OUR orbit is propagated to THEIR observed interval and
+# compared there with their MPC orbit (bulk files, local), then linked locally, then decided with their published
+# astrometry (MPC get-obs by designation) in a joint fit. Nothing about the user's objects is sent anywhere: the only
+# requests are the bulk catalogue downloads and get-obs queries by the designation of already-designated objects.
+MPC_URLS = {"Distant.txt": "https://minorplanetcenter.net/iau/MPCORB/Distant.txt",
+            "MPCORB.DAT.gz": "https://minorplanetcenter.net/iau/MPCORB/MPCORB.DAT.gz"}
+GET_OBS = "https://data.minorplanetcenter.net/api/get-obs"
+CHECK = dict(clones=40, chi=5.0, sig_floor_deg=0.01, near_deg=5.0, b_deg=0.3, pole_deg=1.0, link_starts=20, link_rms=2.0,
+             link_max=5.0, match_used=0.9, match_rms=0.4, match_max=1.5, their_sigma=0.3, a_min_mpcorb=5.5)
+_UNP = {c: k for k, c in enumerate("0123456789ABCDEFGHIJKLMNOPQRSTUV")}
+
+
+def mpc_file(name="Distant.txt", refresh=False, max_age_days=1.0):
+    """Path of an MPC bulk orbit file (``MPC_URLS``) in <cache>/known, downloaded again when older than ``max_age_days``
+    (new designations and orbits appear with every Daily Orbit Update) or with refresh=True."""
+    from . import config
+    path = config.cache_dir() / "known" / name
+    if refresh or not path.exists() or time.time() - path.stat().st_mtime > max_age_days * 86400:
+        b = net.fetch(MPC_URLS[name], timeout=1800)
+        if (name.endswith(".gz") and b[:2] != b"\x1f\x8b") or (not name.endswith(".gz") and len(b.split(b"\n", 1)[0]) < 200):
+            raise net.ServiceError(f"MPC {name}: unexpected answer " + repr(b[:200]))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        net.save(path, b)
+    return path
+
+
+def _jd_ymd(y, m, d):
+    """Calendar dates (integer arrays) -> JD at 12h."""
+    y, m, d = (np.asarray(x, int) for x in (y, m, d))
+    t = (np.asarray(y - 1970, "datetime64[Y]").astype("datetime64[M]") + (m - 1)).astype("datetime64[D]") + (d - 1)
+    return (t - np.datetime64("1858-11-17")).astype(float) + 2400001.0
+
+
+def mpc_orbits(paths, a_min=CHECK["a_min_mpcorb"]):
+    """MPC orbits of MPCORB-format files (Distant.txt, MPCORB.DAT[.gz]) as arrays: name, desig (what get-obs takes),
+    packed, src, epoch (JD TT), a e i node peri M (heliocentric ecliptic J2000), U, ref, nobs, nopp, arc, ts (n, 3)
+    = first, middle and last date of the observed arc (JD), X = barycentric equatorial states at epoch. The first file
+    is kept whole, later files only for a > ``a_min`` AU; an object in several files is kept once."""
+    import gzip
+    lines, src, seen = [], [], set()
+    for k, p in enumerate(paths):
+        op = gzip.open if str(p).endswith(".gz") else open
+        with op(p, "rb") as f:
+            for ln in f:
+                if len(ln) < 202 or ln[:1] == b"-" or ln[25:26] != b" " or not ln[20:25].strip() or ln[:7] in seen:
+                    continue
+                if k and not (_num(ln[92:103]) > a_min):
+                    continue
+                seen.add(ln[:7])
+                lines.append(ln[:202])
+                src.append(str(p).replace("\\", "/").rsplit("/", 1)[-1])
+    B = np.array(lines, "S202").view("S1").reshape(-1, 202)
+    col = lambda a, b: B[:, a:b].copy().view(f"S{b - a}").ravel()
+    num = lambda a, b: np.where(np.char.strip(col(a, b)) == b"", b"nan", col(a, b)).astype(float)
+    a, e = num(92, 103), num(70, 79)
+    ok = (a > 0) & (e >= 0) & (e < 0.995)
+    pe, inv = np.unique(col(20, 25).astype(str), return_inverse=True)        # packed epochs, at 0h TT
+    ep = _jd_ymd(*np.array([[100 * _UNP[x[0]] + int(x[1:3]), _UNP[x[3]], _UNP[x[4]]] for x in pe]).T)[inv] - 0.5
+    last = _jd_ymd(num(194, 198), num(198, 200), num(200, 202))
+    arc = np.char.strip(col(127, 136)).astype(str)
+    days = np.char.endswith(arc, "days")                                        # 'nnnn days', else 'yyyy-yyyy'
+    n_days = np.where(days, np.char.partition(arc, " ")[:, 0], "nan").astype(float)
+    y1 = np.where(days, "nan", np.char.partition(arc, "-")[:, 0]).astype(float)
+    first = np.where(days, last - n_days, np.minimum(last, _jd_ymd(np.nan_to_num(y1, nan=2000), 7, 1)))
+    name = np.char.strip(col(166, 194)).astype(str)
+    out = dict(name=name, desig=np.array([n[1:n.index(")")] if n.startswith("(") else n for n in name]),
+               packed=np.char.strip(col(0, 7)).astype(str), src=np.array(src), epoch=ep, a=a, e=e, i=num(59, 68),
+               node=num(48, 57), peri=num(37, 46), M=num(26, 35), U=np.char.strip(col(105, 106)).astype(str),
+               ref=np.char.strip(col(107, 116)).astype(str), nobs=num(117, 122), nopp=num(123, 126), arc=arc,
+               ts=np.c_[first, (first + last) / 2, last])
+    out = {k: v[ok] for k, v in out.items()}
+    out["X"] = _states(out)
+    return out
+
+
+def _num(b):
+    try:
+        return float(b)
+    except ValueError:
+        return np.nan
+
+
+def _states(m):
+    """Barycentric equatorial states (n, 6) at each epoch of heliocentric ecliptic elements (vectorised; the Sun's
+    barycentric state from astropy at the distinct epochs)."""
+    from astropy.coordinates import get_body_barycentric_posvel
+    from astropy.time import Time
+
+    from . import orbit
+    i, node, peri, M, a, e = np.radians(m["i"]), np.radians(m["node"]), np.radians(m["peri"]), np.radians(m["M"]), m["a"], m["e"]
+    E = M.copy()
+    for _ in range(50):
+        E = E - (E - e * np.sin(E) - M) / (1 - e * np.cos(E))
+    cO, sO, cw, sw, ci, si = np.cos(node), np.sin(node), np.cos(peri), np.sin(peri), np.cos(i), np.sin(i)
+    P = np.stack([cO * cw - sO * sw * ci, sO * cw + cO * sw * ci, sw * si], -1)
+    Q = np.stack([-cO * sw - sO * cw * ci, -sO * sw + cO * cw * ci, cw * si], -1)
+    n, den = np.sqrt(orbit.GM_SUN / a ** 3), 1 - e * np.cos(E)
+    x = (a * (np.cos(E) - e))[:, None] * P + (a * np.sqrt(1 - e * e) * np.sin(E))[:, None] * Q
+    v = (-a * n * np.sin(E) / den)[:, None] * P + (a * n * np.sqrt(1 - e * e) * np.cos(E) / den)[:, None] * Q
+    ue, inv = np.unique(m["epoch"], return_inverse=True)
+    p, w = get_body_barycentric_posvel("sun", Time(ue, format="jd", scale="tt"))
+    return np.c_[x @ orbit.ECL + p.xyz.to("au").value.T[inv], v @ orbit.ECL + w.xyz.to("au/d").value.T[inv]]
+
+
+def _earth(jd):
+    """Barycentric position of the geocentre (..., 3) at JD (TDB) values (any shape)."""
+    import warnings
+
+    from astropy.coordinates import get_body_barycentric
+    from astropy.time import Time
+    from erfa import ErfaWarning
+    jd = np.asarray(jd, float)
+    u, inv = np.unique(np.round(jd.ravel(), 6), return_inverse=True)
+    with warnings.catch_warnings():                 # first dates of old objects lie before 1900 ("dubious year")
+        warnings.simplefilter("ignore", ErfaWarning)
+        p = get_body_barycentric("earth", Time(u, format="jd", scale="tdb")).xyz.to("au").value.T
+    return p[inv].reshape(jd.shape + (3,))
+
+
+def _radec_own(X, t0, jd, obs):
+    """Geocentric astrometric RA, Dec [deg] (k, m) of k states X, each at its own epoch t0 (k,), at times jd (k, m)."""
+    from . import orbit
+    lt = 0.0
+    for _ in range(3):
+        p = orbit.kepler(X[:, :3], X[:, 3:], jd - t0[:, None] - lt) - obs
+        d = np.linalg.norm(p, axis=-1)
+        lt = d / orbit.C_AU_D
+    return np.degrees(np.arctan2(p[..., 1], p[..., 0])) % 360, np.degrees(np.arcsin(p[..., 2] / d))
+
+
+def _sep_deg(a1, d1, a2, d2):
+    a1, d1, a2, d2 = map(np.radians, (a1, d1, a2, d2))
+    return np.degrees(np.arccos(np.clip(np.sin(d1) * np.sin(d2) + np.cos(d1) * np.cos(d2) * np.cos(a1 - a2), -1, 1)))
+
+
+def _pole(x, v):
+    h = np.cross(x, v)
+    return h / np.linalg.norm(h, axis=-1, keepdims=True)
+
+
+def screen_epochs(o, S, arc, C, rules=CHECK):
+    """The screen. A (the decisive direction): our orbit ``o`` at each catalogue object's first, middle and last arc
+    date against its MPC orbit there, chi = separation / (rms of our clones ``S`` + 0.01 deg) < 5 at all three.
+    B: its MPC orbit within 0.3 deg of our first, middle and last row. C: orbit poles within 1 deg and A separation
+    < 5 deg (coplanar). -> [pair dicts] for A, B or C."""
+    from . import orbit
+    k = len(C["epoch"])
+    if not k:
+        return []
+    jd = C["ts"] + 69.184 / 86400                                     # UTC-ish dates -> TDB (screening accuracy)
+    E = _earth(jd)
+    ra0, de0 = orbit.radec(o.x0, o.v0, o.t0, jd.ravel(), E.reshape(-1, 3))
+    ra0, de0 = ra0[0].reshape(k, 3), de0[0].reshape(k, 3)
+    rt, dt = _radec_own(C["X"], C["epoch"], jd, E)                    # their orbit at their own dates
+    sA = _sep_deg(ra0, de0, rt, dt)
+    pole = np.degrees(np.arccos(np.clip(_pole(C["X"][:, :3], C["X"][:, 3:]) @ _pole(o.x0, o.v0), -1, 1)))
+    near = np.flatnonzero((sA.min(1) < rules["near_deg"]) | (pole < rules["pole_deg"]))
+    if not len(near):
+        return []
+    Sc = S[1:]
+    rc, dc = orbit.radec(Sc[:, :3], Sc[:, 3:], o.t0, jd[near].ravel(), E[near].reshape(-1, 3))
+    sig = np.sqrt(np.mean(_sep_deg(rc, dc, ra0[near].ravel(), de0[near].ravel()) ** 2, 0)).reshape(-1, 3)
+    chi = sA[near] / (sig + rules["sig_floor_deg"])
+    o3 = np.argsort(arc.mjd)[[0, len(arc.mjd) // 2, -1]]
+    jo = np.broadcast_to(arc.jd[o3], (len(near), 3))
+    rb, db = _radec_own(C["X"][near], C["epoch"][near], jo, np.broadcast_to(arc.obs[o3], (len(near), 3, 3)))
+    sB = _sep_deg(rb, db, arc.ra[o3], arc.dec[o3])
+    out = []
+    for j, n in enumerate(near):
+        A, B, Cp = chi[j].max() < rules["chi"], sB[j].max() < rules["b_deg"], pole[n] < rules["pole_deg"] and sA[n].min() < rules["near_deg"]
+        if A or B or Cp:
+            out.append(dict(k=int(n), name=str(C["name"][n]), desig=str(C["desig"][n]), src=str(C["src"][n]), A=bool(A), B=bool(B),
+                            C=bool(Cp), chiA=round(float(chi[j].max()), 2), sepA_deg=sA[n].round(4).tolist(),
+                            sigA_deg=sig[j].round(4).tolist(), sepB_deg=sB[j].round(4).tolist(), pole_deg=round(float(pole[n]), 3),
+                            their=dict(a=float(C["a"][n]), e=float(C["e"][n]), i=float(C["i"][n]), arc=str(C["arc"][n]),
+                                       nopp=float(C["nopp"][n]), nobs=float(C["nobs"][n]), U=str(C["U"][n]), ref=str(C["ref"][n]))))
+    return out
+
+
+def _at(X, t0, t):
+    """States X (k, 6) at epochs t0 (k,) propagated (two-body) to one time t -> (k, 6)."""
+    from . import orbit
+    h = 1e-3
+    P = orbit.kepler(X[:, :3], X[:, 3:], (t - np.asarray(t0, float))[:, None] + np.array([-h, 0.0, h]))
+    return np.c_[P[:, 1], (P[:, 2] - P[:, 0]) / (2 * h)]
+
+
+def _fit_from(a, starts):
+    """Best (by rms) free 6-parameter fit of arc a from several (x0, v0) starts -> (rms ["], per-row residuals ["], x, v)."""
+    best = None
+    for x0, v0 in starts:
+        try:
+            p, _ = a.fit6(a.to_p6(np.asarray(x0), np.asarray(v0)))
+        except (ValueError, FloatingPointError):
+            continue
+        x, v = a.from_p6(p)
+        r = a.residuals(x, v) * np.r_[a.sigma, a.sigma]
+        rr = np.hypot(r[:len(a)], r[len(a):])
+        rms = float(np.sqrt(np.mean(rr ** 2)))
+        if np.isfinite(rms) and (best is None or rms < best[0]):
+            best = (rms, rr, x, v)
+    return best
+
+
+def link(arc, o, S, C, k, rules=CHECK):
+    """Local linkage pre-test (no download): our rows plus 5 positions of the MPC orbit inside its own arc, one free
+    two-body fit from our orbit, ``link_starts`` clones and their orbit moved to our epoch. Linkable: rms < 2" and every
+    row < 5". -> dict(rms, max, ours_max, theirs_max, linkable, x, v)."""
+    ts = np.linspace(C["ts"][k, 0], C["ts"][k, 2], 5)
+    jd = ts + 69.184 / 86400
+    r, d = _radec_own(C["X"][k:k + 1], C["epoch"][k:k + 1], jd[None], _earth(jd)[None])
+    a = arc.extend(ts - 2400000.5, r[0], d[0], sigma=float(np.median(arc.sigma)), site="500")
+    th = _at(C["X"][k:k + 1], C["epoch"][k:k + 1], arc.t0)[0]
+    best = _fit_from(a, [(o.x0, o.v0)] + [(s[:3], s[3:]) for s in S[1:1 + rules["link_starts"]]] + [(th[:3], th[3:])])
+    if best is None:
+        return dict(rms=None, linkable=False)
+    rms, rr, x, v = best
+    n = len(arc)
+    return dict(rms=round(rms, 3), max=round(float(rr.max()), 2), ours_max=round(float(rr[:n].max()), 2),
+                theirs_max=round(float(rr[n:].max()), 2), linkable=bool(rms < rules["link_rms"] and rr.max() < rules["link_max"]), x=x, v=v)
+
+
+def get_obs(desig, refresh=False):
+    """Published astrometry of a designated object (MPC get-obs, ADES_DF rows), cached in <cache>/known/getobs. Only the
+    designation is sent."""
+    from . import config
+    path = config.cache_dir() / "known" / "getobs" / (desig.replace(" ", "_").replace("/", "_") + ".json")
+    if refresh or not path.exists():
+        b = net.fetch(GET_OBS, json.dumps({"desigs": [desig], "output_format": ["ADES_DF"]}).encode(),
+                      {"Content-Type": "application/json"}, timeout=300, method="GET")
+        try:
+            rows = json.loads(b)[0]["ADES_DF"]
+        except (ValueError, LookupError, TypeError):
+            raise net.ServiceError(f"MPC get-obs {desig}: unexpected answer " + repr(b[:200])) from None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        net.save(path, json.dumps(rows))
+    return json.loads(path.read_text())
+
+
+def their_rows(rows, sigma=CHECK["their_sigma"]):
+    """Optical positions of ADES_DF rows from fixed ground stations -> dicts mjd, ra, dec, sig, stn (rmsRA/rmsDec as
+    in ades.read). Roving and space-based stations (no fixed position in the MPC list) are left out."""
+    from astropy.time import Time
+
+    from . import orbit
+    out = []
+    for r in rows:
+        if r.get("Obstype", "optical") != "optical" or r.get("mode") in ("RAD", "OCC") or not r.get("ra") or not r.get("dec"):
+            continue
+        try:
+            lon, rc, rs = orbit.site_constants(r["stn"])
+        except ValueError:
+            continue
+        if rc == rs == 0 and r["stn"] != "500":
+            continue
+        s = max(float(r.get("rmsra") or sigma), float(r.get("rmsdec") or sigma))
+        out.append(dict(mjd=float(Time(r["obstime"].rstrip("Z").replace(" ", "T"), scale="utc").mjd), ra=float(r["ra"]), dec=float(r["dec"]),
+                        sig=s, rmsRA=s, rmsDec=s, stn=r["stn"], astCat=r.get("astcat") or "UNK"))
+    return sorted(out, key=lambda x: x["mjd"])
+
+
+def joint(arc, o, rows, start=None, backend="internal", our_obs=None, rules=CHECK):
+    """The decisive test with their published rows: residuals of THEIR rows from OUR orbit alone (``theirs_from_ours``),
+    then one joint fit of both sets (internal two-body from our orbit and ``start``; or Find_Orb with ``our_obs``, the
+    ades.read rows of our arc). Match: the fit uses >= 90% of the rows, rms < 0.4" and every row of both sets < 1.5".
+    -> dict."""
+    from . import orbit
+    T = their_rows(rows, rules["their_sigma"])
+    if not T:
+        return dict(match=False, why="no optical rows from fixed stations")
+    mj, ra, de, sg, st = (np.array([t[k] for t in T]) for k in ("mjd", "ra", "dec", "sig", "stn"))
+    at = orbit.Arc(mj, ra, de, sg, st.astype(object), ref=arc.ref)
+    r = at.residuals(o.x0, o.v0) * np.r_[at.sigma, at.sigma]
+    fo = np.hypot(r[:len(at)], r[len(at):])
+    out = dict(n_theirs=len(T), stations=sorted(set(st.tolist())), their_arc_mjd=[float(mj.min()), float(mj.max())],
+               theirs_from_ours=dict(median=round(float(np.median(fo)), 3), max=round(float(fo.max()), 3)))
+    n = len(arc)
+    if backend == "findorb":
+        from .external import findorb_fit
+        obs = [dict(q, mine=True) for q in our_obs] + [dict(t, mine=False) for t in T]
+        obs.sort(key=lambda q: q["mjd"])
+        res = findorb_fit(obs, float(np.median(arc.sigma)), "W84", o.t0)
+        if res is None:
+            return dict(out, match=False, why="Find_Orb found no orbit")
+        fit, info = res
+        rr, mine = np.hypot(*fit.residuals.T), np.array([q["mine"] for q in obs])
+        used, count = info["findorb"]["n_used"], len(obs)
+        use = np.ones(count, bool)
+        use[info["findorb"]["rejected"]] = False
+        rms = float(np.sqrt(np.mean(rr[use] ** 2)))
+        ours, theirs = rr[mine], rr[~mine]
+        out["findorb"] = info["findorb"]
+    else:
+        a = arc.extend(mj, ra, de, sigma=sg, site=st.astype(object))
+        best = _fit_from(a, [(o.x0, o.v0)] + ([start] if start is not None else []))
+        if best is None:
+            return dict(out, match=False, why="no joint fit")
+        rms, rr = best[0], best[1]
+        used = count = len(a)
+        ours, theirs = rr[:n], rr[n:]
+        out["elements"] = orbit.elements(best[2], best[3])
+    out.update(backend=backend, used=int(used), count=int(count), rms=round(rms, 3), ours_max=round(float(ours.max()), 3),
+               theirs_max=round(float(theirs.max()), 3))
+    out["match"] = bool(used >= rules["match_used"] * count and rms < rules["match_rms"] and ours.max() < rules["match_max"]
+                        and theirs.max() < rules["match_max"])
+    return out
+
+
+def check(arc, C, o=None, obs_of=get_obs, backend="internal", our_obs=None, rules=CHECK, r_min=15.0, r_max=200.0, log=print):
+    """The known-object check of one object (orbit.Arc ``arc``, best its whole arc) against the MPC orbits ``C``
+    (``mpc_orbits``): ``screen_epochs`` -> ``link`` (local) -> for linkable pairs ``joint`` with ``obs_of(desig)`` (MPC
+    get-obs). -> dict(n_orbits, screened, matches, pairs) with the pairs sorted matches first, then by link rms."""
+    from . import orbit
+    o = o or orbit.fit(arc, r_min, r_max)
+    if o is None:
+        return dict(status="no_orbit", matches=[], pairs=[])
+    S = orbit.sample(arc, o, rules["clones"] + 1)
+    P = screen_epochs(o, S, arc, C, rules)
+    log(f"  {len(C['epoch'])} MPC orbits; screen at their own dates: {len(P)} pairs (A {sum(p['A'] for p in P)}, "
+        f"B {sum(p['B'] for p in P)}, C {sum(p['C'] for p in P)})")
+    for p in P:
+        L = link(arc, o, S, C, p["k"], rules)
+        x, v = L.pop("x", None), L.pop("v", None)
+        p["link"] = L
+        if L["linkable"]:
+            p["joint"] = joint(arc, o, obs_of(p["desig"]), (x, v), backend, our_obs, rules)
+        p["match"] = bool(p.get("joint", {}).get("match"))
+        log(f"  {p['name']}: link rms {L['rms']}\"" + (f", joint {p['joint'].get('used')}/{p['joint'].get('count')} rms "
+                                                      f"{p['joint'].get('rms')}\" -> {'MATCH' if p['match'] else 'no match'}" if "joint" in p else ""))
+    P.sort(key=lambda p: (not p["match"], p["link"]["rms"] if p["link"]["rms"] is not None else 1e9))
+    return dict(status="checked", n_orbits=int(len(C["epoch"])), screened=len(P), matches=[p["desig"] for p in P if p["match"]], pairs=P)

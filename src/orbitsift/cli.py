@@ -768,6 +768,29 @@ def cmd_lov(a, cfg):
     return summary
 
 
+def cmd_known_check(a, cfg):
+    from . import known
+    trk, obs = _obs(a.obs, a.trk)
+    arc = _arc(obs, cfg)
+    o = _fit(arc, cfg, quiet=True)
+    files = [known.mpc_file("Distant.txt", a.refresh)] + ([known.mpc_file("MPCORB.DAT.gz", a.refresh)] if a.mpcorb else [])
+    C = known.mpc_orbits(files)
+    sent = []
+    R = known.check(arc, C, o, obs_of=lambda d: sent.append(d) or known.get_obs(d, a.refresh), backend=a.backend, our_obs=obs,
+                    rules=dict(known.CHECK, clones=a.clones))
+    pairs = [{k: v for k, v in p.items() if k != "k"} for p in R["pairs"]]
+    possible = [p["desig"] for p in pairs if p["link"]["linkable"] and not p["match"]]
+    verdict = f"known:{R['matches'][0]}" if R["matches"] else f"possible:{possible[0]}" if possible else "none_found"
+    print(f"{trk}: {R['n_orbits']} MPC orbits, {R['screened']} screened at their own dates, "
+          f"{sum(p['link']['linkable'] for p in pairs)} linkable, matches: {', '.join(R['matches']) or 'none'}")
+    print(f"verdict {verdict}")
+    cat = [dict(file=f.name, downloaded=time.strftime("%Y-%m-%d %H:%M", time.localtime(f.stat().st_mtime))) for f in files]
+    summary = dict(verdict=verdict, trk=trk, catalogue=cat, n_orbits=R["n_orbits"], screened=R["screened"], matches=R["matches"],
+                   possible=possible, get_obs_sent=sent, backend=a.backend, pairs=pairs, rules=known.CHECK)
+    _dump(dict(trk=trk, orbit=_odict(o), summary=summary), a.out, a)
+    return summary
+
+
 def cmd_extract(a, cfg):
     from . import extract
     for f in (a.image, a.mask):
@@ -1078,6 +1101,20 @@ def dry_lov(a, cfg):
                  (5, 300), trk=trk, tiles=len(T))
 
 
+def dry_known_check(a, cfg):
+    from . import config
+    trk, _ = _obs(a.obs, a.trk)
+    fresh = lambda n: not a.refresh and (config.cache_dir() / "known" / n).exists() and \
+        time.time() - (config.cache_dir() / "known" / n).stat().st_mtime < 86400
+    items = [dict(service="mpc", what="Distant.txt (bulk orbits, once a day)", cached=fresh("Distant.txt"), mb=2, s=(2, 30))]
+    if a.mpcorb:
+        items.append(dict(service="mpc", what="MPCORB.DAT.gz (bulk orbits, once a day)", cached=fresh("MPCORB.DAT.gz"), mb=80, s=(30, 600)))
+    items.append(dict(service="mpc_get_obs", what="published astrometry by designation, for linkable pairs only (usually 0-2)",
+                      cached=False, n=None, s=(2, 60)))
+    return _plan(items, f"orbit fit of {trk}, screen of every MPC orbit at its own dates, local linkage: seconds; nothing about "
+                 "the object is sent", (2, 30), trk=trk)
+
+
 def dry_extract(a, cfg):
     return _plan([], "source extraction: ~1 s per CCD, no network", (1, 120))
 
@@ -1102,7 +1139,7 @@ def dry_export(a, cfg):
 
 
 DRY = {"fetch": dry_fetch, "link": dry_link, "vet": dry_vet, "run": dry_run, "fit": dry_fit, "precover": dry_precover,
-       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "extract": dry_extract, "identify": dry_identify, "lov": dry_lov, "unused": dry_unused, "itf": dry_itf, "export-ades": dry_export}
+       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "extract": dry_extract, "identify": dry_identify, "lov": dry_lov, "known-check": dry_known_check, "unused": dry_unused, "itf": dry_itf, "export-ades": dry_export}
 
 
 # ---- inputs key: an output whose stored key matches is up to date and is not recomputed ----
@@ -1115,6 +1152,8 @@ def _key(a, cfg):
     files = {k: hashlib.sha256(Path(getattr(a, k)).read_bytes()).hexdigest() for k in ("obs", "links") if getattr(a, k, None)}
     if a.cmd == "forced":
         args["end"] = _forced_end(a, cfg)
+    if a.cmd == "known-check":                  # the MPC files change every day: a result is up to date for that day
+        args["day"] = str(np.datetime64("today"))
     cf = {k: v for k, v in cfg.items() if k not in ("cache_dir", "net")}
     plug = (plugins.fingerprint("vetters") if a.cmd in ("vet", "run") else [],
             plugins.fingerprint("sources") if getattr(a, "source", None) else [])
@@ -1138,6 +1177,8 @@ def _out(a):
         return a.output or f"{_obs(a.obs, a.trk)[0]}_unused.json"
     if c == "identify":
         return a.output or f"{_obs(a.obs, a.trk)[0]}_identify.json"
+    if c == "known-check":
+        return a.output or f"{_obs(a.obs, a.trk)[0]}_knowncheck.json"
     if c == "lov":
         return a.output or f"{_obs(a.obs, a.trk)[0]}_lov.json"
     if c == "extract":
@@ -1333,6 +1374,22 @@ def build_parser():
     p.add_argument("--refresh", action="store_true", help="download the SBDB list again (recent discoveries)")
     p.add_argument("-o", "--output", help="output JSON (default <trk>_identify.json)")
     p.set_defaults(fn=cmd_identify)
+
+    p = add("known-check", help="designated objects that are this object: compared at THEIR observed dates, decided with their rows",
+            description="Known-object check the right way round: our orbit (and clones) at each MPC object's own first/middle/last "
+            "arc date against its MPC orbit there (Distant.txt; --mpcorb adds MPCORB objects with a > 5.5 AU), a local two-body "
+            "linkage with 5 positions of its orbit, then its published astrometry (MPC get-obs, by designation only) in a joint "
+            "fit: match = >= 90% of rows used, rms < 0.4\", every row < 1.5\". Catches designated objects with arcs of days to "
+            "weeks that a cone at our epochs misses. Nothing about the object is sent anywhere. It cannot see orbits not yet "
+            "published: run it again after the MPC's daily updates and before any submission.")
+    p.add_argument("obs", help="ADES PSV file with the observations (best the whole arc)")
+    p.add_argument("--trk", help="track id if the file holds several")
+    p.add_argument("--clones", type=int, default=40, help="orbit clones for our uncertainty at their dates (default 40)")
+    p.add_argument("--mpcorb", action="store_true", help="also MPCORB.DAT.gz (~80 MB) for objects with a > 5.5 AU not in Distant.txt")
+    p.add_argument("--refresh", action="store_true", help="download the MPC files and published rows again")
+    fitter(p)                                            # the joint fit of the decisive test; the screen is internal
+    p.add_argument("-o", "--output", help="output JSON (default <trk>_knowncheck.json)")
+    p.set_defaults(fn=cmd_known_check)
 
     p = add("lov", help="NSC DR2 detections of a short-arc object in other seasons, along its line of variations, with controls",
             description="Archive search along the line of variations: the LOV of the fit (dchi2 <= 16), its width from draws of "

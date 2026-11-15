@@ -152,6 +152,7 @@ matter of running tiles in parallel on several machines ([docs/guide-machines.md
 - [An end-to-end search on one tile](docs/guide-tile.md)
 - [Extending a short arc](docs/guide-extend.md)
 - [Other seasons along the line of variations](docs/guide-lov.md)
+- [The known-object check at the designated objects' own dates](docs/guide-known-check.md)
 - [Vetting and controls](docs/guide-vetting.md)
 - [Building a single-epoch catalogue from images](docs/guide-catalogue.md)
 - [Running on several machines](docs/guide-machines.md)
