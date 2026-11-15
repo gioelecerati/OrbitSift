@@ -128,3 +128,29 @@ def test_ps1_offset_recovers_a_known_zero_point(tmp_path, monkeypatch):
     o = images.ps1_offset([[a, d, f] for a, d, f in zip(ra, dec, flux)], "r", zp, apc, 18.5, -7.5)
     assert o["n"] == 12 and abs(o["offset"] + 0.10) < 1e-9
     assert images.ps1_offset([[a, d, f] for a, d, f in zip(ra, dec, flux)], "r", zp, apc, 18.5, -40.0) is None   # no PS1 there
+
+
+def test_gaia_falls_back_to_data_lab_grid(monkeypatch):
+    """Regression (15 Nov 2026): with the ESA archive unreachable, every frame's calibration query failed and real
+    objects were recorded as unmeasurable. Now the same stars come from Data Lab boxes of a fixed 0.1-deg grid, which
+    neighbouring CCDs share."""
+    rng = np.random.default_rng(3)
+    stars = np.c_[30 + rng.uniform(-0.3, 0.3, 4000), -20 + rng.uniform(-0.3, 0.3, 4000), rng.uniform(15, 21, 4000)]
+    head = images.GAIA_COLS.replace(" ", "")
+    esa, lab = [], []
+
+    def fetch(url, data=None, headers=None, timeout=None, retries=None):
+        q = urllib.parse.parse_qs(data.decode())["QUERY"][0]
+        if "esac" in url:
+            esa.append(q)
+            raise net.ServiceError("gea.esac.esa.int: no answer after 6 attempt(s)")
+        lab.append(q)
+        a0, a1, d0, d1 = (float(v) for v in re.findall(r"(?:ra|dec) [<>]=? (-?[\d.]+)", q))
+        keep = [s.tolist() for s in stars if a0 <= s[0] < a1 and d0 <= s[1] < d1 and s[2] < 20.5]
+        return ("\n".join([head] + [f"{a!r},{d!r},1.0,2.0,{g!r}" for a, d, g in keep]) + "\n").encode()
+    monkeypatch.setattr(net, "fetch", fetch)
+    S = images.gaia_stars(30.004, -19.997)
+    ref = stars[(images._sep(stars[:, 0], stars[:, 1], 30.004, -19.997) <= 0.07) & (stars[:, 2] < 20.5)]
+    assert len(esa) == 1 and len(lab) == 4 and sorted(S["ra"]) == sorted(ref[:, 0]) and len(ref) > 50
+    images.gaia_stars(30.014, -19.99)                    # a neighbouring CCD: the same four boxes, from the cache
+    assert len(esa) == 2 and len(lab) == 4

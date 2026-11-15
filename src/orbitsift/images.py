@@ -169,11 +169,17 @@ def gaia_prefetch(centres, radius=0.09, gmax=20.5, per_query=40):
     """Fetch Gaia DR3 stars for many CCDs in a few TAP queries (``per_query`` circles each, instead of one
     ~1 min query per CCD). centres: [(ra, dec)] of the planned ``gaia_stars`` calls; a later
     ``gaia_stars(ra, dec, r)`` whose circle lies inside one of these is cut from the bulk rows and cached
-    as usual. ``radius`` must exceed 0.07 deg by the centre error. Held in memory for this process."""
+    as usual. ``radius`` must exceed 0.07 deg by the centre error. Held in memory for this process. Best effort:
+    a group the ESA archive does not answer is left to ``gaia_stars`` (and its Data Lab fallback)."""
     todo = [(float(a), float(d)) for a, d in centres]
     for k in range(0, len(todo), per_query):
         ch = todo[k:k + per_query]
-        txt = _gaia_query(" OR ".join(_circle(a, d, radius) for a, d in ch), gmax)
+        try:
+            txt = _gaia_query(" OR ".join(_circle(a, d, radius) for a, d in ch), gmax)
+        except net.ServiceError:
+            continue
+        if not txt.startswith("ra,"):
+            continue
         lines = [x for x in txt.splitlines() if x]
         rows = list(csv.reader(lines[1:]))
         ra = np.array([float(r[0]) for r in rows])
@@ -182,8 +188,34 @@ def gaia_prefetch(centres, radius=0.09, gmax=20.5, per_query=40):
             _gaia_bulk.append((a, d, radius, gmax, lines[0], lines[1:], ra, de))
 
 
+GAIA_GRID = 0.1                 # deg: cells of the Data Lab fallback (RA and Dec)
+
+
+def _gaia_grid(ra, dec, radius, gmax):
+    """The rows of ``_gaia_query`` for one circle from Data Lab's copy of Gaia DR3 (gaia_dr3.gaia_source), put
+    together from cached boxes of a fixed 0.1-deg grid (neighbouring CCDs share them) -> the same CSV text (columns
+    GAIA_COLS; the values as Data Lab prints them)."""
+    from . import catalog
+    g = GAIA_GRID
+    c = max(np.cos(np.radians(min(89.9, abs(dec) + radius))), 1e-3)
+    rows = []
+    for i in range(int(np.floor((dec - radius) / g)), int(np.floor((dec + radius) / g)) + 1):
+        for j in sorted({k % round(360 / g) for k in range(int(np.floor((ra - radius / c) / g)), int(np.floor((ra + radius / c) / g)) + 1)}):
+            a0, d0 = j * g, i * g
+            rows += catalog.cached(f"gaia3grid_{j}_{i}_{gmax:g}", f"SELECT {GAIA_COLS} FROM gaia_dr3.gaia_source WHERE "
+                                   f"ra >= {a0:.1f} AND ra < {a0 + g:.1f} AND dec >= {d0:.1f} AND dec < {d0 + g:.1f} "
+                                   f"AND phot_g_mean_mag < {gmax}")
+    rows = [r for r in rows if r.get("ra")]
+    keep = [r for r, s in zip(rows, _sep(np.array([float(r["ra"]) for r in rows]), np.array([float(r["dec"]) for r in rows]),
+                                         ra, dec)) if s <= radius] if rows else []
+    cols = [k.strip() for k in GAIA_COLS.split(",")]
+    return "\n".join([",".join(cols)] + [",".join(r[k] for k in cols) for r in keep]) + "\n"
+
+
 def gaia_stars(ra, dec, radius=0.07, gmax=20.5):
-    """Gaia DR3 stars (ra, dec, pmra, pmdec, phot_g_mean_mag) within radius deg; cached."""
+    """Gaia DR3 stars (ra, dec, pmra, pmdec, phot_g_mean_mag) within radius deg; cached. From the ESA archive; when it
+    does not answer (or answers with an error page), from NOIRLab Data Lab on a fixed 0.1-deg grid (``_gaia_grid``):
+    a frame is then calibrated, not lost to a calibration-service outage."""
     path = config.cache_dir() / "gaia" / f"{ra:.4f}_{dec:.4f}_{radius:g}.csv"
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -192,9 +224,12 @@ def gaia_stars(ra, dec, radius=0.07, gmax=20.5):
             m = np.flatnonzero(_sep(bulk[6], bulk[7], ra, dec) <= radius)
             txt = "\n".join([bulk[4]] + [bulk[5][i] for i in m]) + "\n"
         else:
-            txt = _gaia_query(_circle(ra, dec, radius), gmax)
-        if not txt.startswith("ra,"):                                   # an error page, not the CSV: never cache it
-            raise net.ServiceError("Gaia TAP: unexpected answer " + txt[:200])
+            try:
+                txt = _gaia_query(_circle(ra, dec, radius), gmax)
+                if not txt.startswith("ra,"):                           # an error page, not the CSV: never cache it
+                    raise net.ServiceError("Gaia TAP: unexpected answer " + txt[:200])
+            except net.ServiceError:
+                txt = _gaia_grid(ra, dec, radius, gmax)
         net.save(path, txt)
     rows = list(csv.DictReader(io.StringIO(path.read_text())))
     f = lambda k: np.array([float(r[k]) if r[k] else np.nan for r in rows])
