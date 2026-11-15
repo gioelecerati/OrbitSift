@@ -314,13 +314,19 @@ def stage_a(arc, orb, L, D, H=None, rules=RULES, log=print):
     XD, sD = L.dense(ejd[wn], eob[wn], rules["spacing"])
     # coarse pass, all detections at once: distance to the LOV sampled every 0.1 deg at their own epoch
     XC, _ = L.dense(ejd[wn], eob[wn], 360.0)
-    UC = _radec_chunks(XC, orb.t0, ejd, eob)                                              # (n_c, E, 3)
     Uq = orbit.unit(D["ra"], D["dec"])
     near = np.zeros(len(Uq), bool)
     lim = np.cos(np.radians((180.0 + rules["tol_max"] + 30.0) / 3600))                     # half step + tolerance + slack
-    step = max(1, int(4e6 // max(1, len(XC))))
-    for k in range(0, len(Uq), step):
-        near[k:k + step] = np.einsum("cnk,nk->cn", UC[:, inv[k:k + step]], Uq[k:k + step]).max(0) > lim
+    order = np.argsort(inv, kind="stable")                                                 # detections by exposure
+    bound = np.searchsorted(inv[order], np.arange(len(ue) + 1))
+    step = max(1, int(4e6 // max(1, len(XC))))                                             # ~100 MB per einsum block
+    for e0 in range(0, len(ue), 512):
+        e1 = min(e0 + 512, len(ue))
+        UC = _radec_chunks(XC, orb.t0, ejd[e0:e1], eob[e0:e1])                             # (n_c, exposures, 3)
+        q = order[bound[e0]:bound[e1]]
+        for k in range(0, len(q), step):
+            qq = q[k:k + step]
+            near[qq] = np.einsum("cnk,nk->cn", UC[:, inv[qq] - e0], Uq[qq]).max(0) > lim
     sel = np.unique(inv[near])
     log(f"  stage A: {len(ue)} exposures, {len(Uq)} detections, {near.sum()} near the LOV on {len(sel)} exposures; "
         f"dense LOV {len(sD)} states")
@@ -330,8 +336,7 @@ def stage_a(arc, orb, L, D, H=None, rules=RULES, log=print):
     W = {int(n): (a, w) for n, a, w in zip(en[wn], tol_n, sw_n)}
     tmid = 0.5 * (arc.mjd.min() + arc.mjd.max())
     cands = []
-    qi = np.flatnonzero(near)
-    qi = qi[np.argsort(inv[qi], kind="stable")]
+    qi = order[near[order]]
     lo = np.searchsorted(inv[qi], sel)
     hi = np.searchsorted(inv[qi], sel, "right")
     for c0 in range(0, len(sel), 64):
