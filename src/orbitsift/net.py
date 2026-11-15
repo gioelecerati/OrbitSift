@@ -68,9 +68,9 @@ def save(path, data):
     os.replace(tmp, path)
 
 
-def fetch(url, data=None, headers=None, timeout=None, retries=None, deadline=None):
-    """Return the body of ``url`` (POST if ``data`` is given). Retries on network errors, HTTP 429 and
-    5xx with backoff 10, 20, 40 ... s (max 300 s); other HTTP errors raise at once. Each attempt has
+def fetch(url, data=None, headers=None, timeout=None, retries=None, deadline=None, method=None):
+    """Return the body of ``url`` (POST if ``data`` is given, unless ``method`` says otherwise: the MPC's get-obs wants a
+    GET with a JSON body). Retries on network errors, HTTP 429 and 5xx with backoff 10, 20, 40 ... s (max 300 s); other HTTP errors raise at once. Each attempt has
     ``timeout`` seconds of wall clock (default ``timeout_s``), the whole call ``deadline`` seconds (default
     ``deadline_s``) including the waits: no retry starts after it. When the service never answers, it raises
     ServiceError naming the host, the attempts, the time and the last error."""
@@ -87,7 +87,7 @@ def fetch(url, data=None, headers=None, timeout=None, retries=None, deadline=Non
             if left <= 0:
                 break
             try:
-                req = urllib.request.Request(url, data, {"User-Agent": USER_AGENT, **(headers or {})})
+                req = urllib.request.Request(url, data, {"User-Agent": USER_AGENT, **(headers or {})}, method=method)
                 t = min(float(timeout), left)
                 with urllib.request.urlopen(req, timeout=t) as r:
                     return _read(r, time.monotonic() + t)
