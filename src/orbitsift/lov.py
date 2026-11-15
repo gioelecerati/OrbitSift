@@ -584,7 +584,9 @@ def verify(arc, points, cutouts, r_min=5.0, r_max=200.0, rules=IMAGE, state=None
     fit at 24 control offsets (60-120") gives the control pass rate. Verified = loo_ok and img_ok; the arc is refitted
     with the verified image positions. ``confirmed``: verified points on >= 2 nights of one season other than the arc's,
     refit bound with rms <= 0.2". The orbits are local fits from ``state`` (x0, v0 at arc.t0: the hit's ``x``, ``v``) or
-    from ``orbit.fit`` of the arc plus all points. -> dict(points, verified, new_season_nights, orbit, confirmed)."""
+    from ``orbit.fit`` of the arc plus all points. Point status: ``measured``, ``off_image`` (no cutout holds it) or
+    ``failed`` (a download or a frame's calibration query failed: ``error``; unknown, not absent).
+    -> dict(points, verified, failed, new_season_nights, orbit, confirmed)."""
     from . import extend, images
     sig = RULES["sig_cat"]
     P = [dict(p) for p in points]
@@ -603,19 +605,26 @@ def verify(arc, points, cutouts, r_min=5.0, r_max=200.0, rules=IMAGE, state=None
         p["loo_ok"] = p["loo_sep"] <= max(rules["loo_min"], 3 * s68)
         p.update(status="off_image", img_ok=False)
         ok = lambda m: bool(m and m["snr"] >= rules["snr"] and images.point_like(m["snr"], m["shape"]) and not m["masked"] and m["offset"] <= R)
-        for path in cutouts(p) or []:
+        try:
+            paths = cutouts(p) or []
+        except extend.SKIP as e:                     # a failed download is a failure, never "not on the image"
+            p.update(status="failed", error=f"cutouts: {type(e).__name__}: {str(e)[:200]}")
+            continue
+        for path in paths:
             try:
                 fr = extend.Frame(path, ra, de)
-            except extend.SKIP:
+                x, y = fr.sky2pix(ra, de)
+                if not (np.isfinite(x[0]) and 20 < x[0] < fr.r.shape[1] - 20 and 20 < y[0] < fr.r.shape[0] - 20):
+                    continue
+                m = extend.point(fr, ra, de, R)
+                c = np.cos(np.radians(de))
+                ctl = [ok(extend.point(fr, ra + dx / 3600 / c, de + dy / 3600, R)) for dx, dy in extend.CONTROLS[:rules["controls"]]]
+            except extend.SKIP as e:                 # e.g. the Gaia or Legacy Survey query of the calibration
+                p.update(status="failed", error=f"{path}: {type(e).__name__}: {str(e)[:200]}")
                 continue
-            x, y = fr.sky2pix(ra, de)
-            if not (np.isfinite(x[0]) and 20 < x[0] < fr.r.shape[1] - 20 and 20 < y[0] < fr.r.shape[0] - 20):
-                continue
-            m = extend.point(fr, ra, de, R)
-            c = np.cos(np.radians(de))
-            ctl = [ok(extend.point(fr, ra + dx / 3600 / c, de + dy / 3600, R)) for dx, dy in extend.CONTROLS[:rules["controls"]]]
             p.update(status="measured", path=str(path), meas=m, ctl_n=len(ctl), ctl_pass=int(sum(ctl)),
                      img_ok=ok(m) and float(_sep(m["ra"], m["dec"], p["ra"], p["dec"])) <= rules["cat_sep"])
+            p.pop("error", None)
             break
     V = [p for p in P if p["loo_ok"] and p["img_ok"]]
     o = None
@@ -629,5 +638,5 @@ def verify(arc, points, cutouts, r_min=5.0, r_max=200.0, rules=IMAGE, state=None
         y = int(season(p["mid"], tmid))
         if y != 0 and int(night(p["mid"])) not in set(night(arc.mjd).tolist()):
             per.setdefault(y, set()).add(int(night(p["mid"])))
-    return dict(points=P, verified=len(V), new_season_nights={str(k): len(v) for k, v in sorted(per.items())},
+    return dict(points=P, verified=len(V), failed=sum(p["status"] == "failed" for p in P), new_season_nights={str(k): len(v) for k, v in sorted(per.items())},
                 orbit=o, confirmed=bool(o is not None and o.bound and o.rms <= RULES["rms_max"] and max(map(len, per.values()), default=0) >= 2))

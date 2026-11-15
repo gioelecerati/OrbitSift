@@ -134,3 +134,61 @@ def test_cli_json(syn, tmp_path, monkeypatch, capsys):
     r = json.loads(capsys.readouterr().out)["result"]
     assert code == 0 and r["verdict"] == "strong" and r["controls"] == {"1": {"n_hits": 0, "n_strong": 0}}
     assert r["best"]["new_nights"] == 5 and json.loads((tmp_path / "OS0001_lov.json").read_text())["summary"]["clean"]
+
+
+def test_verify_reports_a_failed_frame_as_failed(tmp_path, monkeypatch):
+    """A download or a calibration query that fails is a failure of that point, never "off_image"."""
+    from orbitsift import extend, net
+    from test_extend import _synthetic
+    p, ra0, dec0 = _synthetic(tmp_path, monkeypatch)
+    am = np.array([57360.1, 57370.1, 57381.1])
+    X = orbit.state_from_elements(44.0, 0.05, 10.0, 100.0, 50.0, 0.0, 2457370.5)
+    ra, de = orbit.predict(X, 2457370.5, am, "W84")
+    arc = orbit.Arc(am, ra[0], de[0], 0.1)
+    rb, db = orbit.predict(X, 2457370.5, [57010.1, 57020.1], "W84")
+    pts = [dict(mid=m, ra=r, dec=d, site="W84", night=int(m - 0.5)) for m, r, d in zip((57010.1, 57020.1), rb[0], db[0])]
+    o = orbit.fit(arc.extend([q["mid"] for q in pts], [q["ra"] for q in pts], [q["dec"] for q in pts], 0.15), 5.0, 200.0)
+
+    def down(q):
+        raise net.ServiceError("astroarchive.noirlab.edu: no answer")
+    V = lov.verify(arc, pts, down, state=(o.x0, o.v0))
+    assert [q["status"] for q in V["points"]] == ["failed", "failed"] and V["failed"] == 2 and V["verified"] == 0
+    assert "ServiceError" in V["points"][0]["error"]
+
+    def no_gaia(*a, **k):
+        raise net.ServiceError("datalab.noirlab.edu: no answer")
+    monkeypatch.setattr(extend, "Frame", no_gaia)
+    V = lov.verify(arc, pts, lambda q: [p], state=(o.x0, o.v0))
+    assert V["failed"] == 2 and all(not q["img_ok"] for q in V["points"])
+
+
+def test_cli_verify_fetches_each_point_and_keeps_failures(syn, tmp_path, monkeypatch, capsys):
+    """lov --verify: one NOIRLab fetch per point of the best hit (by its DECam exposure id); a fetch that fails marks that
+    point failed and the output incomplete (a re-run measures it again), the others with no CCD are off_image."""
+    import json
+
+    from orbitsift import ades, cli, net
+    from orbitsift.archives import noirlab
+    arc, mags, source = syn
+    psv = tmp_path / "syn.psv"
+    ades.write(psv, [(ades.header("J. Smith", ["A. Observer"]), [ades.row("OS0001", m, r, d, 0.1, 0.1, g, 0.1, "r")
+                                                                 for m, r, d, (g, _) in zip(arc.mjd, arc.ra, arc.dec, mags)])])
+    c4d = lambda box, m0, m1, sigma: (lambda d: dict(d, exposure=np.char.add("c4d_150101_000000_", d["exposure"])))(source(box, m0, m1))
+    monkeypatch.setattr(lov, "nsc", c4d)
+    calls = []
+
+    def fetch(exp, pos, outdir):
+        calls.append(exp["id"])
+        if len(calls) == 1:
+            raise net.ServiceError("astroarchive.noirlab.edu: no answer after 6 attempt(s)")
+        ra, dec = pos(exp["mjd"], "W84")
+        assert len(ra) == 2 and np.all(np.isfinite(ra))                 # the catalogue row and the prediction
+        return []
+    monkeypatch.setattr(noirlab, "fetch", fetch)
+    monkeypatch.chdir(tmp_path)
+    code = cli.main(["lov", str(psv), "--start", "2013-11-01", "--end", "2018-05-15", "--controls", "", "--verify", "--json"])
+    r = json.loads(capsys.readouterr().out)["result"]
+    v = r["verify"]
+    assert code == 0 and r["verdict"] == "strong" and len(calls) == len(v["points"]) >= 5
+    assert calls[0] == "c4d_150101_000000" and v["failed"] == 1 and not v["confirmed"] and r["complete"] is False
+    assert [q["status"] for q in v["points"]].count("off_image") == len(calls) - 1

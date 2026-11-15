@@ -763,9 +763,30 @@ def cmd_lov(a, cfg):
                    n_hits=real["n_hits"], n_strong=real["n_strong"], controls=ctl, clean=R["clean"],
                    best=best and {k: best[k] for k in ("hit", "strong", "new_nights", "nights", "new_season_nights", "rms", "elements")},
                    loso=R.get("loso"), rules=lov.RULES)
+    V = None
+    if a.verify and best and best["hit"]:
+        V = lov.verify(arc, best["points"], _lov_cutouts, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"], state=(best["x"], best["v"]))
+        print(f"  images: {V['verified']} of {len(V['points'])} points verified, {V['failed']} failed (network or calibration: "
+              f"re-run), new-season nights {V['new_season_nights']} -> {'confirmed' if V['confirmed'] else 'not confirmed'}")
+        summary["verify"] = dict({k: V[k] for k in ("verified", "failed", "new_season_nights", "confirmed")},
+                                 points=[{k: q.get(k) for k in ("exposure", "night", "season", "status", "loo_ok", "img_ok", "error")}
+                                         for q in V["points"]])
+        V = dict(V, orbit=V["orbit"] and _odict(V["orbit"]))
+        summary["complete"] = not V["failed"]             # a re-run measures the failed frames again
     _dump(dict(trk=trk, orbit=_odict(real["orbit"]), real=_lov_result(real),
-               controls={str(k): _lov_result(c) for k, c in R["controls"].items()}, loso=R.get("loso"), summary=summary), a.out, a)
+               controls={str(k): _lov_result(c) for k, c in R["controls"].items()}, loso=R.get("loso"), verify=V, summary=summary), a.out, a)
     return summary
+
+
+def _lov_cutouts(p):
+    """Cutouts of a hit point for ``lov.verify``: its DECam CCD from the NOIRLab archive (``archives.noirlab``: net.fetch
+    throttling, retries and time limits; CCD lists and cuts cached), around the catalogue row and the prediction."""
+    from .archives import cache, noirlab
+    if not p["exposure"].startswith("c4d_"):
+        return []
+    A, D = np.array([p["ra"], p["pred_ra"]]), np.array([p["dec"], p["pred_dec"]])
+    e = dict(archive="noirlab", inst="DECam", id=p["exposure"][:17], mjd=p["mid"], exptime=0.0)
+    return noirlab.fetch(e, lambda m, site: (A, D), cache("cut", "x").parent)
 
 
 def cmd_known_check(a, cfg):
@@ -1097,6 +1118,9 @@ def dry_lov(a, cfg):
     if n:
         items.append(dict(service="datalab_tap", what=f"tiles of {n} control(s), 3-6 deg away (about as many per control)",
                           cached=False, n=None))
+    if a.verify:
+        items.append(dict(service="noirlab_archive", what="CCD search and download (~32 MB) per point of the best hit, if any; "
+                          "Gaia DR3 and LS DR10 of each cutout", cached=False, n=None, s=(10, 120)))
     return _plan(items, f"LOV of {trk} ({len(T)} tiles), stage A/B on the real arc and {n} control(s): seconds to minutes",
                  (5, 300), trk=trk, tiles=len(T))
 
@@ -1404,6 +1428,8 @@ def build_parser():
     p.add_argument("--end", default="2019-12-31", help="last date searched (default 2019-12-31: the end of NSC DR2)")
     p.add_argument("--controls", default="1,2,3,4", help="controls to run: 1,2,3,4 = rotations by +3,-3,+6,-6 deg "
                    "(default all; '' none)")
+    p.add_argument("--verify", action="store_true", help="measure the best hit's points on their DECam images (lov.verify; "
+                   "one NOIRLab CCD download, ~32 MB, per point)")
     p.add_argument("-o", "--output", help="output JSON (default <trk>_lov.json)")
     p.set_defaults(fn=cmd_lov)
 
