@@ -6,9 +6,15 @@ sources are 5-sigma peaks of the image smoothed with a sigma = 1.6 px Gaussian t
 at least 2 px from a masked pixel; positions are the first moments in 5x5 px (through the CP WCS), magnitudes are 4-px
 aperture sums on the CP zero point (MAGZERO), widths come from the second moments in 9x9 px.
 
-DQ code 7 (a transient: present in this exposure and not in the others of the stack, which is exactly what a moving
-object is) is not masked; rows next to such a pixel are tagged ``dq7``. Masking it lost most known TNOs on 120-s VR
-exposures taken in dense sequences.
+DQ code 7 ("diff detect": a transient the CP found by differencing the exposure against the others of the same field,
+which is exactly what a moving object is) is kept by default (``keep_dq7``); rows next to such a pixel are tagged
+``dq7``. Measured on 3,830 DECam exposures of 2020-2026 (2,988 random ones and 842 of one field) against 894 predictions
+of known movers (survey, 14 Nov 2026): 136 mover detections exist only with code 7 kept, against 492 without it (21.7%
+of all; 0.0 in the controls). The flag sits on movers in same-night same-band repeat sequences: by repeats within 1.1 deg,
+0 of 306 detections at 0, 0 of 101 at 1-3, 4 at 4-9, 132 of 183 at 10 or more; down to the detection limit (35% of the
+movers detected at S/N 5-8 there). It also appears without repeats in 2016-17 CP versions (on 63-74% of the CCD masks of
+one field). An extraction that masks every non-zero code loses those detections; masking code 7 (``keep_dq7=False``,
+``extract --mask-dq7``) is for comparisons with catalogues built that way.
 
 Rows are not cut: artefacts (``fwhm`` well below the exposure's ``fwhm_med``, ``nbad`` > 0) are for the user to drop.
 First moments lock to the pixel grid (scatter ~0.05" per axis on bright stars); exposures without MAGZERO give
@@ -86,9 +92,10 @@ def detect(img, bad, nsig=5.0, mesh=128, r_ap=4.0):
     return x + mx, y + my, flux, noise[y, x] * np.sqrt(m.sum()), nbad, fwhm_px
 
 
-def extract(ooi, ood, log=print):
+def extract(ooi, ood, log=print, keep_dq7=True):
     """Catalogue of one CP exposure (or of the CCDs a file holds): ``ooi`` image and ``ood`` data-quality file, same HDUs.
-    -> (array (n, 8) with COLUMNS; fwhm in arcsec, dq7 0/1), dict(mjd (mid-exposure), zp, filt, exptime, expnum))."""
+    Pixels with a non-zero DQ code are masked, except code 7 while ``keep_dq7`` (see the module notes).
+    -> (array (n, 8) with COLUMNS; fwhm in arcsec, dq7 0/1), dict(mjd (mid-exposure), zp, filt, exptime, expnum, dq7_kept))."""
     import warnings
 
     from astropy.io import fits
@@ -105,7 +112,7 @@ def extract(ooi, ood, log=print):
                     continue
                 img = hdu.data.astype(np.float32)
                 q = Q[k].data
-                bad = ~np.isfinite(img) | ((q > 0) & (q != 7))
+                bad = ~np.isfinite(img) | ((q > 0) & ((q != 7) | (not keep_dq7)))
                 x, y, fl, fe, nb, fw = detect(np.where(bad, 0, img), bad)
                 ix, iy = np.rint(x).astype(int), np.rint(y).astype(int)
                 t7 = np.zeros(len(x), bool)
@@ -120,7 +127,7 @@ def extract(ooi, ood, log=print):
                               np.full(ok.sum(), hdu.header.get("CCDNUM", k)), t7[ok]])
     a = np.concatenate(rows) if rows else np.zeros((0, len(COLUMNS)))
     return a, dict(mjd=float(mjd), zp=float(zp), filt=str(h0.get("FILTER", "?")).split()[0], exptime=float(h0["EXPTIME"]),
-                   expnum=h0.get("EXPNUM"))
+                   expnum=h0.get("EXPNUM"), dq7_kept=bool(keep_dq7))
 
 
 def summarize(a, meta):

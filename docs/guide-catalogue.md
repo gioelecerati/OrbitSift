@@ -57,7 +57,24 @@ ra,dec,mag,magerr,fwhm,nbad,ccd,dq7
 
 `mag` is a 4-px aperture magnitude on the CP zero point (it misses the aperture correction, about 0.3 mag for
 faint point sources); `fwhm` is in arcsec; `nbad` counts masked pixels in the aperture; `dq7` = 1 marks a source next
-to a pixel flagged as a transient (CP DQ code 7). Those are kept on purpose: a moving object is a transient.
+to a pixel flagged as a transient (CP DQ code 7, "diff detect"). Those are kept on purpose: a moving object is a
+transient. Every other non-zero DQ code is masked.
+
+Why the default keeps code 7 (survey measurement, 14 Nov 2026: 3,830 DECam exposures of 2020-2026 against 894 predicted
+positions of known movers): 136 mover detections exist only with code 7 kept, against 492 without it, 21.7% of all, and
+none in the controls. The CP sets the flag on movers in same-night same-band repeat sequences, down to the detection
+limit:
+
+| same-night same-band repeats within 1.1 deg | mover detections on code 7 |
+|---|---|
+| 0 | 0 of 306 |
+| 1-3 | 0 of 101 |
+| 4-9 | 4 (10.5%) |
+| 10 or more | 132 of 183 (72%) |
+
+So in 2020-2026 data it matters only in repeat sequences, where an extraction that masks every non-zero code loses most
+movers; in 2016-17 CP versions the flag also appears without repeats (63-74% of the CCD masks of one field). Use
+`--mask-dq7` only to compare with a catalogue built that way.
 
 ## 4. Clean
 

@@ -822,7 +822,7 @@ def cmd_extract(a, cfg):
     for f in (a.image, a.mask):
         if not Path(f).exists():
             raise BadInput(f"{f}: no such file")
-    rows, meta = extract.extract(a.image, a.mask)
+    rows, meta = extract.extract(a.image, a.mask, keep_dq7=not a.mask_dq7)
     meta = extract.summarize(rows, meta)
     csv = str(Path(a.out).with_suffix("").with_suffix("")) + ".csv.gz" if a.out.endswith(".json") else a.out + ".csv.gz"
     extract.write_csv(rows, csv)
@@ -1441,6 +1441,8 @@ def build_parser():
     p = add("extract", help="single-epoch source catalogue of a DECam Community Pipeline exposure (image + data-quality mask)")
     p.add_argument("image", help="CP image (*_ooi_*.fits.fz), all CCDs or some")
     p.add_argument("mask", help="its data-quality file (*_ood_*.fits.fz, same CCDs)")
+    p.add_argument("--mask-dq7", action="store_true", help="also mask DQ code 7 (CP 'diff detect'); kept by default because it "
+                   "sits on moving objects in repeat sequences (docs/guide-catalogue.md)")
     p.add_argument("-o", "--output", help="output JSON (default <image>_cat.json; the rows go to <same name>.csv.gz)")
     p.set_defaults(fn=cmd_extract)
 
