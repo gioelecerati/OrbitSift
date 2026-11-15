@@ -2,12 +2,14 @@
 cut and deleted (the archive has no cutout service). Also the older NOIRLab imagers (KPNO 90prime, Mosaic-1.1/3, CTIO
 Mosaic-2): their SSOIS rows carry the md5 of a raw or processed file; the instcal file of the same exposure (same
 DATE-OBS) is used when public, otherwise the raw one, overscan-subtracted and trimmed (no flat)."""
+import hashlib
+import json
 import math
 import tempfile
 
 import numpy as np
 
-from .. import config, images, orbit
+from .. import config, images, net, orbit
 from . import PAD, box, cache, cached_json, section, stale, write_cut
 
 # SSOIS name -> (NOIRLab instrument, MPC site, short name)
@@ -35,11 +37,9 @@ def exposures(rows, V=None):
 
 
 def _find(search):
-    import json as _json
-    from .. import net
     body = dict(outfields=["md5sum", "archive_filename", "release_date", "proc_type", "prod_type", "dateobs_min", "caldat", "instrument"],
                 search=search)
-    return _json.loads(net.fetch(f"{images.ARCHIVE}/api/adv_search/find/?limit=5000&format=json", data=_json.dumps(body).encode(),
+    return json.loads(net.fetch(f"{images.ARCHIVE}/api/adv_search/find/?limit=5000&format=json", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"}, timeout=900))[1:]
 
 
@@ -64,9 +64,8 @@ def product(exp):
 
 
 def _headers(md5):
-    from .. import net
     return cached_json(cache("noirlab", "hdr", md5 + ".json.gz"),
-                       lambda: __import__("json").loads(net.fetch(f"{images.ARCHIVE}/api/header/{md5}/?format=json", timeout=300)))
+                       lambda: json.loads(net.fetch(f"{images.ARCHIVE}/api/header/{md5}/?format=json", timeout=300)))
 
 
 def _fetch_other(exp, pos, outdir):
@@ -102,7 +101,7 @@ def _fetch_other(exp, pos, outdir):
         b = box(w, nx, ny, ra, dec, PAD / pix)
         if b is None:
             continue
-        path = outdir / f"{exp['inst']}_{exp['id']}_{k}.fits.fz"
+        path = outdir / poskey(ra, dec) / f"{exp['inst']}_{exp['id']}_{k}.fits.fz"
         if stale(path, ra, dec, PAD / pix):
             with tempfile.TemporaryDirectory(dir=config.cache_dir()) as tmp:
                 with fits.open(images.retrieve(dict(p, hdu_idx=k - 1), tmp)) as f:
@@ -117,8 +116,18 @@ def _fetch_other(exp, pos, outdir):
     return paths
 
 
+def poskey(ra, dec):
+    """Cache key of a set of positions (rounded to 1e-5 deg): CCD lists and cuts are made for these positions only."""
+    a = np.round(np.c_[np.atleast_1d(ra) % 360, np.atleast_1d(dec)].astype(float), 5) + 0.0      # (+ 0.0: no -0.0)
+    return hashlib.sha1(a.tobytes()).hexdigest()[:16]
+
+
 def ccds(exp, ra, dec):
-    """Public instcal HDUs of the exposure that hold any of the positions (one per CCD, reprocessed ls9 version first)."""
+    """Public instcal HDUs of the exposure that hold any of the positions (one per CCD, reprocessed ls9 version first).
+    Cached under the exposure AND the positions: the list holds only the CCDs that hold these positions, so another
+    object on the same exposure (or a moved cloud) never reuses it. Keyed by exposure alone, the first object measured
+    on an exposure fixed the CCDs of every later one: those then measured nothing ('no CCD' or off the cut) although a
+    CCD held them (found in the survey on 15 Nov 2026: ~1,900 frames). Empty lists are not cached."""
     def hold(x):
         dx = ((ra - x["ra_center"] + 180) % 360 - 180) * np.cos(np.radians(dec))
         return bool(((np.abs(dx) < images.CCD_HALF[0]) & (np.abs(dec - x["dec_center"]) < images.CCD_HALF[1])).any())
@@ -141,14 +150,12 @@ def ccds(exp, ra, dec):
                                                    "ra_center", "dec_center")}
         best = {k: v for k, (_, v) in best.items()}
         return sorted(best.values(), key=lambda x: x["hdu_idx"])
-    # the cached list holds only the CCDs that touched the FIRST caller's clones: another object on the same exposure (or a
-    # moved cloud) would get those CCDs and silently measure nothing -> search again when a needed CCD is missing
-    path = cache("noirlab", exp["id"] + ".json")
-    got = cached_json(path, lambda: find() or by_header(exp, ra, dec))
-    # ponytail: an EMPTY cached list (or an old one without centres) is not re-checked; key by cloud if that ever matters
-    if got and all("ra_center" in x for x in got) and not any(hold(x) for x in got):
-        path.unlink()
-        got = cached_json(path, find)
+    path = cache("noirlab", "pos", f"{exp['id']}_{poskey(ra, dec)}.json")      # (the old per-exposure files are not read)
+    if path.exists():
+        return json.loads(path.read_bytes())
+    got = find() or by_header(exp, ra, dec)
+    if got:
+        net.save(path, json.dumps(got))
     return got
 
 
@@ -158,11 +165,9 @@ def by_header(exp, ra, dec):
     public instcal files of the exposure with adv_search (date + box), read their HDU headers (JSON, no pixels) and keep the
     HDUs whose footprint holds a position. Newest file version first. UNTESTED here (written offline from dmeas._hdr_ccds)."""
     import datetime
-    import json as _json
     import warnings
     from astropy.io import fits
     from astropy.wcs import WCS, FITSFixedWarning
-    from .. import net
     a0, d0 = orbit.centre_ra(ra, np.median), float(np.median(dec))
     day = datetime.date(2000 + int(exp["id"][4:6]), int(exp["id"][6:8]), int(exp["id"][8:10]))
     c = 1 / max(np.cos(np.radians(d0)), 0.05)
@@ -170,13 +175,13 @@ def by_header(exp, ra, dec):
                 search=[["instrument", "decam"], ["proc_type", "instcal"], ["prod_type", "image"],
                         ["caldat", str(day - datetime.timedelta(1)), str(day)],
                         ["ra_center", (a0 - 1.2 * c) % 360, (a0 + 1.2 * c) % 360], ["dec_center", d0 - 1.2, d0 + 1.2]])
-    res = _json.loads(net.fetch(f"{images.ARCHIVE}/api/adv_search/find/?limit=2000&format=json", data=_json.dumps(body).encode(),
+    res = json.loads(net.fetch(f"{images.ARCHIVE}/api/adv_search/find/?limit=2000&format=json", data=json.dumps(body).encode(),
                                 headers={"Content-Type": "application/json"}, timeout=900))[1:]
     today = str(np.datetime64("today"))
     vs = sorted((x for x in res if x["archive_filename"].split("/")[-1].startswith(exp["id"]) and str(x.get("release_date", "9999"))[:10] <= today),
                 key=lambda x: x["archive_filename"], reverse=True)
     for x in vs:
-        H = _json.loads(net.fetch(f"{images.ARCHIVE}/api/header/{x['md5sum']}/?format=json", timeout=300))
+        H = _headers(x["md5sum"])                     # cached: the lists are per position, the headers are not
         out = []
         for k, e in enumerate(H[1:]):
             if "CRVAL1" not in e or "NAXIS1" not in e:
@@ -201,7 +206,7 @@ def fetch(exp, pos, outdir):
     ra, dec = pos(exp["mjd"] + exp["exptime"] / 2 / 86400, SITE)
     paths = []
     for rec in ccds(exp, ra, dec):
-        path = outdir / f"{exp['id']}_{rec['hdu_idx']}.fits.fz"
+        path = outdir / poskey(ra, dec) / f"{exp['id']}_{rec['hdu_idx']}.fits.fz"     # one cut folder per position set
         if stale(path, ra, dec, PAD / images.PIX):
             with tempfile.TemporaryDirectory(dir=config.cache_dir()) as tmp:
                 with fits.open(images.retrieve(rec, tmp)) as f:

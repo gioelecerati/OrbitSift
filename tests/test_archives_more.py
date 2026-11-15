@@ -35,6 +35,63 @@ def tan(nx, ny, ra=150.0, dec=10.0, pix=0.26, flip=False):
     return w
 
 
+# ---------------------------------------------------------------- NOIRLab DECam: CCD lists and cuts per position
+EXP = dict(archive="noirlab", inst="DECam", id="c4d_210415_055838", mjd=59319.2, exptime=90.0)
+A, B, GAP = (10.0, -5.0), (10.0, -4.84), (10.0, -4.92)          # centres of CCDs 21 and 22, and the gap between them
+
+
+def two_ccds(monkeypatch, tmp_path):
+    offline(monkeypatch, tmp_path)
+    recs = [dict(archive_filename=f"/x/{EXP['id']}_ooi_r_v1.fits.fz", hdu_idx=k, md5sum=f"m{k}", file_dateobs="2021-04-15",
+                 filter="r", exposure=90.0, proposal="p", ra_center=c[0], dec_center=c[1], file_release_date="2021-01-01")
+            for k, c in ((21, A), (22, B))]
+    monkeypatch.setattr(noirlab.images, "archive_hdus", lambda ra, dec, size: recs)
+    monkeypatch.setattr(noirlab, "by_header", lambda exp, ra, dec: [])
+
+
+def hdus(pos):
+    return [x["hdu_idx"] for x in noirlab.ccds(EXP, np.array([p[0] for p in pos]), np.array([p[1] for p in pos]))]
+
+
+def test_ccd_list_is_cached_per_position(monkeypatch, tmp_path):
+    """Regression (15 Nov 2026): the list was cached per exposure, so the first object measured on an exposure fixed
+    the CCDs of every later one. An empty answer (a chip gap) hid the CCD of the next object; a cloud reaching a second
+    CCD got only the first object's one."""
+    two_ccds(monkeypatch, tmp_path)
+    assert hdus([GAP]) == []
+    assert hdus([A]) == [21]                          # was [] (the gap's cached empty list)
+    assert hdus([A, B]) == [21, 22]                   # was [21] (it held one position: no new search)
+    assert hdus([B]) == [22] and hdus([A]) == [21]
+
+
+def test_header_lists_are_not_reused_elsewhere(monkeypatch, tmp_path):
+    """CCDs found from headers carry no centre: a list made for one object was returned for any other."""
+    two_ccds(monkeypatch, tmp_path)
+    monkeypatch.setattr(noirlab.images, "archive_hdus", lambda ra, dec, size: [])
+    calls = []
+    monkeypatch.setattr(noirlab, "by_header", lambda exp, ra, dec: calls.append(float(dec[0])) or [dict(
+        archive_filename="/x/f.fits.fz", hdu_idx=21 if dec[0] < -4.92 else 22, md5sum="m")])
+    assert hdus([A]) == [21] and hdus([B]) == [22] and hdus([A]) == [21]
+    assert calls == [A[1], B[1]]                      # the second call for A is cached
+
+
+def test_decam_cuts_are_kept_per_position(monkeypatch, tmp_path):
+    """Two objects on one CCD get two cut files (one folder per position set), each holding its own object."""
+    two_ccds(monkeypatch, tmp_path)
+    w = tan(2046, 4094, *A)
+    ccd = tmp_path / "ccd.fits"
+    h0 = fits.Header({"MJD-OBS": EXP["mjd"], "EXPTIME": EXP["exptime"], "FILTER": "r DECam"})
+    fits.HDUList([fits.PrimaryHDU(header=h0), fits.ImageHDU(np.ones((4094, 2046), np.float32), w.to_header())]).writeto(ccd)
+    monkeypatch.setattr(noirlab.images, "retrieve", lambda rec, d: ccd)
+    P, Q = (A[0], A[1] - 0.05), (A[0], A[1] + 0.05)          # both on CCD 21, 0.1 deg apart
+    (p,) = noirlab.fetch(EXP, lambda m, s: (np.array([P[0]]), np.array([P[1]])), tmp_path / "cut")
+    (q,) = noirlab.fetch(EXP, lambda m, s: (np.array([Q[0]]), np.array([Q[1]])), tmp_path / "cut")
+    assert p != q and p.exists() and q.exists()
+    for path, (ra, dec) in ((p, P), (q, Q)):
+        h = fits.getheader(path, 1)
+        assert archives.box(WCS(h), h["NAXIS1"], h["NAXIS2"], ra, dec, 30) is not None
+
+
 # ---------------------------------------------------------------- registry
 def test_new_connectors_are_registered():
     conns = archives.connectors(archives.NAMES)
