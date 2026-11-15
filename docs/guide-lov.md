@@ -35,8 +35,9 @@ are reported, not counted).
 | strong | a hit with >= 3 new-season nights over >= 2 seasons, or >= 4; and magnitude offsets within 1.2 mag of each other |
 
 The hit rule was pre-registered. The strong tier was added after the validation, where every false catalogue hit had
-exactly two nights in one new season, or magnitude offsets 1.4 mag apart: recall 4 of 4 (objects started from one
-season only, all strong); false hits on 64 control and fake arcs 11 (17%), strong 0 (95% upper limit about 4.6%).
+exactly two nights in one new season, or magnitude offsets 1.4 mag apart. The survey's validation numbers at the time of
+writing (15 Nov 2026): recall 4 of 4 (objects started from one season only, all strong); false hits on 64
+control and fake arcs 11 (17%), strong 0 (95% upper limit about 4.6%).
 
 ## Controls
 
@@ -55,7 +56,14 @@ Catalogue rows are not measurements of the object until they are measured on the
   `images.point_like`, not on a Legacy Survey source, within 1" of the catalogue row) and runs the same fit at 24
   control offsets 60-120" away. `cutouts(point)` returns cutout paths in the `archives.write_cut` format (for DECam,
   the `archives.noirlab` connector or `forced`). `confirmed` needs verified points on >= 2 nights of one new season and
-  a bound refit with rms <= 0.2".
+  a bound refit with rms <= 0.2". A point whose download or calibration query (Gaia DR3, Legacy Survey) fails is
+  `failed`, with the error: unknown, never counted as `off_image`. From the command line, `lov --verify` does this for
+  the best hit with the NOIRLab connector (one CCD of ~32 MB per point, the usual request spacing, retries, time limits
+  and caches); an output with failed points is not final, and running the same command again measures them again.
+- The point-source cut differs from the survey's own runs: `verify` uses the package's calibrated `images.point_like`
+  (PSF-width ratio 0.5-1.6 at S/N 4-6, 0.7-1.5 above, calibrated on 115 detections of real objects), the survey a
+  fixed 0.6-1.6 window at every S/N (so the package is stricter above S/N 6 and looser at 4-6). The survey's published
+  results were obtained with the older window.
 - `lov.leave_one_season_out(arc)`: every season (rows split at gaps > 120 days, so a November-January opposition stays
   one season) is left out once, and the orbit of the others must predict its first and last rows within max(1", 3 x
   s68). `run` does this for the best strong hit (`loso`).
@@ -119,10 +127,11 @@ From the command line the source is NSC DR2 (2012-09 to 2019-12 by default; `--s
 orbitsift lov cand.psv --dry-run         # the tiles the LOV crosses, cached or not
 orbitsift lov cand.psv --json            # verdict strong / strong_not_clean / hit / no_hit; <trk>_lov.json
 orbitsift lov cand.psv --controls ""     # without controls (not for a verdict you report)
+orbitsift lov cand.psv --verify          # and the best hit's points measured on their DECam CCDs (~32 MB each)
 ```
 
 `<trk>_lov.json` holds the orbit, the real search (`real`: LOV summary, stage A counts per season, the results with
-their points and state), each control, `loso` and the summary.
+their points and state), each control, `loso`, `verify` (with `--verify`) and the summary.
 
 ## Limits
 

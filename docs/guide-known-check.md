@@ -31,8 +31,15 @@ good: at the dates it was observed.
 | match | the joint fit uses >= 90% of the rows, rms < 0.4", every row of both sets < 1.5" |
 | possible | linkable, but the joint fit fails the rule: look at it (verdict `possible:<designation>`) |
 
-Positions only decide; magnitudes, sky motion or a similar plane are never enough. In the survey it comes from, the method
-found 13 identifications the cone checks had missed, confirmed the 5 already known, and found no others.
+Positions only decide; magnitudes, sky motion or a similar plane are never enough. At the time of writing (15 Nov 2026),
+the cone checks of the survey it comes from had missed 15 designated objects: 14 found by this check in an audit of
+15 Nov 2026 and one caught the same day when a candidate was registered. The check also confirmed the 5 identifications
+already known and found no others.
+
+One rule differs from the survey's own runs. The extra objects taken from `MPCORB.DAT.gz` (`--mpcorb`) are those with
+a > 5.5 AU (`known.CHECK["a_min_mpcorb"]`), the same limit JPL's second pass uses; the survey kept those moving slower
+than 10" per hour instead. The two sets need not be identical; the survey's published results were obtained with
+the older rule.
 
 ## Privacy
 
