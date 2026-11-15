@@ -49,6 +49,23 @@
 
 ### Added
 
+- `lov`: the archive search along the line of variations of a short arc (`orbitsift.lov`, [guide](docs/guide-lov.md)).
+  Stage A takes every catalogue detection within the LOV's width at its epoch and the magnitude window (one vectorised
+  pass over all detections, the exact projection per exposure only where needed); stage B refits and grows groups.
+  Pre-registered hit rule and the strong tier, four controls rotated by +-3 and +-6 deg about the ecliptic pole,
+  leave-one-season-out with seasons split at gaps > 120 days (`lov.seasons`), and the image check of a hit
+  (`lov.verify`: leave-one-out prediction, PSF fit and 24 control apertures, `extend.Frame`/`extend.point`).
+  Detections come through a small source interface (`source(box, mjd0, mjd1)` -> arrays mjd, ra, dec, sig, mag, band,
+  exposure); `lov.nsc` is the built-in NSC DR2 source. Loaded tiles are cached per source, so two catalogues on the
+  same tile grid never share a tile (regression test). 4.9 s for the real arc and 4 controls on the 72,000-row test
+  catalogue; stage A 0.23 s on 369,000 detections.
+- `known-check`: the known-object check at the designated objects' own observed dates (`known.check`, [guide](docs/guide-known-check.md)):
+  our orbit and clones against every MPC orbit of Distant.txt (`--mpcorb`: MPCORB objects with a > 5.5 AU) at their
+  first/middle/last arc dates, a local two-body linkage, then their published rows (MPC get-obs, by designation only)
+  in a joint fit (internal, or `--backend findorb`). Finds one-opposition objects that a cone at our epochs misses
+  (test: 2018 GT15, 16-34' from our rows by its own MPC orbit). Nothing about the object is sent; screening the 9,371
+  Distant.txt orbits takes 0.1 s. `net.fetch` takes `method` (get-obs wants a GET with a JSON body).
+
 - `forced`: field-star calibration against Pan-STARRS1 DR2 (`images.ps1_offset`, legacypipe colour terms): every
   measurement gains `mag_ps1` and `ps1` (n, offset, MAD) where PS1 covers the field, for colours on one scale.
 

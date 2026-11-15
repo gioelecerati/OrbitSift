@@ -13,8 +13,8 @@ page is for coding agents and scripts. Humans: start with the [README](README.md
    - at least **2 new nights** (nights not in the arc you started from) fitted together with the arc
      at **rms <= 0.12"** with a bound orbit;
    - **consistent magnitudes** (median offset from the expected magnitude within 0.5 mag);
-   - a **known-object check** that comes back empty: `vet --ident` on the survivor, and a wide search
-     (JPL sb_ident or the MPC) on the full arc. A `known:<name>` verdict means a known object is
+   - a **known-object check** that comes back empty: `vet --ident` on the survivor, `known-check` on the full arc
+     (designated objects compared at their own observed dates), and a wide search (JPL sb_ident or the MPC). A `known:<name>` verdict means a known object is
      predicted within 120"; any object in the `known` list deserves a look.
    The JSON verdict `consistent` covers the first two; `checks.known_checked` is always false, so the
    third is your job. Look at the images too (`forced --plot`).
@@ -62,6 +62,15 @@ orbitsift precover cand.psv --json
 # 4b. Known objects anywhere in the orbit cloud: SBDB at each object's own epoch, and a forward check to today.
 orbitsift identify cand.psv --json
 
+# 4c. Designated objects at THEIR observed dates (catches one-opposition objects a cone misses); only bulk MPC files and
+#     get-obs by designation are fetched. Re-run before any submission: new orbits appear every day.
+orbitsift known-check cand.psv --json
+
+# 4d. Short arc (weeks): other seasons in NSC DR2 along the line of variations, with 4 rotated controls. A hit is a
+#     locator: measure its points on the images (lov.verify, forced) before using them.
+orbitsift lov cand.psv --dry-run --json
+orbitsift lov cand.psv --json
+
 # 5. Archival images: forced photometry where the orbit predicts the object (32 MB per CCD).
 orbitsift forced cand.psv --dry-run --json
 orbitsift forced cand.psv --plot --json
@@ -105,6 +114,7 @@ behind them.
 | JPL sb_ident | `vet --ident` | seconds to minutes per field, one request at a time; two passes by default (`[vet] ident_two_pass`; `ident_backend = "skybot"` is faster but first-pass quality) |
 | JPL DE440s kernel | `libration`, `classify` | 32 MB once (astropy cache) |
 | CADC SSOIS, CADC data, ESO archive, MAST PS1 | `extend` | 20-120 s per SSOIS search (one per clone, 24 per iteration); cutouts of 0.2-2 MB, VST raw frames ~250 MB (deleted once cut) |
+| MPC bulk orbit files, MPC get-obs | `known-check` | Distant.txt 2 MB once a day (MPCORB.DAT.gz ~80 MB with `--mpcorb`); one get-obs query per linkable pair (usually 0-2), by designation |
 | MPC validator | `export-ades --validate` | only when the user asks |
 
 - OrbitSift spaces requests to each host (1 s) and runs at most 2 at a time per host, 1 for JPL
@@ -142,8 +152,8 @@ anywhere else, and nothing is uploaded.
   delete them.
 - **Known-object lookups**: sb_ident's second pass integrates the orbits (sub-arcsecond for good
   orbits), but objects with poor orbits can still be degrees off, and recent short-arc discoveries are
-  missed by a backward check. A short `known` list is not proof of novelty: also propagate the orbit to
-  the present and look for recent designations near it.
+  missed by a backward check. A short `known` list is not proof of novelty: run `known-check` (it compares at the
+  designated objects' own dates) and repeat it after the MPC's daily updates.
 - **`CERTIFICATE_VERIFY_FAILED`** on JPL: Python's CA bundle is outdated; `export SSL_CERT_FILE="$(python -m
   certifi)"` after `pip install certifi`. Do not disable verification.
 - **NSC DR2 ends in 2019** and reaches V ~ 23-23.5; `forced` reaches later DECam images.
