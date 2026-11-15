@@ -6,6 +6,8 @@ use numpy::ndarray::{Array2, Array3};
 use numpy::{IntoPyArray, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::prelude::*;
 use rayon::prelude::*;
+mod dense;
+
 use std::hint::black_box; // keeps LLVM from fusing sin and cos into __sincos_stret (not bit-equal to libm sin, cos)
 
 const C_AU_D: f64 = 173.1446326742403; // orbit.C_AU_D
@@ -529,6 +531,24 @@ impl NightGrid {
     }
 }
 
+/// dense.link: the anchor linker on prepared rows and exposures (see dense.rs).
+#[pyfunction(name = "dense_link")]
+fn py_dense_link(py: Python<'_>, rows: Vec<PyReadonlyArray1<'_, f64>>, irows: Vec<PyReadonlyArray1<'_, i32>>, exps: Vec<PyReadonlyArray1<'_, f64>>,
+                 enight: PyReadonlyArray1<'_, i32>, nn: usize, par: Vec<f64>) -> PyResult<(Vec<dense::Out>, Vec<u64>)> {
+    let f = |v: &[PyReadonlyArray1<'_, f64>]| -> PyResult<Vec<Vec<f64>>> { v.iter().map(|a| Ok(a.as_slice()?.to_vec())).collect() };
+    let (r, e) = (f(&rows)?, f(&exps)?);
+    let ri = irows.iter().map(|a| Ok(a.as_slice()?.to_vec())).collect::<PyResult<Vec<Vec<i32>>>>()?;
+    let en = enight.as_slice()?.to_vec();
+    if r.len() != 8 || ri.len() != 3 || e.len() != 7 || par.len() != 24 {
+        return Err(pyo3::exceptions::PyValueError::new_err("dense_link: 8 + 3 row arrays, 7 exposure arrays, 24 parameters"));
+    }
+    let n = r[0].len();
+    if r.iter().any(|a| a.len() != n) || ri.iter().any(|a| a.len() != n) || e.iter().any(|a| a.len() != en.len()) {
+        return Err(pyo3::exceptions::PyValueError::new_err("dense_link: arrays of different lengths"));
+    }
+    py.detach(|| dense::run(r, ri, e, en, nn, &par)).map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
 #[pymodule]
 fn orbitsift_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_kepler, m)?)?;
@@ -536,6 +556,7 @@ fn orbitsift_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_arc_state, m)?)?;
     m.add_function(wrap_pyfunction!(py_csv_columns, m)?)?;
     m.add_function(wrap_pyfunction!(py_seed_hits, m)?)?;
+    m.add_function(wrap_pyfunction!(py_dense_link, m)?)?;
     m.add_class::<NightGrid>()?;
     Ok(())
 }
