@@ -17,6 +17,9 @@ OTHER = {"KPNO-2.3m/90prime": ("90prime", "695", "90prime"), "KPNO-4m/Mosaic1.1"
          "KPNO-4m/Mosaic3": ("mosaic3", "695", "Mosaic3"), "CTIO-4m/Mosaic2": ("mosaic_2", "807", "Mosaic2")}
 INSTRUMENTS = ("CTIO-4m/DECam",) + tuple(OTHER)
 SITE = "W84"
+# Read caches made before 15 Nov 2026 too (CCD lists per exposure, cuts named by exposure), with their defect: only to
+# replay a fixture recorded that way (benchmarks/validate.py with an old extend bundle). Never for new measurements.
+LEGACY = False
 
 
 def exposures(rows, V=None):
@@ -153,6 +156,9 @@ def ccds(exp, ra, dec):
     path = cache("noirlab", "pos", f"{exp['id']}_{poskey(ra, dec)}.json")      # (the old per-exposure files are not read)
     if path.exists():
         return json.loads(path.read_bytes())
+    old = cache("noirlab", exp["id"] + ".json")
+    if LEGACY and old.exists():
+        return json.loads(old.read_bytes())
     got = find() or by_header(exp, ra, dec)
     if got:
         net.save(path, json.dumps(got))
@@ -207,6 +213,8 @@ def fetch(exp, pos, outdir):
     paths = []
     for rec in ccds(exp, ra, dec):
         path = outdir / poskey(ra, dec) / f"{exp['id']}_{rec['hdu_idx']}.fits.fz"     # one cut folder per position set
+        if LEGACY and not path.exists() and (outdir / path.name).exists():
+            path = outdir / path.name
         if stale(path, ra, dec, PAD / images.PIX):
             with tempfile.TemporaryDirectory(dir=config.cache_dir()) as tmp:
                 with fits.open(images.retrieve(rec, tmp)) as f:

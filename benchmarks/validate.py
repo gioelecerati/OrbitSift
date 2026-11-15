@@ -725,8 +725,13 @@ def extend_start(truth):
 
 def extend_run(truth):
     from orbitsift import extend
+    from orbitsift.archives import noirlab
     arc, V = extend_start(truth)
-    return arc, extend.run(arc, V, EXTEND["start"], EXTEND["end"], **EXTEND["run"])
+    noirlab.LEGACY = not (EXT_CACHE / "extend" / "noirlab" / "pos").exists()    # a bundle cached before 15 Nov 2026
+    try:                                                # (an empty cache, as in --extend, has nothing old to read)
+        return arc, extend.run(arc, V, EXTEND["start"], EXTEND["end"], **EXTEND["run"])
+    finally:
+        noirlab.LEGACY = False
 
 
 def _key(p):

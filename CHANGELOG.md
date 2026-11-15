@@ -32,7 +32,8 @@
   exposure fixed the CCDs of every later one (an empty answer hid the next object's CCD, a cloud reaching a second CCD
   got only the first, header-found lists were reused anywhere). Lists are now cached per exposure and position set,
   empty lists are not cached, and every position set has its own cut folder (old per-exposure lists and cuts in the
-  cache are no longer read). Regression tests fail on the old code.
+  cache are no longer read, except by `validate.py` replaying an extend bundle recorded that way: `noirlab.LEGACY`).
+  Regression tests fail on the old code.
 - Gaia DR3 for the calibration of `forced` comes from Data Lab (cached boxes of a fixed 0.1-deg grid) when the ESA
   archive does not answer or answers with an error page; `gaia_prefetch` is best effort. In `forced` a CCD whose
   calibration query still failed is `failed: network`, counted in `failed`, and `complete` is false (it was listed with
