@@ -721,6 +721,53 @@ def cmd_identify(a, cfg):
     return summary
 
 
+def _lov_result(r):
+    """A search result without its Orbit object (the hits keep their state, x and v at the arc's t0)."""
+    return {k: v for k, v in r.items() if k != "orbit"}
+
+
+def cmd_lov(a, cfg):
+    from astropy.time import Time
+
+    from . import lov
+    trk, obs = _obs(a.obs, a.trk)
+    arc = _arc(obs, cfg)
+    try:
+        ks = [int(x) for x in a.controls.split(",") if x.strip()]
+    except ValueError:
+        ks = [0]
+    if set(ks) - set(lov.CONTROLS):
+        raise BadInput(f"--controls: choose among {','.join(map(str, lov.CONTROLS))} (or '' for none)")
+    sig = cfg["orbit"]["sigma"]
+    R = lov.run(arc, {"nsc": lambda box, m0, m1: lov.nsc(box, m0, m1, sig)}, Time(a.start).mjd, Time(a.end).mjd,
+                [(o["mag"], o["band"]) for o in obs], controls=ks, site=cfg["site"], r_min=cfg["orbit"]["r_min"],
+                r_max=cfg["orbit"]["r_max"])
+    real = R["real"]
+    if real["status"] != "searched":
+        raise NoResult("no_bound_orbit", "no bound orbit fits these observations")
+    best = next(iter(real["results"]), None)
+    ctl = {str(k): dict(n_hits=c.get("n_hits"), n_strong=c.get("n_strong")) for k, c in R["controls"].items()}
+    verdict = ("strong" if R["clean"] else "strong_not_clean") if real["n_strong"] else "hit" if real["n_hits"] else "no_hit"
+    lv = real["lov"]
+    print(f"{trk}: LOV {lv['n_nodes']} nodes, a {lv['a_range'][0]:.0f}-{lv['a_range'][1]:.0f} AU; {real['stage_a'].get('n_cands', 0)} "
+          f"candidates, {real['n_hits']} hits, {real['n_strong']} strong; controls " +
+          (", ".join(f"k{k} {c['n_hits']}/{c['n_strong']}" for k, c in ctl.items()) or "not run"))
+    if best and best["hit"]:
+        print(f"  best: {best['new_nights']} new nights {best['new_season_nights']}, rms {best['rms']:.3f}\", "
+              f"a {best['elements']['a']:.1f} AU e {best['elements']['e']:.3f} i {best['elements']['i']:.2f} deg")
+    for y, s in (R.get("loso") or {}).items():
+        print(f"  without season {y}: " + (f"offsets {', '.join(f'{d:.2f}' for d in s['offsets'])}\" (s68 {max(s['s68']):.2f}\") "
+                                         f"{'passed' if s['passed'] else 'FAILED'}" if s["passed"] is not None else s["why"]))
+    print(f"verdict {verdict}")
+    summary = dict(verdict=verdict, trk=trk, lov=lv, H=real["H"], stage_a={k: v for k, v in real["stage_a"].items()},
+                   n_hits=real["n_hits"], n_strong=real["n_strong"], controls=ctl, clean=R["clean"],
+                   best=best and {k: best[k] for k in ("hit", "strong", "new_nights", "nights", "new_season_nights", "rms", "elements")},
+                   loso=R.get("loso"), rules=lov.RULES)
+    _dump(dict(trk=trk, orbit=_odict(real["orbit"]), real=_lov_result(real),
+               controls={str(k): _lov_result(c) for k, c in R["controls"].items()}, loso=R.get("loso"), summary=summary), a.out, a)
+    return summary
+
+
 def cmd_extract(a, cfg):
     from . import extract
     for f in (a.image, a.mask):
@@ -1009,6 +1056,28 @@ def dry_identify(a, cfg):
                  f"{a.clones + 1} orbits against ~9400 SBDB orbits", (5, 30))
 
 
+def dry_lov(a, cfg):
+    from astropy.time import Time
+
+    from . import lov
+    trk, obs = _obs(a.obs, a.trk)
+    arc = _arc(obs, cfg)
+    o = _fit(arc, cfg, quiet=True)
+    T = lov._tiles(lov.LOV(arc, o), Time(a.start).mjd, Time(a.end).mjd, cfg["site"])
+    items = []
+    for t in T.values():
+        items += [dict(service="datalab_tap", what=f"single-night objects {t['id']}", mb=TILE_MB, s=TAP_S,
+                       cached=catalog.cache_path(catalog.orphans_name(t["box"])).exists()),
+                  dict(service="datalab_tap", what=f"DECam exposures around {t['id']}", mb=0.2, s=(5, 60),
+                       cached=catalog.cache_path(catalog.exposures_name(t["box"])).exists())]
+    n = len([k for k in a.controls.split(",") if k.strip()])
+    if n:
+        items.append(dict(service="datalab_tap", what=f"tiles of {n} control(s), 3-6 deg away (about as many per control)",
+                          cached=False, n=None))
+    return _plan(items, f"LOV of {trk} ({len(T)} tiles), stage A/B on the real arc and {n} control(s): seconds to minutes",
+                 (5, 300), trk=trk, tiles=len(T))
+
+
 def dry_extract(a, cfg):
     return _plan([], "source extraction: ~1 s per CCD, no network", (1, 120))
 
@@ -1033,7 +1102,7 @@ def dry_export(a, cfg):
 
 
 DRY = {"fetch": dry_fetch, "link": dry_link, "vet": dry_vet, "run": dry_run, "fit": dry_fit, "precover": dry_precover,
-       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "extract": dry_extract, "identify": dry_identify, "unused": dry_unused, "itf": dry_itf, "export-ades": dry_export}
+       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "extract": dry_extract, "identify": dry_identify, "lov": dry_lov, "unused": dry_unused, "itf": dry_itf, "export-ades": dry_export}
 
 
 # ---- inputs key: an output whose stored key matches is up to date and is not recomputed ----
@@ -1069,6 +1138,8 @@ def _out(a):
         return a.output or f"{_obs(a.obs, a.trk)[0]}_unused.json"
     if c == "identify":
         return a.output or f"{_obs(a.obs, a.trk)[0]}_identify.json"
+    if c == "lov":
+        return a.output or f"{_obs(a.obs, a.trk)[0]}_lov.json"
     if c == "extract":
         return a.output or Path(a.image).name.split(".")[0] + "_cat.json"
     if c == "classify":
@@ -1262,6 +1333,22 @@ def build_parser():
     p.add_argument("--refresh", action="store_true", help="download the SBDB list again (recent discoveries)")
     p.add_argument("-o", "--output", help="output JSON (default <trk>_identify.json)")
     p.set_defaults(fn=cmd_identify)
+
+    p = add("lov", help="NSC DR2 detections of a short-arc object in other seasons, along its line of variations, with controls",
+            description="Archive search along the line of variations: the LOV of the fit (dchi2 <= 16), its width from draws of "
+            "the other five parameters, NSC DR2 single-night objects within that width and 0.8 mag of the predicted magnitude, "
+            "groups refitted and grown (rms <= 0.2\", every point <= 0.6\"). Hit: >= 2 nights in one new season or >= 3 in "
+            "all; strong: >= 3 over >= 2 new seasons or >= 4, magnitudes within 1.2 mag. The same for the arc rotated by "
+            "+-3 and +-6 deg about the ecliptic pole (controls); leave-one-season-out on the best strong hit. A hit is a "
+            "locator: measure its points on the images (lov.verify, forced) before using them.")
+    p.add_argument("obs", help="ADES PSV file with the observations")
+    p.add_argument("--trk", help="track id if the file holds several")
+    p.add_argument("--start", default="2012-09-01", help="first date searched (default 2012-09-01)")
+    p.add_argument("--end", default="2019-12-31", help="last date searched (default 2019-12-31: the end of NSC DR2)")
+    p.add_argument("--controls", default="1,2,3,4", help="controls to run: 1,2,3,4 = rotations by +3,-3,+6,-6 deg "
+                   "(default all; '' none)")
+    p.add_argument("-o", "--output", help="output JSON (default <trk>_lov.json)")
+    p.set_defaults(fn=cmd_lov)
 
     p = add("extract", help="single-epoch source catalogue of a DECam Community Pipeline exposure (image + data-quality mask)")
     p.add_argument("image", help="CP image (*_ooi_*.fits.fz), all CCDs or some")
