@@ -69,9 +69,11 @@ def _clean(x):
 MODES = dict(tno={}, mid=dict(dist_min=15.0, dist_max=30.0, dtmax=20.0),
              far=dict(dist_min=80.0, dist_max=1500.0, dtmax=120.0, survive_nights=5, kepler_rms_max=0.3),
              multiyear=dict(dist_min=80.0, dist_max=3000.0, passes=((80.0, 150.0, 120.0), (150.0, 300.0, 250.0), (300.0, 3000.0, 600.0)),
-                            survive_nights=4, kepler_rms_max=0.3))
+                            survive_nights=4, kepler_rms_max=0.3),
+             dense=dict(dist_min=25.0, dist_max=80.0))
 # multiyear: 3 nights within 120 / 250 / 600 days seed a link at 80-150 / 150-300 / 300-3000 AU, which is then extended over
 # every night of every year; for slow movers that the archive caught on scattered nights only (vet: bound fit within 0.3")
+# dense: the anchor linker of orbitsift.dense (exposure cap, clump mask, same-night partners), 25-80 AU; one tile
 NEAR_PASSES = (("N", 8.0, 14.0, 20.0), ("F", 14.0, 35.0, 40.0))   # name, AU min, AU max, seed nights within [d]
 NEAR_MARGIN = 2.5            # deg of data around the core: an 8-AU object moves degrees in 40 days
 NEAR_KW = dict(sig=0.2, dgam=2e-3, nmin=4, dmag=1.0, rcap=900.0, vfac=1.1, curvature=True)
@@ -270,6 +272,8 @@ def cmd_link(a, cfg, out=None):
         if blocks > 1 or getattr(a, "source", None):
             raise BadInput("--near takes neither --blocks nor --source")
         return _link_near(a, cfg, box, t, tag, out)
+    if mode == "dense" and (blocks > 1 or getattr(a, "source", None)):
+        raise BadInput("--mode dense links one region of NSC DR2 (it needs the exposures): no --blocks, no --source")
     if blocks > 1:                           # cross-tile: the n x n neighbours' rows, links kept in the centre tile
         if not t or getattr(a, "source", None):
             raise BadInput("--blocks needs --tile and NSC DR2 (no --source)")
@@ -285,7 +289,18 @@ def cmd_link(a, cfg, out=None):
         n_rows, d = _detections(a, box)
     t0 = time.time()
     kw = {k: v for k, v in p.items() if k != "mode"}
-    if "passes" in MODES[mode]:                 # multi-year: distance passes whose seed windows span seasons
+    dinfo = None
+    if mode == "dense":
+        from . import _native, dense as anchor
+        if not hasattr(_native.lib, "dense_link") and len(d["ra"]) > 20000:
+            print(f"{tag}: orbitsift-native is not installed: the Python linker takes ~1000 times longer than the compiled "
+                  "one on a tile this size (pip install ./native)")
+        links, dinfo = anchor.link_tile(d, catalog.exposures(box), (box[0] + box[1]) / 2, (box[2] + box[3]) / 2, cfg["site"],
+                                       p["dist_min"], p["dist_max"], dtmax=p["dtmax"], nmin=p["nmin"], dmag=p["dmag"])
+        if dinfo["too_dense"]:
+            print(f"{tag}: too dense ({dinfo['rows_linked']} rows after the exposure cap and the clump mask, max "
+                  f"{anchor.MAX_ROWS}): not searched")
+    elif "passes" in MODES[mode]:                 # multi-year: distance passes whose seed windows span seasons
         p["passes"] = [list(x) for x in MODES[mode]["passes"]]
         links = _one_per_object([dict(l, passname=f"{r0:g}-{r1:g}") for r0, r1, dt in MODES[mode]["passes"]
                                  for l in link_detections(d, (box[0] + box[1]) / 2, (box[2] + box[3]) / 2, cfg["site"],
@@ -303,6 +318,10 @@ def cmd_link(a, cfg, out=None):
         doc["blocks"] = blocks
         doc["tiles_left_out"] = left
         if dense:
+            doc["not_searched"] = "too_dense"
+    if dinfo is not None:
+        doc["dense"] = dinfo
+        if dinfo["too_dense"]:
             doc["not_searched"] = "too_dense"
     if getattr(a, "source", None):
         doc["source"] = a.source
@@ -1276,7 +1295,8 @@ def build_parser():
     def link_opts(p):
         p.add_argument("--mode", choices=sorted(MODES), default="tno", help="preset: tno 30-150 AU (default), mid 15-30 AU "
                        "(seeds within 20 d), far 80-1500 AU (seeds within 120 d; vet keeps >= 5 nights, bound fit <= 0.3\"), "
-                       "multiyear 80-3000 AU in three passes with seeds within 120/250/600 d, extended over all years")
+                       "multiyear 80-3000 AU in three passes with seeds within 120/250/600 d, extended over all years, "
+                       "dense 25-80 AU with the anchor linker for crowded tiles (exposure cap, clump mask; one tile)")
         p.add_argument("--dist", nargs=2, type=float, metavar=("MIN", "MAX"), help="distance range [AU] (default 30 150)")
         p.add_argument("--dtmax", type=float, help="max days between seed nights (default 40)")
         p.add_argument("--min-nights", type=int, help="min distinct nights in a link (default 4)")

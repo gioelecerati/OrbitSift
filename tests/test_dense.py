@@ -1,4 +1,5 @@
-"""dense: the anchor linker gives the links of the survey's own core, compiled and in Python; the row reductions.
+"""dense: the anchor linker gives the links of the survey's own core, compiled and in Python; the row reductions; a tile
+too dense to link is not_searched.
 
 tests/fixtures/dense/tile.npz is a synthetic tile (1,159 rows on 14 exposures of 10 nights: noise, static sources, three
 movers at 25-80 AU) already prepared by ``dense.prep``; dlcore.json holds what the survey's ``dlcore`` binary (source
@@ -9,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from orbitsift import _native, dense
+from orbitsift import _native, cli, dense
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "dense"
 NATIVE = hasattr(_native.lib, "dense_link")
@@ -61,3 +62,18 @@ def test_clump_mask_and_exposure_cap():
     assert not ok.any()
     assert dense.expcap(expi, 3, 300).tolist() == [True, False, False] and not dense.expcap(expi, 3, 0).any()
 
+
+def test_dense_tile_is_not_searched(tmp_path, monkeypatch, capsys):
+    """More rows than dense.MAX_ROWS after the reductions: verdict not_searched (too_dense), never no_links."""
+    import shutil
+    shutil.copytree(Path(__file__).resolve().parent.parent / "benchmarks" / "fixtures" / "cache", tmp_path / "c")
+    monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path / "c"))
+    monkeypatch.chdir(tmp_path)
+    code = cli.main(["link", "--tile", "18.5", "-7.5", "--mode", "dense", "--json"])
+    doc = json.loads(capsys.readouterr().out)
+    r = doc["result"]
+    assert code == 0 and r["verdict"] == "linked" and r["links"][0]["nights"] == 5              # 2014 QX441
+    monkeypatch.setattr(dense, "MAX_ROWS", 1000)
+    code = cli.main(["link", "--tile", "18.5", "-7.5", "--mode", "dense", "--json", "--force"])
+    r = json.loads(capsys.readouterr().out)["result"]
+    assert r["verdict"] == "not_searched" and r["not_searched"] == "too_dense" and r["n_links"] == 0

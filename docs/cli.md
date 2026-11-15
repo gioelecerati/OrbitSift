@@ -13,7 +13,7 @@ Every command prints a short summary and writes one JSON file (name shown on scr
 | Command | Input | Output | Notes |
 |---|---|---|---|
 | `fetch --tile RA DEC` or `--box RA0 RA1 DEC0 DEC1` | | cache | Downloads single-night objects and exposures; prints counts and coverage. |
-| `link --tile RA DEC` | cache (fetched if needed) | `<tile>_links.json` | `--mode tno|mid|far|multiyear` (presets: 30-150 AU; 15-30 AU, seeds within 20 d; 80-1500 AU, seeds within 120 d, survivors need >= 5 nights; 80-3000 AU in three passes with seeds within 120/250/600 d, extended over all years), `--dist MIN MAX` (AU), `--dtmax DAYS`, `--min-nights N`. With `--tile`, links outside the tile's own cell are dropped (they belong to the neighbour). `--blocks 3`: cross-tile linking on the 3x3 tiles around `--tile`; `--near`: near mode, 8-35 AU, data 2.5 deg around the tile or box (see method.md). |
+| `link --tile RA DEC` | cache (fetched if needed) | `<tile>_links.json` | `--mode tno|mid|far|multiyear|dense` (presets: 30-150 AU; 15-30 AU, seeds within 20 d; 80-1500 AU, seeds within 120 d, survivors need >= 5 nights; 80-3000 AU in three passes with seeds within 120/250/600 d, extended over all years; dense: 25-80 AU with the anchor linker of `orbitsift.dense`, exposure cap and clump mask, one season, one tile, see method.md), `--dist MIN MAX` (AU), `--dtmax DAYS`, `--min-nights N`. With `--tile`, links outside the tile's own cell are dropped (they belong to the neighbour). `--blocks 3`: cross-tile linking on the 3x3 tiles around `--tile`; `--near`: near mode, 8-35 AU, data 2.5 deg around the tile or box (see method.md). |
 | `vet LINKS.json` | `link` output | `<tile>_vet.json` | `--no-static` skips the TAP static check (faster, weaker), `--no-kepler`, `--ident` adds JPL sb_ident for survivors. |
 | `run --tile RA DEC` | | both files in `--outdir` | `link` + `vet` in one go; accepts the options of both. |
 | `link --source NAME` | a source plugin | `<tile>_links.json` | Links detections from a source plugin instead of NSC DR2 (the core `vet` refuses them: its checks use NSC DR2). |
@@ -141,7 +141,9 @@ public services), what is computed, and `would_skip` if the output is up to date
 ### Results
 
 Links (in `link`, `vet`, `run`): `index`, `nights`, `n` (detections), `dist_au`, `rms_arcsec`, `V`,
-`ra`, `dec`. After vetting each link also has:
+`ra`, `dec`. With `--mode dense` the links of the output file also carry the anchor linker's evidence (`nrms`, `tn`,
+`found`, `expn`, `intra_n`, `intra_c`, `vet_ok`; see `orbitsift.dense`) and the file a `dense` block (rows at each
+reduction, exposures dropped, masked area, the core's counters). After vetting each link also has:
 
 | Field | Meaning |
 |---|---|
@@ -154,7 +156,7 @@ Links (in `link`, `vet`, `run`): `index`, `nights`, `n` (detections), `dist_au`,
 | Command | `verdict` | Other `result` fields |
 |---|---|---|
 | `fetch` | `fetched` | `region`, `box`, `single_night_objects`, `detections`, `nights`, `exposures`, `nights_covering_centre`, `cache_dir` |
-| `link` | `linked`, `no_links`, `not_searched` (a tile too dense to link: `--blocks`, `--near`) | `region`, `source`, `detections`, `nights`, `n_links`, `edge_links_dropped`, `links`; `not_searched` (`too_dense`) and `tiles_left_out` (dense neighbours of a block) when set |
+| `link` | `linked`, `no_links`, `not_searched` (a tile too dense to link: `--blocks`, `--near`, `--mode dense`) | `region`, `source`, `detections`, `nights`, `n_links`, `edge_links_dropped`, `links`; `not_searched` (`too_dense`) and `tiles_left_out` (dense neighbours of a block) when set |
 | `vet`, `run` | `candidates` (a link survives, not known), `known_only`, `no_survivors` | `region`, `n_links`, `survivors`, `vetted`, `complete`, `links` |
 | `fit` | `fitted`, `no_bound_orbit` | `trk`, `n_obs`, `arc_days`, `rms_arcsec`, `r_au`, `bound`, `short_arc`, `frame`, `center`, `t0_jd_tdb`, `elements_bary`, `elements_helio`, `sample_percentiles`; `backend`, `findorb` with `--backend findorb` |
 | `precover` | `consistent`, `not_consistent`, `no_candidates` | `trk`, `searched_exposures`, `expected_detections`, `tiles`, `tiles_searched`, `n_candidates`, `n_consistent`, `candidates` (first 50), `confirm_rules` |
