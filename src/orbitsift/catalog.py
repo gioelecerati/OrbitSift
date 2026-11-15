@@ -10,6 +10,7 @@ import gzip
 import io
 import os
 import urllib.parse
+import warnings
 
 import numpy as np
 
@@ -200,7 +201,8 @@ def clean(rows, fwhm_range=(0.7, 3.0), max_flags=4):
 
 
 def detections(rows, veto=True):
-    """Orphan rows -> dict of arrays ra, dec, mjd, V (brightest band converted to V), night, id, after
+    """Orphan rows -> dict of arrays ra, dec, mjd, V (brightest band converted to V), night, id (and ndet, fwhm, flags,
+    bmag = the brightest band magnitude, for ``dense``), after
     ``clean`` and (veto=True) dropping objects with a Gaia or Legacy Survey counterpart (static sources).
     veto="lsnd": a Legacy Survey counterpart counts only for objects measured once (ndet = 1): at a multi-exposure
     single-night object it is often the mover itself in the LS coadd (6 of 19 NSC detections of C/2014 UN271)."""
@@ -209,10 +211,14 @@ def detections(rows, veto=True):
     cols = list(MAG_COLUMNS.values())
     m = np.array([[float(r[k]) if r[k] and float(r[k]) < 50 else np.nan for k in cols] for r in keep]).reshape(-1, len(cols))
     off = np.array([VCOL[b] for b in MAG_COLUMNS])
-    with np.errstate(all="ignore"):
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)           # rows with no magnitude: nan
         V = np.nanmin(m + off, axis=1) if len(m) else np.zeros(0)
+        bmag = np.nanmin(m, axis=1) if len(m) else np.zeros(0)
     g = lambda k: np.array([float(r[k]) for r in keep])
-    return dict(ra=g("ra"), dec=g("dec"), mjd=g("mjd"), V=V, night=night(g("mjd")), id=np.array([r["id"] for r in keep]))
+    opt = lambda k: np.array([float(r[k]) if r.get(k) else np.nan for r in keep])
+    return dict(ra=g("ra"), dec=g("dec"), mjd=g("mjd"), V=V, night=night(g("mjd")), id=np.array([r["id"] for r in keep]),
+                ndet=opt("ndet"), fwhm=opt("fwhm"), flags=opt("flags"), bmag=bmag)
 
 
 def measurements(object_ids):
