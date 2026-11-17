@@ -13,8 +13,8 @@ to a few ulp. The seed search uses the kd-tree rule dx^2 + dy^2 <= tol^2; scipy'
 otherwise within ~1e-15 of tol through its node bounds, so a night pair with any distance within 1e-9
 (relative) of tol is redone with scipy (never happened on the benchmark tiles).
 
-`dense_link` (`src/dense.rs`) is the survey's own linker core, `dlcore`, with only its input and output changed; it
-returns the links of that binary bit for bit (`tests/test_dense.py`), and `dense._link_py` is the same algorithm in
+`dense_link` (`src/dense.rs`) is the survey's own linker core, `dlcore`, with its input and output changed and six exact
+speed-ups (S1-S6 in the source); it returns the links of that binary bit for bit, in the same order (`tests/test_dense.py`), and `dense._link_py` is the same algorithm in
 Python, equal to float rounding (`dense.RTOL`) and several hundred times slower on seed-rich tiles.
 
 Build and install from source (needs a Rust toolchain):

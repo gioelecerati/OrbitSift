@@ -4,6 +4,10 @@
 
 ### Changed
 
+- `link --mode dense`: the compiled core (`native/src/dense.rs`) is the survey's faster seed core: the same links in the
+  same order, 4.3x less CPU on the survey's crowded d25 tiles. The old core sorted its whole link list after every
+  anchor once it held 200,000 links; the list is now de-duplicated when it has grown by a quarter.
+
 - The verdict `confirmed` of `precover`, `forced` and `extend` is now `consistent` (`not_consistent:<rules>`,
   `n_consistent`): no false-confirmation rate has been measured for it. `extend` runs leave-one-night-out by default
   (`--no-loo` skips it) and a failed night gives `not_consistent:loo`; a new night whose static test could not run (no

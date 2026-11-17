@@ -114,8 +114,11 @@ no link. A tile with more than 1,000,000 rows left after the reductions is `not_
 heaviest tiles (up to 1.2 x 10^8 catalogue rows, COSMOS) did not fit its 6 GB catalogue build at all; their catalogue
 query alone is a problem here too.
 
-The compiled core (`orbitsift-native`, `dense_link`) is the survey's `dlcore` with only its input and output changed;
-`dense._link_py` is the same algorithm in Python. On the synthetic test tile both return the links and counters of the
+The compiled core (`orbitsift-native`, `dense_link`) is the survey's `dlcore` with its input and output changed and six
+exact speed-ups (the de-duplication of the link list no longer runs after every anchor; strip, pair-window, fit and
+median bookkeeping done once): the same links in the same order, 4.3x less CPU on 16 crowded d25 tiles of the survey
+(16 Nov 2026), checked equal there on 2.64 million seeds and here on a seed-rich synthetic tile (`tests/test_dense.py`).
+`dense._link_py` is the same algorithm in Python (without the speed-ups). On the synthetic test tile both return the links and counters of the
 survey's binary for four parameter sets, bit for bit on macOS arm64 (elsewhere fit parameters may differ in the last
 bits: `dense.RTOL` = 1e-9 relative is what the tests allow). The Python code is 6x slower on a sparse catalogue tile
 and several hundred times slower where many seeds grow.

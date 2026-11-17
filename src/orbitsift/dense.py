@@ -27,7 +27,8 @@ anchors instead and uses what the catalogue knows about each exposure (pointing,
    could / did confirm it).
 
 The compiled core (``orbitsift-native``, ``dense_link``) and ``_link_py`` here are the same algorithm; the core is the
-survey's own (``dlcore``) with only its input and output changed. On the test tiles both give the links of the survey's
+survey's own (``dlcore``) with its input and output changed and six exact speed-ups (native/src/dense.rs, S1-S6: same
+links, same order). On the test tiles both give the links of the survey's
 binary: the same members, the same evidence counters, fit parameters and rms equal to float rounding (``RTOL``).
 The Python code is the reference and the fallback without the extension: 6x slower than the core on a sparse catalogue
 tile (5,004 rows: 1.3 s against 0.2 s), ~400x where many seeds grow (each a Gauss-Newton fit in Python).
