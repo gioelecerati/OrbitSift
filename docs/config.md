@@ -21,6 +21,10 @@ max_concurrent = 2      # parallel requests per host
 retries = 5             # on network errors, HTTP 429 and 5xx; backoff 10, 20, 40 ... s (max 300 s)
 timeout_s = 600         # wall clock per attempt [s]
 deadline_s = 1800       # wall clock per request, retries and waits included: then exit 3 ("no answer")
+contact = ""            # 'Name; email' in the User-Agent; empty: $ORBITSIFT_CONTACT, else ~/.orbitsift_contact (warns once if none)
+log = ""                # request log; empty: <cache>/requests.log; "off": none
+strict = false          # send only requests on net.STRICT_ALLOW (files by ID, tile-centred queries) + allow ($ORBITSIFT_STRICT=1)
+allow = []              # extra regular expressions for strict mode, matched on "URL[ POST body]"
 
 [catalog]
 tap_url = "https://datalab.noirlab.edu/tap/sync"
