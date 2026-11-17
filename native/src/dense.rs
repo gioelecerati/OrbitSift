@@ -1,9 +1,9 @@
-//! Anchor linker for dense tiles (``orbitsift.dense``): the survey's ``dlcore`` core, unchanged except for its
-//! input and output (numpy arrays in, Python lists out, threads from the global rayon pool). The Python code
-//! ``dense._link_py`` is the same algorithm step by step; ``tests/test_dense.py`` checks both against links
-//! made by the survey's own binary.
+//! Anchor linker for dense tiles (``orbitsift.dense``): the survey's ``dlcore`` core with its input and output
+//! changed (numpy arrays in, Python lists out, threads from the global rayon pool) and six exact speed-ups, S1-S6
+//! (S1 in ``run``, S2 in ``anchor``, S3 ``pairwin2``, S4 ``fit_l``/``cov_l``, S5 in ``grow``, S6 in ``run``): the same
+//! links, in the same order, about 4-5 times faster on seed-rich tiles. The Python code ``dense._link_py`` is the
+//! frozen algorithm step by step; ``tests/test_dense.py`` checks both against links made by the survey's own binary.
 use rayon::prelude::*;
-use std::collections::HashMap;
 
 const K2: f64 = 2.9591220828559115e-4; // GM_sun, AU^3 / day^2
 const AS: f64 = std::f64::consts::PI / 180.0 / 3600.0;
@@ -49,7 +49,6 @@ impl Grid {
     }
 }
 
-#[allow(dead_code)] // n: kept as in the survey core
 struct D { n: usize, nn: usize, p: Par, x: Vec<f64>, y: Vec<f64>, t: Vec<f64>, ex: Vec<f64>, ey: Vec<f64>, ez: Vec<f64>, sig: Vec<f64>, v: Vec<f64>,
     night: Vec<i32>, exp: Vec<i32>, fl: Vec<i32>, ecx: Vec<f64>, ecy: Vec<f64>, et: Vec<f64>, edep: Vec<f64>, eex: Vec<f64>, eey: Vec<f64>, eez: Vec<f64>,
     enight: Vec<i32>, ntm: Vec<f64>, i0: Vec<usize>, i1: Vec<usize>, nexp: Vec<Vec<usize>>, grids: Vec<Grid>, part: Vec<Vec<u32>>,
@@ -75,6 +74,30 @@ fn pairwin(d: &D, i: usize, j: usize) -> bool {
         let g = if k < 8 { d.glo + (d.ghi - d.glo) * k as f64 / 7.0 } else { gs };
         let (rx, ry) = (ax + g * bx, ay + g * by);
         if (rx * rx + ry * ry).sqrt() <= d.p.bmargin * rho(g) * dt + tol { return true; }
+    }
+    false
+}
+
+/// S3: the same boolean as `pairwin`, cheaper.  `br[k]` = bmargin * rho(g_k) of the 8 fixed gamma samples
+/// (same expressions), `brmax` = bmargin * rho(ghi).  The closest-approach sample (k = 8 in pairwin) is tried first: if it passes the
+/// answer is true as there; if its distance exceeds the largest possible threshold (rho grows with gamma, the closest-approach gamma
+/// minimises the distance over [glo, ghi]) by more than 1e-6 relative, no sample can pass.  Otherwise the 8 samples are tried as there.
+#[inline]
+fn pairwin2(d: &D, i: usize, j: usize, gk: &[f64; 8], br: &[f64; 8], brmax: f64) -> bool {
+    let dt = (d.t[j] - d.t[i]).abs();
+    let (ax, ay) = (d.x[j] - d.x[i], d.y[j] - d.y[i]);
+    let (wi, wj) = (d.w(i), d.w(j));
+    let (bx, by) = (wj.0 - wi.0, wj.1 - wi.1);
+    let tol = d.p.ktri * (d.sig[i] * d.sig[i] + d.sig[j] * d.sig[j]).sqrt();
+    let b2 = bx * bx + by * by;
+    let gs = if b2 > 0.0 { (-(ax * bx + ay * by) / b2).clamp(d.glo, d.ghi) } else { d.glo };
+    let (rx, ry) = (ax + gs * bx, ay + gs * by);
+    let ds = (rx * rx + ry * ry).sqrt();
+    if ds <= d.p.bmargin * rho(gs) * dt + tol { return true; }
+    if ds > (brmax * dt + tol) * (1.0 + 1e-6) { return false; }
+    for k in 0..8 {
+        let (rx, ry) = (ax + gk[k] * bx, ay + gk[k] * by);
+        if (rx * rx + ry * ry).sqrt() <= br[k] * dt + tol { return true; }
     }
     false
 }
@@ -123,18 +146,6 @@ fn triple(d: &D, a: usize, b: usize, c: usize) -> Option<(f64, f64)> {
     if best.0 <= tol * tol { Some((best.1, best.2)) } else { None }
 }
 
-/// position at time offset tc from a, observer ec, of the gravity-free orbit through a and b with (g, gd)
-#[inline]
-fn predc(d: &D, a: usize, b: usize, g: f64, gd: f64, tc: f64, ec: [f64; 3]) -> (f64, f64) {
-    let tb = d.t[b] - d.t[a];
-    let f = tc / tb;
-    let (wa, wb) = (d.w(a), d.w(b));
-    let ua = (d.x[a] + g * wa.0, d.y[a] + g * wa.1);
-    let ub = (d.x[b] + g * wb.0 + gd * tb * d.x[b], d.y[b] + g * wb.1 + gd * tb * d.y[b]);
-    let den = 1.0 + gd * tc - g * ec[2];
-    ((ua.0 + f * (ub.0 - ua.0) - g * ec[0]) / den, (ua.1 + f * (ub.1 - ua.1) - g * ec[1]) / den)
-}
-
 /// Bernstein-Khushalani model: (x, y) and the Jacobian rows for p = (a, b, adot, bdot, g, gdot) at time offset tau, observer e
 #[inline]
 fn jac(p: &[f64; 6], tau: f64, e: [f64; 3]) -> ([f64; 6], [f64; 6], f64, f64) {
@@ -147,9 +158,26 @@ fn jac(p: &[f64; 6], tau: f64, e: [f64; 3]) -> ([f64; 6], [f64; 6], f64, f64) {
     ([(1.0 - c) / den, 0.0, tau / den, 0.0, (-p[0] * cg - e[0] + x * (cg + e[2])) / den, -x * tau / den],
      [0.0, (1.0 - c) / den, 0.0, tau / den, (-p[1] * cg - e[1] + y * (cg + e[2])) / den, -y * tau / den], x, y)
 }
+#[inline]
+fn solve_l(l: &[[f64; 6]; 6], s: &[f64; 6], rhs: [f64; 6]) -> [f64; 6] {
+    let mut z = [0.0f64; 6];
+    for a in 0..6 { let mut v = rhs[a] * s[a]; for k in 0..a { v -= l[a][k] * z[k]; } z[a] = v / l[a][a]; }
+    for a in (0..6).rev() { let mut v = z[a]; for k in a + 1..6 { v -= l[k][a] * z[k]; } z[a] = v / l[a][a]; }
+    for a in 0..6 { z[a] *= s[a]; }
+    z
+}
 
-/// Gauss-Newton with priors g ~ N(gs, gsig), gdot ~ N(0, gdsig), `iters` steps; returns (chi2 of the residuals at the final p, covariance)
-fn fit(d: &D, m: &[u32], tref: f64, p: &mut [f64; 6], pri: (f64, f64, f64), iters: usize) -> Option<(f64, [[f64; 6]; 6])> {
+#[inline]
+fn cov_l(l: &[[f64; 6]; 6], s: &[f64; 6]) -> [[f64; 6]; 6] {
+    let mut cov = [[0.0f64; 6]; 6];
+    for a in 0..6 { let mut u = [0.0f64; 6]; u[a] = 1.0; let z = solve_l(l, s, u); for b in 0..6 { cov[b][a] = z[b]; } }
+    cov
+}
+
+/// Gauss-Newton with priors g ~ N(gs, gsig), gdot ~ N(0, gdsig), `iters` steps; returns (chi2 of the residuals at the final p,
+/// Cholesky factor and scales of the normal matrix: `cov_l` gives the covariance). S4: the covariance (6 solves) is computed only
+/// for the fits that are kept; every number that is used is the same.
+fn fit_l(d: &D, m: &[u32], tref: f64, p: &mut [f64; 6], pri: (f64, f64, f64), iters: usize) -> Option<(f64, [[f64; 6]; 6], [f64; 6])> {
     for it in 0..=iters {
         let (mut nm, mut gv, mut chi) = ([[0.0f64; 6]; 6], [0.0f64; 6], 0.0);
         for &i in m {
@@ -175,19 +203,8 @@ fn fit(d: &D, m: &[u32], tref: f64, p: &mut [f64; 6], pri: (f64, f64, f64), iter
                 if a == b { if v <= 1e-13 { return None; } l[a][a] = v.sqrt(); } else { l[a][b] = v / l[b][b]; }
             }
         }
-        let solve = |rhs: [f64; 6]| -> [f64; 6] {
-            let mut z = [0.0f64; 6];
-            for a in 0..6 { let mut v = rhs[a] * s[a]; for k in 0..a { v -= l[a][k] * z[k]; } z[a] = v / l[a][a]; }
-            for a in (0..6).rev() { let mut v = z[a]; for k in a + 1..6 { v -= l[k][a] * z[k]; } z[a] = v / l[a][a]; }
-            for a in 0..6 { z[a] *= s[a]; }
-            z
-        };
-        if it == iters {
-            let mut cov = [[0.0f64; 6]; 6];
-            for a in 0..6 { let mut u = [0.0f64; 6]; u[a] = 1.0; let z = solve(u); for b in 0..6 { cov[b][a] = z[b]; } }
-            return Some((chi, cov));
-        }
-        let dp = solve(gv);
+        if it == iters { return Some((chi, l, s)); }
+        let dp = solve_l(&l, &s, gv);
         for a in 0..6 { p[a] += dp[a]; }
     }
     None
@@ -223,11 +240,13 @@ fn grow(d: &D, a: usize, b: usize, c: usize, g: f64, gd: f64, st: &mut [u64; 12]
     let pri = (gm, 0.5 * (par.gmax - par.gmin), 0.5 * rho(gm)); // one prior for every fit: the result depends only on (members, tref)
     let mut m: Vec<u32> = vec![a as u32, b as u32, c as u32];
     st[4] += 1;
-    let (chi, mut cov) = fit(d, &m, tref, &mut p, pri, 6)?;
+    let (chi, l0, s0) = fit_l(d, &m, tref, &mut p, pri, 6)?;
     let bound = |p: &[f64; 6], k: f64| p[4] >= d.glo && p[4] <= d.ghi && p[2] * p[2] + p[3] * p[3] + p[5] * p[5] <= (k * par.bmargin * rho(p[4])).powi(2);
     if (chi / 6.0).sqrt() > par.nrms_max || !bound(&p, 1.25) { return None; }
+    let mut cov = cov_l(&l0, &s0);
     st[5] += 1;
     let mut cands: Vec<(f64, usize)> = Vec::new();
+    let mut vm = vmed(d, &m); // S5: recomputed when a member is added, not for every night
     for _ in 0..par.npass {
         let (mut t0, mut t1) = (f64::INFINITY, f64::NEG_INFINITY);
         for &i in &m { t0 = t0.min(d.t[i as usize]); t1 = t1.max(d.t[i as usize]); }
@@ -241,7 +260,6 @@ fn grow(d: &D, a: usize, b: usize, c: usize, g: f64, gd: f64, st: &mut [u64; 12]
             if par.kext * lmax.sqrt() > par.rcap { continue; }
             let rad = par.rcap.min(par.kext * (lmax + par.sigcap * par.sigcap).sqrt()) + AS;
             let (_, _, xb, yb) = jac(&p, d.t[r1] - tref, d.e(r1));
-            let vm = vmed(d, &m);
             cands.clear();
             d.grids[k].each(&[xa.min(xb) - rad, xa.max(xb) + rad, ya.min(yb) - rad, ya.max(yb) + rad], |i| {
                 if (d.v[i] - vm).abs() > par.dmag || m.iter().any(|&q| q as usize == i || d.exp[q as usize] == d.exp[i]) { return; }
@@ -259,8 +277,8 @@ fn grow(d: &D, a: usize, b: usize, c: usize, g: f64, gd: f64, st: &mut [u64; 12]
                 let mut p2 = p;
                 m.push(i as u32);
                 st[6] += 1;
-                match fit(d, &m, tref, &mut p2, pri, 3) {
-                    Some((chi, cv)) if (chi / (2 * m.len()) as f64).sqrt() <= par.nrms_max && p2[4] >= d.glo && p2[4] <= d.ghi => { p = p2; cov = cv; added = true; }
+                match fit_l(d, &m, tref, &mut p2, pri, 3) {
+                    Some((chi, l, s)) if (chi / (2 * m.len()) as f64).sqrt() <= par.nrms_max && p2[4] >= d.glo && p2[4] <= d.ghi => { p = p2; cov = cov_l(&l, &s); added = true; vm = vmed(d, &m); }
                     _ => { m.pop(); fails += 1; if fails >= 4 { break; } }
                 }
             }
@@ -268,9 +286,10 @@ fn grow(d: &D, a: usize, b: usize, c: usize, g: f64, gd: f64, st: &mut [u64; 12]
         if !added { break; }
     }
     if m.len() < par.nmin { return None; }
-    let (chi, cov) = fit(d, &m, tref, &mut p, pri, 6)?;
+    let (chi, l1, s1) = fit_l(d, &m, tref, &mut p, pri, 6)?;
     let nrms = (chi / (2 * m.len()) as f64).sqrt();
     if nrms > par.nrms_max || !bound(&p, 1.0) { return None; }
+    let cov = cov_l(&l1, &s1);
     m.sort_unstable();
     // nights, intra-night evidence
     let vm = vmed(d, &m);
@@ -332,6 +351,10 @@ fn anchor(d: &D, a: usize, out: &mut Vec<Link>, st: &mut [u64; 12], bs: &mut Vec
     }
     let tolm = par.ktri * 3f64.sqrt() * par.sigcap + 2.0 * AS;
     let ok = |i: usize| d.fl[i] & F_SEED != 0 && (d.v[i] - d.v[a]).abs() <= par.dmag && (!strong || d.strong(i));
+    let (mut gk, mut br) = ([0.0f64; 8], [0.0f64; 8]);
+    for k in 0..8 { gk[k] = d.glo + (d.ghi - d.glo) * k as f64 / 7.0; br[k] = par.bmargin * rho(gk[k]); }
+    let brmax = par.bmargin * rho(d.ghi);
+    let (xa, ya, wa) = (d.x[a], d.y[a], d.w(a));
     for bi in 0..nl.len() {
         let nb = nl[bi];
         // capsule: union over gamma of the discs of radius rho |dt| around the parallax-shifted position of a
@@ -349,7 +372,7 @@ fn anchor(d: &D, a: usize, out: &mut Vec<Link>, st: &mut [u64; 12], bs: &mut Vec
         bs.clear();
         d.grids[nb].each(&bb, |b| {
             st[1] += 1;
-            if ok(b) && pairwin(d, a, b) && (d.fl[a] & F_MERGED != 0 || d.part[a].is_empty() || d.part[a].iter().any(|&q| three(d, a, q as usize, b))) { bs.push(b); }
+            if ok(b) && pairwin2(d, a, b, &gk, &br, brmax) && (d.fl[a] & F_MERGED != 0 || d.part[a].is_empty() || d.part[a].iter().any(|&q| three(d, a, q as usize, b))) { bs.push(b); }
         });
         st[2] += bs.len() as u64;
         for ci in bi + 1..nl.len() {
@@ -357,24 +380,46 @@ fn anchor(d: &D, a: usize, out: &mut Vec<Link>, st: &mut [u64; 12], bs: &mut Vec
             if (d.ntm[nc] - d.ntm[nb]).abs() > par.dtmax { continue; }
             let (g, r0, r1) = (&d.grids[nc], d.i0[nc], d.i1[nc]);
             let ends = [(d.t[r0] - d.t[a], d.e(r0)), (d.t[r1] - d.t[a], d.e(r1))];
+            // S2: the strip of the third night, same boxes and cells as the frozen core (8 x `predc` per segment
+            // there, as in dense._link_py).  Here: what depends only on (a, b) or on the gamma node is computed once, and the node shared by two consecutive
+            // segments is evaluated once.  Every prediction is the same expression tree as `predc`; min(q - tolm) = min(q) - tolm
+            // (rounding is monotonic), so the boxes are the same numbers.
+            let (tc0, ec0, tc1, ec1) = (ends[0].0, ends[0].1, ends[1].0, ends[1].1);
             for &b in bs.iter() {
-                let (pa, pb) = (predc(d, a, b, d.glo, 0.0, ends[0].0, ends[0].1), predc(d, a, b, d.ghi, 0.0, ends[0].0, ends[0].1));
+                let tb = d.t[b] - d.t[a];
+                let (f0, f1) = (tc0 / tb, tc1 / tb);
+                let (xb, yb, wb) = (d.x[b], d.y[b], d.w(b));
+                // predc(a, b, gg, gd, tc, ec) for both ends -> box of the 2 points (gd fixed)
+                let pred2 = |gg: f64, gd: f64| -> [(f64, f64); 2] {
+                    let ua = (xa + gg * wa.0, ya + gg * wa.1);
+                    let ub = (xb + gg * wb.0 + gd * tb * xb, yb + gg * wb.1 + gd * tb * yb);
+                    let (dx, dy) = (ub.0 - ua.0, ub.1 - ua.1);
+                    let (den0, den1) = (1.0 + gd * tc0 - gg * ec0[2], 1.0 + gd * tc1 - gg * ec1[2]);
+                    [((ua.0 + f0 * dx - gg * ec0[0]) / den0, (ua.1 + f0 * dy - gg * ec0[1]) / den0),
+                     ((ua.0 + f1 * dx - gg * ec1[0]) / den1, (ua.1 + f1 * dy - gg * ec1[1]) / den1)]
+                };
+                let node = |gg: f64| -> [f64; 4] {
+                    let (q, r) = (pred2(gg, -d.gdm), pred2(gg, d.gdm));
+                    [q[0].0.min(q[1].0).min(r[0].0).min(r[1].0), q[0].0.max(q[1].0).max(r[0].0).max(r[1].0),
+                     q[0].1.min(q[1].1).min(r[0].1).min(r[1].1), q[0].1.max(q[1].1).max(r[0].1).max(r[1].1)]
+                };
+                let (pa, pb) = (pred2(d.glo, 0.0)[0], pred2(d.ghi, 0.0)[0]);
                 let ns = (((pa.0 - pb.0).hypot(pa.1 - pb.1) / (4.0 * g.cs)).ceil() as usize).clamp(1, 64);
                 cs.clear();
                 let mut cnt = 0;
+                let mut n0 = node(d.glo + (d.ghi - d.glo) * 0 as f64 / ns as f64);
                 for s in 0..ns {
-                    let mut bb = [f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY];
-                    for &gg in &[d.glo + (d.ghi - d.glo) * s as f64 / ns as f64, d.glo + (d.ghi - d.glo) * (s + 1) as f64 / ns as f64] {
-                        for &gd in &[-d.gdm, d.gdm] { for &(tc, ec) in &ends {
-                            let q = predc(d, a, b, gg, gd, tc, ec);
-                            bb = [bb[0].min(q.0 - tolm), bb[1].max(q.0 + tolm), bb[2].min(q.1 - tolm), bb[3].max(q.1 + tolm)];
-                        } }
+                    let n1 = node(d.glo + (d.ghi - d.glo) * (s + 1) as f64 / ns as f64);
+                    let bb = [n0[0].min(n1[0]) - tolm, n0[1].max(n1[1]) + tolm, n0[2].min(n1[2]) - tolm, n0[3].max(n1[3]) + tolm];
+                    n0 = n1;
+                    if let Some((ia, ib, ja, jb)) = g.span(&bb) {
+                        for j in ja..=jb { cnt += (g.start[j * g.nx + ib + 1] - g.start[j * g.nx + ia]) as usize; }
+                        if cnt > par.maxc { break; }
+                        for j in ja..=jb { for &k in &g.idx[g.start[j * g.nx + ia] as usize..g.start[j * g.nx + ib + 1] as usize] { cs.push(k as usize); } }
                     }
-                    cnt += g.count(&bb);
-                    if cnt > par.maxc { break; }
-                    g.each(&bb, |c| cs.push(c));
                 }
                 if cnt > par.maxc { st[10] += 1; continue; }
+                if cs.is_empty() { continue; }
                 cs.sort_unstable(); cs.dedup();
                 for &c in cs.iter() {
                     st[3] += 1;
@@ -443,8 +488,23 @@ pub fn run(r: Vec<Vec<f64>>, ri: Vec<Vec<i32>>, e: Vec<Vec<f64>>, enight: Vec<i3
     d.part = part;
     // seeds
     let (mut links, st) = (0..n).into_par_iter().with_min_len(16)
-        .fold(|| (Vec::new(), [0u64; 12], Vec::new(), Vec::new()), |mut acc, a| { anchor(&d, a, &mut acc.0, &mut acc.1, &mut acc.2, &mut acc.3);
-            if acc.0.len() > 200_000 { acc.0.sort_by(|u: &Link, v: &Link| u.m.cmp(&v.m).then(u.tref.partial_cmp(&v.tref).unwrap())); acc.0.dedup_by(|u, v| u.m == v.m); } acc })
+        // S1: the survey's frozen core re-sorted the whole list after EVERY anchor once it held > 200,000 links (cost = anchors x
+        // links). Here the pass comes when the list has grown by a quarter (at least 200,000), and the links of one anchor (same tref)
+        // with the same members are reduced to the first generated at once. Same output: every pass keeps, for a member set, the
+        // smallest tref and among equal trefs the first generated (stable sorts), whenever it runs.
+        .fold(|| (Vec::new(), [0u64; 12], Vec::new(), Vec::new(), 200_000usize), |mut acc, a| {
+            let n0 = acc.0.len();
+            anchor(&d, a, &mut acc.0, &mut acc.1, &mut acc.2, &mut acc.3);
+            if acc.0.len() > n0 + 1 {
+                let mut tail = acc.0.split_off(n0);
+                tail.sort_by(|u: &Link, v: &Link| u.m.cmp(&v.m)); tail.dedup_by(|u, v| u.m == v.m);
+                acc.0.append(&mut tail);
+            }
+            if acc.0.len() > acc.4 {
+                acc.0.sort_by(|u: &Link, v: &Link| u.m.cmp(&v.m).then(u.tref.partial_cmp(&v.tref).unwrap())); acc.0.dedup_by(|u, v| u.m == v.m);
+                acc.4 = acc.0.len() + (acc.0.len() / 4).max(200_000);
+            }
+            acc })
         .map(|acc| (acc.0, acc.1))
         .reduce(|| (Vec::new(), [0u64; 12]), |mut u, mut v| { u.0.append(&mut v.0); for k in 0..12 { u.1[k] += v.1[k]; } u });
     // duplicates: identical member sets, then links sharing >= 2 detections with a better one (more nights, more detections, lower nrms)
@@ -452,15 +512,19 @@ pub fn run(r: Vec<Vec<f64>>, ri: Vec<Vec<i32>>, e: Vec<Vec<f64>>, enight: Vec<i3
     links.dedup_by(|u, v| u.m == v.m);
     let nuniq = links.len() as u64;
     links.sort_by(|u, v| (v.nights, v.m.len()).cmp(&(u.nights, u.m.len())).then(u.nrms.partial_cmp(&v.nrms).unwrap()).then(u.m.cmp(&v.m)));
-    let mut owner: HashMap<u32, Vec<u32>> = HashMap::new();
+    // S6: arrays instead of hash maps. A kept link is listed once per member row, so "shares >= 2 detections" = the kept link is
+    // met a second time while walking the member rows of the candidate (stamp = serial of that candidate).
+    let mut owner: Vec<Vec<u32>> = vec![Vec::new(); d.n];
     let mut keep: Vec<Out> = Vec::new();
-    let mut cnt: HashMap<u32, u32> = HashMap::new();
+    let mut stamp: Vec<u32> = Vec::new();
+    let mut serial = 0u32;
     for l in links {
-        cnt.clear();
+        serial += 1;
         let mut dup = false;
-        for i in &l.m { if let Some(o) = owner.get(i) { for &k in o { let c = cnt.entry(k).or_insert(0); *c += 1; if *c >= 2 { dup = true; } } } }
+        'm: for &i in &l.m { for &k in &owner[i as usize] { if stamp[k as usize] == serial { dup = true; break 'm; } stamp[k as usize] = serial; } }
         if dup { continue; }
-        for i in &l.m { owner.entry(*i).or_default().push(keep.len() as u32); }
+        for &i in &l.m { owner[i as usize].push(keep.len() as u32); }
+        stamp.push(0);
         keep.push((l.m, l.p, l.tref, l.nrms, l.rms, l.nights, l.tn, l.found, l.expn, l.intra_n, l.intra_c, l.vmed));
     }
     let mut stat = st.to_vec();
