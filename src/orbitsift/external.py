@@ -118,7 +118,7 @@ def rebound_classes_run(epoch, state, cov, years=1e7, nclones=50, seed=20261103,
     """Long REBOUND run for dynamical classes: the nominal orbit and ``nclones`` clones drawn from ``cov`` (x infl^2),
     heliocentric ecliptic J2000 state [AU, AU/d] at ``epoch`` (JD TDB; Find_Orb's covariance frame). Sun with Mercury..Mars
     lumped at their centre of mass, Jupiter..Neptune system barycentres, DE440 GMs and states (``kernel``: a de440s.bsp
-    path, default downloaded once into the astropy cache). MERCURIUS (WHFast, IAS15 within 3 Hill radii), step P_Jup/25
+    path, default downloaded once into <cache>/de440s.bsp through ``net.fetch``). MERCURIUS (WHFast, IAS15 within 3 Hill radii), step P_Jup/25
     (P_Jup/50 if the nominal q < 25 AU); barycentric elements every ``step_yr``; particles beyond 2000 AU or inside 4 AU
     are removed. -> dict(a, e, i, lam, pom (n_out, n), lamN (n_out,), t_rm (n,) [yr, nan = kept], step_yr, dt_days, q0, dE)
     for ``dynamics.classify``."""
@@ -127,9 +127,12 @@ def rebound_classes_run(epoch, state, cov, years=1e7, nclones=50, seed=20261103,
     except ImportError:
         raise ValueError("REBOUND is not installed: pip install 'orbitsift[rebound]'") from None
     from jplephem.spk import SPK
-    if kernel is None:
-        from astropy.utils.data import download_file
-        kernel = download_file(DE440S, cache=True)
+    if kernel is None:                                  # through net.fetch: contact header and request log
+        from . import config, net
+        kernel = config.cache_dir() / "de440s.bsp"
+        if not kernel.exists():
+            net.save(kernel, net.fetch(DE440S, timeout=1800))
+        kernel = str(kernel)
     C = (np.asarray(cov, float) + np.asarray(cov, float).T) / 2
     w, V = np.linalg.eigh(C)
     C = V @ np.diag(np.clip(w, 0, None)) @ V.T * infl ** 2
