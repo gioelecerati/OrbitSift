@@ -27,7 +27,7 @@ def test_fetch_small_box():
 
 def test_sb_ident_finds_known_tno():
     # 2014 QX441, NSC DR2 detection of 2018-09-08 (DECam)
-    out = known.identify(18.5171, -7.58594, 58369.2137, "W84", half_width=0.1, max_dist=600)
+    out = known.identify(18.5171, -7.58594, 58369.2137, "W84", half_width=0.1, max_dist=600, allow=True)
     assert any("QX441" in name for name, _, _ in out)
 
 
@@ -55,7 +55,7 @@ def test_cross_tile_block_adds_nights_of_2015_vu207(tmp_path, monkeypatch):
 
 def test_sb_ident_second_pass_is_exact():
     """The two-pass sb_ident (numerical integration, a > 5.5 AU) puts 2014 QX441 within 1" of its NSC DR2 detection."""
-    out = known.identify(18.5171, -7.58594, 58369.2137, "W84", half_width=0.1, max_dist=600, two_pass=True)
+    out = known.identify(18.5171, -7.58594, 58369.2137, "W84", half_width=0.1, max_dist=600, two_pass=True, allow=True)
     assert any("QX441" in name and d < 1.0 for name, d, _ in out)
 
 
@@ -75,5 +75,5 @@ def test_forward_check_finds_2014_qx441_in_2025():
     a = json.loads((Path(__file__).resolve().parents[1] / "benchmarks" / "fixtures" / "qx441_arc.json").read_text())
     arc = orbit.Arc(a["mjd"], a["ra"], a["dec"], 0.1)
     o = orbit.fit(arc)
-    f = known.forward(orbit.sample(arc, o, 51), o.t0, 60950.0)
+    f = known.forward(orbit.sample(arc, o, 51), o.t0, 60950.0, allow=True)
     assert "QX441" in f["known"][0][0] and f["known"][0][1] < f["ext99_arcsec"]

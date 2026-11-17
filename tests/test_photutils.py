@@ -7,7 +7,6 @@ from scipy.special import erf
 
 from orbitsift import images
 
-pytest.importorskip("photutils")
 BENCH = Path(__file__).resolve().parents[1] / "benchmarks" / "fixtures"
 
 
@@ -62,6 +61,7 @@ def sep(a, d, a0, d0):
 def test_photutils_agrees_with_internal(tmp_path, monkeypatch, seed):
     """Same CCD and prediction: both backends recover the injected WCS offset and the mover; positions agree to
     < 0.03" (S/N ~ 25 mover, 0.5" from the prediction; 0.03" rms noise each) and fluxes to < 4%."""
+    pytest.importorskip("photutils")
     G, (ra, de) = fake_ccd(tmp_path / "c.fits", seed)
     monkeypatch.setattr(images, "gaia_stars", lambda *a, **k: G)
     pred = lambda mid: (ra + 0.4 / 3600, de - 0.3 / 3600, np.eye(2) * 0.5 ** 2)
@@ -81,6 +81,7 @@ def test_photutils_agrees_with_internal(tmp_path, monkeypatch, seed):
 def test_photutils_on_archive_ccd(tmp_path, monkeypatch):
     """A public DECam CCD of 2014 QX441 (benchmark arc, NSC DR2 detection as the prediction): the two backends
     agree to < 0.05" and 5% in flux. Downloads ~30 MB and one Gaia query."""
+    pytest.importorskip("photutils")
     monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path))
     a = json.loads((BENCH / "qx441_arc.json").read_text())
     t, ra, de = a["mjd"][0], a["ra"][0], a["dec"][0]

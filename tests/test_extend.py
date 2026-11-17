@@ -84,7 +84,7 @@ def test_ssois_orbel_lists_decam_exposures():
     el = dict(a=43.5, e=0.0796, i=2.91, node=253.0, peri=330.0, M=4.14)
     S = orbit.state_from_elements(el["a"], el["e"], el["i"], el["node"], el["peri"], el["M"], jd)
     epoch, (e0,) = extend.clone_elements(np.array([S]), jd, 1)
-    rows = archives.ssois(e0, epoch, "2014-01-01", "2014-12-31")
+    rows = archives.ssois(e0, epoch, "2014-01-01", "2014-12-31", allow=True)   # a designated object
     assert Time(epoch).jd == jd and rows and all(set(r) == set(archives.COLUMNS) for r in rows)
 
 

@@ -134,7 +134,8 @@ def test_ps1_offset_recovers_a_known_zero_point(tmp_path, monkeypatch):
 def test_gaia_falls_back_to_data_lab_grid(monkeypatch):
     """Regression (15 Nov 2026): with the ESA archive unreachable, every frame's calibration query failed and real
     objects were recorded as unmeasurable. Now the same stars come from Data Lab boxes of a fixed 0.1-deg grid, which
-    neighbouring CCDs share."""
+    neighbouring CCDs share. (Exact mode only: in field mode gaia_stars reads per-tile Data Lab rows, never ESA.)"""
+    monkeypatch.setattr(net, "OUTBOUND", "exact")
     rng = np.random.default_rng(3)
     stars = np.c_[30 + rng.uniform(-0.3, 0.3, 4000), -20 + rng.uniform(-0.3, 0.3, 4000), rng.uniform(15, 21, 4000)]
     head = images.GAIA_COLS.replace(" ", "")

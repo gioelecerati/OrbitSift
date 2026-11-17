@@ -145,8 +145,8 @@ OBJS += [("near1", RA + 0.01, DEC - 0.02, "21.0"), ("near2", RA - 0.03, DEC + 0.
 
 @pytest.mark.parametrize("backend,hw,maxd", [("jpl", 0.05, 300.0), ("jpl", 0.5, 1800.0), ("skybot", 0.1, 300.0), ("skybot", 0.5, 1800.0)])
 def test_identify_tile_centred(monkeypatch, backend, hw, maxd):
-    old, new, sent = both(monkeypatch, lambda: known.identify(RA, DEC, 59000.3, "W84", half_width=hw, max_dist=maxd, backend=backend),
-                          objs=OBJS)
+    old, new, sent = both(monkeypatch, lambda: known.identify(RA, DEC, 59000.3, "W84", half_width=hw, max_dist=maxd, backend=backend,
+                                                              allow=True), objs=OBJS)
     assert not leaks(sent) and len(old) >= 2
     assert [x[0] for x in old] == [x[0] for x in new] and np.allclose([x[1] for x in old], [x[1] for x in new], atol=0.1)
 
@@ -175,3 +175,180 @@ def test_ssois_blocked_and_local_table(monkeypatch, tmp_path):
     key = lambda x: (x["archive"], x["id"], round(x["mjd"], 5))
     assert sorted(map(key, archives.connectors(["cadc"])["cadc"].exposures(got))) == \
         sorted(map(key, archives.connectors(["cadc"])["cadc"].exposures(ssois_like)))
+
+
+# ---- call sites added since PR #15, the per-run flags, strict mode, the request log and the contact (18 Nov 2026)
+
+def test_gaia_field_mode_never_asks_esa_or_the_grid(monkeypatch):
+    old, new, sent = both(monkeypatch, lambda: images.gaia_stars(RA, DEC, 0.12))
+    assert not leaks(sent) and not any("esac" in s or "gaia3grid" in s for s in sent) and len(old["ra"]) > 10
+
+
+def test_noirlab_ccds_tile_centred(monkeypatch):
+    """lov --verify, unused and extend find an exposure's CCDs through noirlab.ccds: same CCDs, no position sent."""
+    from orbitsift.archives import noirlab
+    exp = dict(id="c4d_170101_010203", inst="DECam")
+    ccds = [dict(archive_filename=f"/a/{exp['id'] if k < 62 else 'c4d_170102_000000'}_ooi_r_v1.fits.fz", hdu_idx=k % 62,
+                 md5sum=f"{k:032x}", file_dateobs="2017-01-01T01:02:03", filter="r", exposure=90.0, proposal="x", instrument="decam",
+                 file_release_date="2018-01-01", ra_center=RA - 1.0 + 2.0 * (k % 62 % 8) / 8, dec_center=DEC - 1.0 + 2.0 * (k % 62 // 8) / 8)
+            for k in range(124)]
+    pos = (np.array([RA, RA + 0.002]), np.array([DEC, DEC + 0.001]))
+    old, new, sent = both(monkeypatch, lambda: noirlab.ccds(exp, *pos), ccds=ccds)
+    assert not leaks(sent) and old and [x["hdu_idx"] for x in old] == [x["hdu_idx"] for x in new]
+
+
+def test_noirlab_by_header_tile_centred(monkeypatch):
+    """The fallback search of noirlab.ccds (adv_search box): around the tile cell, not the positions."""
+    from orbitsift.archives import noirlab
+    for mode in ("exact", "field"):
+        sent = []
+        monkeypatch.setattr(net, "OUTBOUND", mode)
+        monkeypatch.setattr(net, "fetch", lambda url, data=None, *a, **k: sent.append(url + " " + data.decode()) or b'[{}]')
+        assert noirlab.by_header(dict(id="c4d_170101_010203"), np.array([RA]), np.array([DEC])) == []
+        box = {k: v for k, *v in json.loads(sent[0].split(" ", 1)[1])["search"]}
+        centre = (sum(box["ra_center"]) / 2, sum(box["dec_center"]) / 2)
+        assert np.allclose(centre, (RA, DEC) if mode == "exact" else (123.5, -12.5), atol=1e-3)
+
+
+def test_vet_static_query_per_tile(monkeypatch):
+    """vet's static-source test (catalog.objects_near, on by default): the objects of the tile cell, cut here."""
+    old, new, sent = both(monkeypatch, lambda: catalog.objects_near(RA + 0.00001, DEC, 300.0))
+    assert not leaks(sent) and len(old) > 0
+    assert sorted((x["ra"], x["dec"]) for x in old) == sorted((x["ra"], x["dec"]) for x in new)
+
+
+def test_ps1_zero_point_at_the_ccd_centre(monkeypatch, tmp_path):
+    """images.measure's PS1 photometry query: centred on the CCD (field level), not on the prediction."""
+    from test_photutils import fake_ccd
+    G, (ra, de) = fake_ccd(tmp_path / "c.fits")
+    monkeypatch.setattr(images, "gaia_stars", lambda *a, **k: G)
+    pred = lambda mid: (ra + 0.4 / 3600, de - 0.3 / 3600, np.eye(2) * 0.5 ** 2)
+    got = {}
+    for mode in ("exact", "field"):
+        sent = []
+        monkeypatch.setattr(net, "OUTBOUND", mode)
+        monkeypatch.setenv("ORBITSIFT_CACHE", tempfile.mkdtemp())
+        monkeypatch.setattr(net, "fetch", lambda url, *a, **k: sent.append(url) or b"raMean,decMean,gMeanPSFMag,iMeanPSFMag,rMeanPSFMag\n")
+        images.measure(tmp_path / "c.fits", pred)
+        (u,) = [s for s in sent if "panstarrs" in s]
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(u).query)
+        got[mode] = float(q["ra"][0]), float(q["dec"][0]), float(q["radius"][0])
+    w = images.TPV(dict(__import__("astropy.io.fits", fromlist=["x"]).getheader(tmp_path / "c.fits", 1)))
+    centre = [float(v) for v in w.pix2world(350, 350)]
+    assert abs(got["exact"][0] - pred(0)[0]) < 1e-4 and abs(got["field"][0] - centre[0]) < 1e-4 and abs(got["field"][1] - centre[1]) < 1e-4
+    assert got["field"][2] == 0.2
+
+
+def test_per_run_flags(monkeypatch, tmp_path):
+    """SSOIS, sb_ident/SkyBoT and CADC/PS1 cutouts: refused without the run's flag, before any request."""
+    from orbitsift.archives import cadc, ps1
+    monkeypatch.setattr(net, "OUTBOUND", "field")
+    monkeypatch.setattr(net, "ALLOW", set())
+    monkeypatch.setattr(net, "fetch", lambda *a, **k: pytest.fail("no request: " + str(a[0])[:200]))
+    for call in (lambda: known.identify(RA, DEC, 59000.3), lambda: known.identify(RA, DEC, 59000.3, backend="skybot"),
+                 lambda: known.forward(np.zeros((1, 6)) + [40, 0, 0, 0, 0.003, 0], 2459000.5, 59000.3),
+                 lambda: cadc.fetch({}, None, tmp_path), lambda: ps1.fetch({}, None, tmp_path),
+                 lambda: extend.run(None, 23.0, "2014-01-01", "2014-12-31", ["cadc", "noirlab"], exposures=[tmp_path / "x.csv"])):
+        with pytest.raises(net.OutboundBlocked):
+            call()
+    monkeypatch.setattr(net, "ALLOW", {"ident"})                         # ORBITSIFT_ALLOW=ident
+    with pytest.raises(AssertionError, match="no request"):              # allowed: it gets as far as the request
+        try:
+            known.identify(RA, DEC, 59000.3)
+        except pytest.fail.Exception as e:
+            raise AssertionError(str(e)) from None
+
+
+def _strict_fake(monkeypatch, sent, **kw):
+    inner = fake(sent, **kw)
+
+    def fetch(url, data=None, *a, **k):
+        net._check(url, data)
+        return inner(url, data, *a, **k)
+    return fetch
+
+
+@pytest.mark.parametrize("call", [lambda: extend._gaia(RA, DEC, 0.08, 59000.0), lambda: extend._ls10(RA, DEC, 0.1),
+                                  lambda: images.gaia_stars(RA, DEC), lambda: catalog.objects_near(RA, DEC, 1.0),
+                                  lambda: images.archive_hdus(RA, DEC, 0.6),
+                                  lambda: known.identify(RA, DEC, 59000.3, allow=True),
+                                  lambda: known.identify(RA, DEC, 59000.3, backend="skybot", allow=True)])
+def test_strict_mode_passes_field_requests_and_blocks_exact_ones(monkeypatch, tmp_path, call):
+    monkeypatch.setitem(net.settings, "strict", True)
+    monkeypatch.setitem(net.settings, "log", str(tmp_path / "requests.log"))
+    for mode in ("field", "exact"):
+        sent = []
+        monkeypatch.setattr(net, "OUTBOUND", mode)
+        monkeypatch.setattr(net, "fetch", _strict_fake(monkeypatch, sent, ccds=[], objs=OBJS))
+        monkeypatch.setenv("ORBITSIFT_CACHE", tempfile.mkdtemp())
+        catalog._tile_rows.cache_clear()
+        if mode == "field":
+            call()
+            assert sent
+        else:
+            with pytest.raises(net.OutboundBlocked, match="strict"):
+                call()
+    log = (tmp_path / "requests.log").read_text().splitlines()
+    assert log and log[-1].split()[1] == "BLOCKED" and all("BLOCKED" not in x for x in log[:-1])
+
+
+def test_strict_allowlist_id_only_requests():
+    ok = ["https://astroarchive.noirlab.edu/api/retrieve/" + "a" * 32 + "/?hdus=0,12",
+          "https://astroarchive.noirlab.edu/api/header/" + "b" * 32 + "/?format=json",
+          "https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/data/pub/CFHT/1234567p.fits.fz?fhead=true",
+          "https://minorplanetcenter.net/iau/MPCORB/Distant.txt", "https://minorplanetcenter.net/iau/lists/ObsCodes.html",
+          "https://data.sdss.org/sas/dr17/eboss/photoObj/frames/301/745/4/frame-r-000745-4-0259.fits.bz2",
+          "https://smoka.nao.ac.jp/info.jsp?frameid=HSCA11362435&date_obs=2017-04-28&i=0"]
+    bad = ["https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/data/pub/CFHT/1234567p.fits.fz?cutout=%5B3%5D%5B1%3A200%2C1%3A200%5D",
+           "https://ps1images.stsci.edu/cgi-bin/fitscut.cgi?red=x&ra=123.256700&dec=-12.765600&size=900&format=fits",
+           "https://www.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/cadcbin/ssos/ssosclf.pl?lang=en&search=orbel&epoch=2020-01-01&a=44.0",
+           "https://catalogs.mast.stsci.edu/api/v0.1/panstarrs/dr2/mean.csv?ra=123.25670&dec=-12.76560&radius=0.075"]
+    import re as _re
+    allowed = lambda u: any(_re.match(p, u) for p in net.STRICT_ALLOW)
+    assert all(map(allowed, ok)) and not any(map(allowed, bad))
+
+
+def test_request_log_and_contact_header(monkeypatch, tmp_path):
+    """Every request carries a contact (config, else ORBITSIFT_CONTACT, else ~/.orbitsift_contact; one warning if none)
+    and is appended to <cache>/requests.log."""
+    import http.server
+    import threading
+    import warnings
+    agents = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            agents.append(self.headers["User-Agent"])
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}/x?id=1"
+    monkeypatch.setitem(net.settings, "min_interval_s", 0.0)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("ORBITSIFT_CONTACT", raising=False)
+    monkeypatch.setattr(net, "_warned", False)
+    try:
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            net.fetch(url)
+            net.fetch(url)
+        assert sum("no contact" in str(x.message) for x in w) == 1
+        (tmp_path / ".orbitsift_contact").write_text("File Person; f@example.org\n")
+        net.fetch(url)
+        monkeypatch.setenv("ORBITSIFT_CONTACT", "Env Person; e@example.org")
+        net.fetch(url)
+        monkeypatch.setitem(net.settings, "contact", "Config Person; c@example.org")
+        net.fetch(url)
+    finally:
+        srv.shutdown()
+    v = f"orbitsift/{net.__version__}"
+    assert agents == [v, v, f"{v} (File Person; f@example.org)", f"{v} (Env Person; e@example.org)", f"{v} (Config Person; c@example.org)"]
+    from orbitsift import config
+    log = (config.cache_dir() / "requests.log").read_text().splitlines()
+    assert len(log) == 5 and all(x.endswith(" " + url) for x in log)
