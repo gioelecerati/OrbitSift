@@ -60,6 +60,8 @@ def _load(path):
 def _ls10(ra, dec, h):
     """Legacy Survey DR10 sources in a box (Data Lab TAP, cached): the static sky to mask."""
     hr = h / np.cos(np.radians(dec))
+    if not net.exact():
+        return catalog.near("ls10t", "SELECT ra, dec, mag_r, mag_g FROM ls_dr10.tractor", ra, dec, h)
     return catalog.cached(f"ls10_{ra:.3f}_{dec:.3f}_{h:.3f}", "SELECT ra, dec, mag_r, mag_g FROM ls_dr10.tractor WHERE "
                           f"ra BETWEEN {ra - hr:.5f} AND {ra + hr:.5f} AND dec BETWEEN {dec - h:.5f} AND {dec + h:.5f}")
 
@@ -67,8 +69,11 @@ def _ls10(ra, dec, h):
 def _gaia(ra, dec, r, mid):
     """Gaia DR3 stars (G < 20.5) within r deg, at epoch ``mid`` -> ra, dec, G. From Data Lab TAP (the service of the
     catalogue and LS DR10 queries; cached), not ESA's, whose answers take minutes when it is busy."""
-    rows = catalog.cached(f"gaia3_{ra:.4f}_{dec:.4f}_{r:g}", "SELECT ra, dec, pmra, pmdec, phot_g_mean_mag FROM gaia_dr3.gaia_source "
-                          f"WHERE 't' = Q3C_RADIAL_QUERY(ra, dec, {ra:.6f}, {dec:.6f}, {r:g}) AND phot_g_mean_mag < 20.5")
+    if net.exact():
+        rows = catalog.cached(f"gaia3_{ra:.4f}_{dec:.4f}_{r:g}", "SELECT ra, dec, pmra, pmdec, phot_g_mean_mag FROM gaia_dr3.gaia_source "
+                              f"WHERE 't' = Q3C_RADIAL_QUERY(ra, dec, {ra:.6f}, {dec:.6f}, {r:g}) AND phot_g_mean_mag < 20.5")
+    else:
+        rows = images.gaia_rows(ra, dec, r)
     g = lambda k: np.array([float(x[k]) if x[k] else np.nan for x in rows])
     yr = (mid - 57388.5) / 365.25                                         # Gaia DR3 epoch 2016.0
     gde = g("dec")
@@ -363,24 +368,29 @@ def stack(F, C, s, wmin_frac=RULES["wmin_frac"], clip=RULES["clip"]):
 
 
 # ---------------------------------------------------------------- the loop
+def _clones(n, k, seed=7):
+    return np.r_[0, np.random.default_rng(seed).choice(np.arange(1, n), min(k, n) - 1, replace=False)]
+
+
 def clone_elements(S, t0, k, seed=7):
     """Heliocentric ecliptic elements of k clones (clone 0 = best fit) at 0h TT of the date nearest t0 -> (epoch, [el])."""
     from astropy.time import Time
-    idx = np.r_[0, np.random.default_rng(seed).choice(np.arange(1, len(S)), min(k, len(S)) - 1, replace=False)]
+    idx = _clones(len(S), k, seed)
     te, h = math.floor(t0 - 0.5) + 0.5, 1e-3
     P = orbit.kepler(S[idx, :3], S[idx, 3:], np.array([te - t0 - h, te - t0, te - t0 + h]))
     return Time(te, format="jd", scale="tt").strftime("%Y-%m-%d"), [orbit.helio_elements(P[j, 1], (P[j, 2] - P[j, 0]) / (2 * h), te)
                                                                   for j in range(len(idx))]
 
 
-def ssois_rows(S, t0, start, end, k, log=print):
+def ssois_rows(S, t0, start, end, k, allow=False, log=print):
     """Union of the SSOIS rows of k clones. A clone SSOIS cannot propagate (e.g. e >= 1 on a short arc: 'error getting the
-    ephemeris') is skipped; if every clone fails it is an outage and raises (never an empty, 'nothing found' answer)."""
+    ephemeris') is skipped; if every clone fails it is an outage and raises (never an empty, 'nothing found' answer).
+    Sends the clones' elements: ``allow`` for designated objects only."""
     epoch, els = clone_elements(S, t0, k)
     rows, err = {}, []
     for el in els:
         try:
-            got = archives.ssois(el, epoch, start, end)
+            got = archives.ssois(el, epoch, start, end, allow)
         except net.ServiceError as e:
             err.append(e)
             continue
@@ -426,6 +436,48 @@ def leave_one_out(arc, pts, frames, start_nights, r_min=15.0, r_max=200.0, clip=
     return out
 
 
+FOV = {"CFHT/MegaCam": 0.75, "CTIO-4m/DECam": 1.1, "ESO-VST/OMEGACAM": 0.75, "Pan-STARRS1": 1.6}   # field radius [deg]
+
+
+@lru_cache(maxsize=4)
+def exposure_table(path):
+    """A local exposure table (CSV) as SSOIS-like rows plus pointing arrays. Columns: Image, MJD, Filter, Exptime,
+    Telescope/Instrument, ra, dec (pointing centre) [, Ext, radius]; or the CFHT catalogue format (productID, mjd,
+    band, exptime, ra, dec), read as CFHT/MegaCam."""
+    import csv
+    rows = []
+    with open(path, newline="") as f:
+        for r in csv.DictReader(f):
+            if "productID" in r:
+                r = {"Image": r["productID"], "Ext": "", "MJD": r["mjd"], "Filter": r["band"], "Exptime": r["exptime"],
+                     "Telescope/Instrument": "CFHT/MegaCam", "ra": r["ra"], "dec": r["dec"]}
+            rows.append(r)
+    col = lambda k: np.array([float(r[k]) for r in rows])
+    rad = np.array([float(r.get("radius") or FOV.get(r["Telescope/Instrument"], 1.0)) for r in rows])
+    return rows, col("MJD"), col("ra"), col("dec"), rad
+
+
+def table_rows(tables, S, t0, start, end, k):
+    """Rows of the local exposure tables whose field holds any of the k clones of ``ssois_rows`` at the exposure
+    time: the SSOIS selection made here, nothing sent. Positions are geocentric (parallax << field radius for
+    distant objects)."""
+    idx = _clones(len(S), k)
+    m0, m1 = ((np.datetime64(x) - np.datetime64("1858-11-17")) / np.timedelta64(1, "D") for x in (start, end))
+    out = {}
+    for path in tables:
+        rows, mjd, pra, pde, rad = exposure_table(str(path))
+        for j0 in range(0, len(rows), 20000):
+            j = np.arange(j0, min(j0 + 20000, len(rows)))
+            j = j[(mjd[j] >= m0) & (mjd[j] <= m1 + 1)]
+            if not len(j):
+                continue
+            R, D = orbit.predict(S[idx], t0, mjd[j], "500")
+            hit = (images._sep(R, D, pra[j], pde[j]) <= rad[j]).any(axis=0)
+            for i in j[hit]:
+                out.setdefault((rows[i]["Image"], rows[i].get("Ext", "")), rows[i])
+    return list(out.values())
+
+
 def _fit_points(arc, pts, r_min, r_max):
     """Orbit of the arc plus points; new points with residual > max(0.3", 4 sigma) dropped one at a time."""
     pts = list(pts)
@@ -444,10 +496,14 @@ def _fit_points(arc, pts, r_min, r_max):
 
 
 def run(arc, V, start, end, names=ARCHIVES, samples=20000, ssois_clones=24, max_ext=600.0, max_exposures=40, per_night=4,
-        max_iter=6, min_snr=RULES["snr"], r_min=15.0, r_max=200.0, log=print, cloud="auto", loo=False):
+        max_iter=6, min_snr=RULES["snr"], r_min=15.0, r_max=200.0, log=print, cloud="auto", loo=False,
+        exposures=None, allow_ssois=False):
     """The extend loop on ``arc`` (orbit.Arc of the starting observations; V: expected V magnitude). -> dict(points,
-    rejected, listed, iterations, orbit, arc, second_pass)."""
+    rejected, listed, iterations, orbit, arc, second_pass). ``exposures``: local exposure table paths (``table_rows``);
+    without them the exposures come from SSOIS, which receives the orbit: only with ``allow_ssois`` (designated objects)."""
     from astropy.io import fits
+    if not exposures:
+        archives.ssois_guard(allow_ssois)
     conns = archives.connectors(names)
     cutdir = archives.cache("cut", "x").parent
     used_nights = {night(m, s) for m, s in zip(arc.mjd, arc.site)}
@@ -457,7 +513,9 @@ def run(arc, V, start, end, names=ARCHIVES, samples=20000, ssois_clones=24, max_
         if o is None:
             break
         S = orbit.sample(a2, o, samples, cloud)
-        for r in ssois_rows(S, o.t0, start, end, ssois_clones, log):
+        found = table_rows(exposures, S, o.t0, start, end, ssois_clones) if exposures else \
+            ssois_rows(S, o.t0, start, end, ssois_clones, allow_ssois, log)
+        for r in found:
             rows.setdefault((r["Image"], r["Ext"]), r)
         exps = [x for c in conns.values() for x in c.exposures(list(rows.values()), V)]
         for x in exps:

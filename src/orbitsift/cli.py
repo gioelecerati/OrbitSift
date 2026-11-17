@@ -571,7 +571,8 @@ def cmd_extend(a, cfg):
     V = mag_in(mags, "r") + 0.3                                  # TNO V - r ~ 0.3
     start, end = a.start, a.end or str(np.datetime64("today"))
     R = extend.run(arc, V, start, end, names, a.samples, a.ssois_clones, a.max_ext, a.max_exposures, a.per_night, a.max_iter,
-                   a.min_snr, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"], cloud=a.cloud, loo=a.loo)
+                   a.min_snr, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"], cloud=a.cloud, loo=a.loo,
+                   exposures=a.exposures, allow_ssois=a.allow_ssois)
     pts = R["points"]
     o = R["orbit"]
     if a.backend == "findorb" and pts:                          # the reported fit (the search itself uses the internal one)
@@ -1435,6 +1436,9 @@ def build_parser():
     p.add_argument("--start", default="2003-01-01", help="first date searched (default 2003-01-01)")
     p.add_argument("--end", help="last date searched (default today)")
     p.add_argument("--ssois-clones", type=int, default=24, help="orbit clones sent to SSOIS per iteration (default 24)")
+    p.add_argument("--exposures", action="append", help="local exposure table (CSV; repeatable): exposures are selected here "
+                   "from predicted clone positions, nothing is sent (required unless --allow-ssois)")
+    p.add_argument("--allow-ssois", action="store_true", help="send the clones' elements to SSOIS: DESIGNATED objects only")
     p.add_argument("--max-ext", type=float, default=600.0, help="use exposures where the 95%% clone cloud is shorter than this [arcsec] (default 600)")
     p.add_argument("--max-exposures", type=int, default=40, help="exposures measured per iteration (default 40)")
     p.add_argument("--per-night", type=int, default=4, help="exposures per night and site per iteration (default 4)")

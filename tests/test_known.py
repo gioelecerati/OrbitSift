@@ -15,10 +15,11 @@ SKYBOT_ANSWER = """# Flag: 1
 
 
 def test_identify_skybot(monkeypatch):
+    monkeypatch.setattr(net, "OUTBOUND", "exact")          # the pre-17/11 exact request (designated objects)
     urls = []
     monkeypatch.setattr(net, "fetch", lambda url, *a, **k: urls.append(url) or SKYBOT_ANSWER.encode())
     got = known.identify(2.79115, -15.11588, 56866.40171, "807", half_width=0.1, max_dist=300, backend="skybot")
-    assert got == [("682227 (2006 FT60)", 2.012, "22.0"), ("2021 LC18", 235.573, "22.0")]
+    assert [(n, round(d, 1), v) for n, d, v in got] == [("682227 (2006 FT60)", 2.0, "22.0"), ("2021 LC18", 235.6, "22.0")]   # d now computed here
     assert "-loc=807" in urls[0] and "-rd=0.14142" in urls[0]
 
 

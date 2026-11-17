@@ -11,6 +11,7 @@ import io
 import os
 import urllib.parse
 import warnings
+from functools import lru_cache
 
 import numpy as np
 
@@ -57,6 +58,27 @@ def cached(name, query):
         w.writerows(rows)
     os.replace(tmp, path)
     return rows
+
+
+@lru_cache(maxsize=32)
+def _tile_rows(name, select, where, ra0, dec0):
+    rows = cached(f"{name}_{ra0:03d}{dec0:+03d}", f"{select} WHERE 't' = Q3C_RADIAL_QUERY(ra, dec, {ra0 + 0.5}, {dec0 + 0.5}, 0.75) AND "
+                  f"ra >= {ra0} AND ra < {ra0 + 1} AND dec >= {dec0} AND dec < {dec0 + 1}{where}")
+    return rows, np.array([float(r["ra"]) for r in rows]), np.array([float(r["dec"]) for r in rows])
+
+
+def near(name, select, ra, dec, h, where=""):
+    """Rows of ``select`` (ADQL 'SELECT ... FROM table' with ra, dec columns; ``where``: ' AND ...' extra cuts) in
+    the box |dRA| <= h / cos(dec), |dDec| <= h around (ra, dec). Fetched once per 1 deg tile cell (cached as
+    <name>_<tile id>) and cut here: the query names the tile, never (ra, dec)."""
+    from .tiles import tiles_in
+    hr = h / np.cos(np.radians(min(89.0, abs(dec) + h)))     # ponytail: tiles_in walks RA cells, slow near the poles
+    out = []
+    for t in {t["id"]: t for t in tiles_in(ra - hr, ra + hr, max(-90.0, dec - h), min(90.0, dec + h))}.values():
+        rows, a, d = _tile_rows(name, select, where, t["ra0"], t["dec0"])
+        k = np.flatnonzero((np.abs((a - ra + 180) % 360 - 180) <= h / np.cos(np.radians(dec))) & (np.abs(d - dec) <= h))
+        out += [rows[i] for i in k]
+    return out
 
 
 def _box_where(ra0, ra1, dec0, dec1, prefix=""):

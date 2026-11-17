@@ -61,11 +61,22 @@ def ssois_query(el, epoch, start, end):
     return url, cache("ssois", hashlib.sha256(url.encode()).hexdigest()[:24] + ".json.gz")
 
 
-def ssois(el, epoch, start, end):
+def ssois_guard(allow):
+    """Raise unless SSOIS may be used: it receives the object's orbital elements, so designated objects only."""
+    if not (allow or net.exact()):
+        raise net.OutboundBlocked("SSOIS would receive the orbital elements: give a local exposure table (extend.run "
+                                  "exposures=..., orbitsift extend --exposures) or, for a DESIGNATED object only, pass "
+                                  "allow_ssois=True / --allow-ssois (or set ORBITSIFT_OUTBOUND=exact)")
+
+
+def ssois(el, epoch, start, end, allow=False):
     """SSOIS 'orbel' search: images that may hold an object with these heliocentric ecliptic J2000 elements
     (dict a, e, i, node, peri, M at ``epoch``, 'YYYY-MM-DD' at 0h TT) between two ISO dates -> list of row dicts
-    (COLUMNS, rows of instruments some connector handles). Only the six elements are sent. Cached."""
+    (COLUMNS, rows of instruments some connector handles). Only the six elements are sent, and only with ``allow``
+    (designated objects; see ``ssois_guard``). Cached."""
     url, path = ssois_query(el, epoch, start, end)
+    if not path.exists():
+        ssois_guard(allow)
 
     def get():
         txt = net.fetch(url, timeout=900).decode(errors="replace")

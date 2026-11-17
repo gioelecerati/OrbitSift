@@ -9,6 +9,8 @@ import csv
 import inspect
 import io
 import json
+import math
+import os
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -53,7 +55,20 @@ def archive_hdus(ra, dec, size=0.001):
     file_dateobs, ra_center, dec_center, filter, exposure, proposal, file_release_date, ...). Cached.
 
     The SIA service stops at ``limit`` rows and flags it (RESULTS.MORE); the query is then repeated with
-    a 20x higher limit until it is complete (dense fields hold well over 5000 HDUs within 0.6 deg)."""
+    a 20x higher limit until it is complete (dense fields hold well over 5000 HDUs within 0.6 deg).
+
+    Unless net.OUTBOUND is "exact", the search is centred on the 1 deg tile cell (``net.snap``) with a radius grown to
+    cover the caller's circle, and CCDs are kept here when their centre is within size + the CCD half diagonal
+    (a superset of the server's footprint test; callers match CCDs to positions themselves)."""
+    if not net.exact():
+        qra, qdec, grow = net.snap(ra, dec)
+        rows = _archive_hdus(qra, qdec, math.ceil((size + grow) * 10) / 10)
+        r = size + float(np.hypot(*CCD_HALF)) + 0.01
+        return [x for x in rows if x.get("ra_center") is None or _sep(x["ra_center"], x["dec_center"], ra, dec) <= r]
+    return _archive_hdus(ra, dec, size)
+
+
+def _archive_hdus(ra, dec, size):
     path = archive_path(ra, dec, size)
     if path.exists():
         return json.loads(path.read_text())
@@ -69,6 +84,7 @@ def archive_hdus(ra, dec, size=0.001):
     path.parent.mkdir(parents=True, exist_ok=True)
     net.save(path, json.dumps(rows))
     return rows
+
 
 
 def ccd_path(rec, outdir):
@@ -170,7 +186,10 @@ def gaia_prefetch(centres, radius=0.09, gmax=20.5, per_query=40):
     ~1 min query per CCD). centres: [(ra, dec)] of the planned ``gaia_stars`` calls; a later
     ``gaia_stars(ra, dec, r)`` whose circle lies inside one of these is cut from the bulk rows and cached
     as usual. ``radius`` must exceed 0.07 deg by the centre error. Held in memory for this process. Best effort:
-    a group the ESA archive does not answer is left to ``gaia_stars`` (and its Data Lab fallback)."""
+    a group the ESA archive does not answer is left to ``gaia_stars`` (and its Data Lab fallback). A no-op unless
+    net.OUTBOUND is "exact" (``gaia_stars`` then reads per-tile caches)."""
+    if not net.exact():
+        return
     todo = [(float(a), float(d)) for a, d in centres]
     for k in range(0, len(todo), per_query):
         ch = todo[k:k + per_query]
@@ -212,10 +231,26 @@ def _gaia_grid(ra, dec, radius, gmax):
     return "\n".join([",".join(cols)] + [",".join(r[k] for k in cols) for r in keep]) + "\n"
 
 
+def gaia_rows(ra, dec, radius, gmax=20.5):
+    """Gaia DR3 rows (ra, dec, pmra, pmdec, phot_g_mean_mag; G < gmax) within radius deg, from the per-tile cache of
+    ``catalog.near`` (Data Lab TAP; no request names (ra, dec))."""
+    from .catalog import near
+    rows = near(f"gaia3t{gmax:g}", "SELECT ra, dec, pmra, pmdec, phot_g_mean_mag FROM gaia_dr3.gaia_source", ra, dec, radius,
+                f" AND phot_g_mean_mag < {gmax:g}")
+    if not rows:
+        return rows
+    return [rows[i] for i in np.flatnonzero(_sep(np.array([float(x["ra"]) for x in rows]), np.array([float(x["dec"]) for x in rows]), ra, dec) <= radius)]
+
+
 def gaia_stars(ra, dec, radius=0.07, gmax=20.5):
-    """Gaia DR3 stars (ra, dec, pmra, pmdec, phot_g_mean_mag) within radius deg; cached. From the ESA archive; when it
-    does not answer (or answers with an error page), from NOIRLab Data Lab on a fixed 0.1-deg grid (``_gaia_grid``):
-    a frame is then calibrated, not lost to a calibration-service outage."""
+    """Gaia DR3 stars (ra, dec, pmra, pmdec, phot_g_mean_mag) within radius deg; cached. Unless net.OUTBOUND is
+    "exact", ``gaia_rows`` (per 1 deg tile). Exact mode: the ESA archive at (ra, dec); when it does not answer (or answers
+    with an error page), Data Lab on a fixed 0.1-deg grid (``_gaia_grid``): a frame is then calibrated, not lost to a
+    calibration-service outage."""
+    if not net.exact():
+        rows = gaia_rows(ra, dec, radius, gmax)
+        f = lambda k: np.array([float(r[k]) if r[k] else np.nan for r in rows])
+        return dict(ra=f("ra"), dec=f("dec"), pmra=f("pmra"), pmdec=f("pmdec"), g=f("phot_g_mean_mag"))
     path = config.cache_dir() / "gaia" / f"{ra:.4f}_{dec:.4f}_{radius:g}.csv"
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)

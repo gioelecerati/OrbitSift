@@ -57,6 +57,7 @@ def test_ccd_targets_parallel_same_as_serial(monkeypatch):
 
 
 def test_gaia_prefetch_cuts_the_same_rows(monkeypatch):
+    monkeypatch.setattr(net, "OUTBOUND", "exact")          # the bulk prefetch exists only for exact-position queries
     rng = np.random.default_rng(2)
     stars = np.c_[30 + rng.uniform(-0.3, 0.3, 4000), -20 + rng.uniform(-0.3, 0.3, 4000), rng.uniform(15, 21, 4000)]
     head = images.GAIA_COLS.replace(" ", "")

@@ -18,11 +18,30 @@ settings = {"min_interval_s": 1.0, "max_concurrent": 2, "retries": 5, "timeout_s
 # hosts that need a lower limit: JPL sb_ident answers a second concurrent request from one address with 503
 host_concurrent = {"ssd-api.jpl.nasa.gov": 1}
 USER_AGENT = f"orbitsift/{__version__}"
+# What a request may say about a target: "field" (default) sends only field-level positions (the 1 deg tile of
+# ``tiles.tile``, exposure IDs); "exact" sends the exact position/orbit, as before 17 Nov 2026: designated objects only.
+OUTBOUND = os.environ.get("ORBITSIFT_OUTBOUND", "field")
 
 
 
 class ServiceError(RuntimeError):
     """A web service answered, but with an error instead of data (e.g. a TAP error document)."""
+
+
+class OutboundBlocked(RuntimeError):
+    """A request would send a target's exact position or orbit while OUTBOUND is "field"."""
+
+
+def exact():
+    """True if requests may carry exact positions (ORBITSIFT_OUTBOUND=exact)."""
+    return OUTBOUND == "exact"
+
+
+def snap(ra, dec):
+    """Centre of the 1 deg tile cell holding (ra, dec), and the distance [deg] that covers the whole cell from it."""
+    from .tiles import tile
+    t = tile(ra, dec)
+    return t["ra0"] + 0.5, t["dec0"] + 0.5, 0.71
 
 
 _lock = threading.Lock()

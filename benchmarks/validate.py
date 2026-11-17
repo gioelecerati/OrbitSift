@@ -726,14 +726,16 @@ def extend_start(truth):
 
 
 def extend_run(truth):
-    from orbitsift import extend
+    from orbitsift import extend, net
     from orbitsift.archives import noirlab
     arc, V = extend_start(truth)
     noirlab.LEGACY = not (EXT_CACHE / "extend" / "noirlab" / "pos").exists()    # a bundle cached before 15 Nov 2026
+    old, net.OUTBOUND = net.OUTBOUND, "exact"       # a designated object; the fixtures hold the exact-position answers
     try:                                                # (an empty cache, as in --extend, has nothing old to read)
         return arc, extend.run(arc, V, EXTEND["start"], EXTEND["end"], **EXTEND["run"])
     finally:
         noirlab.LEGACY = False
+        net.OUTBOUND = old
 
 
 def _key(p):

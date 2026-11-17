@@ -4,6 +4,7 @@ Always check survivors against known objects with a *wide* search: objects with 
 degrees away from their nominal prediction after a decade.
 """
 import json
+import re
 import time
 import urllib.parse
 
@@ -24,6 +25,20 @@ def _sexa(x):
     return f"{sg}{int(d):02d}-{int(m):02d}-{s:04.1f}"
 
 
+def _deg(s, hours=False):
+    """Sexagesimal 'hh mm ss.s' / '+dd:mm:ss' (any separators) -> degrees."""
+    v = [float(x) for x in re.findall(r"\d+(?:\.\d*)?", s)][:3]
+    x = v[0] + (v[1] if len(v) > 1 else 0) / 60 + (v[2] if len(v) > 2 else 0) / 3600
+    return (-x if s.strip().startswith("-") else x) * (15 if hours else 1)
+
+
+def _sep(ra1, dec1, ra2, dec2):
+    """Angular distance [arcsec]."""
+    r = np.radians
+    c = np.sin(r(dec1)) * np.sin(r(dec2)) + np.cos(r(dec1)) * np.cos(r(dec2)) * np.cos(r(ra1 - ra2))
+    return float(np.degrees(np.arccos(np.clip(c, -1, 1))) * 3600)
+
+
 def identify(ra, dec, mjd_utc, site="W84", half_width=0.05, max_dist=300.0, backend="jpl", two_pass=False):
     """Known small bodies near (ra, dec) [deg] at a UTC MJD seen from an MPC site.
 
@@ -32,28 +47,39 @@ def identify(ra, dec, mjd_utc, site="W84", half_width=0.05, max_dist=300.0, back
     of sb_ident (~1' accuracy for a TNO a decade from its orbit epoch; can take minutes per field);
     'skybot': IMCCE SkyBoT cone search of radius half_width x sqrt(2) (seconds; same kind of answer).
     two_pass (jpl): sb_ident's second pass, a numerical integration of every object beyond 5.5 AU to the epoch (exact to
-    ~0.1" where the first pass can be off by arcminutes; slower)."""
-    if backend == "skybot":
-        return _skybot(ra, dec, mjd_utc, site, half_width * 2 ** 0.5, max_dist)
-    if backend != "jpl":
+    ~0.1" where the first pass can be off by arcminutes; slower).
+
+    Unless net.OUTBOUND is "exact", the service is asked about the whole 1 deg tile holding (ra, dec) (``net.snap``,
+    box/cone grown to cover the caller's), and objects are kept here by their distance from (ra, dec)."""
+    if backend not in ("jpl", "skybot"):
         raise ValueError(f"unknown identify backend {backend!r}")
+    qra, qdec, grow = (ra, dec, 0.0) if net.exact() else net.snap(ra, dec)
+    if backend == "skybot":
+        return _skybot(ra, dec, qra, qdec, mjd_utc, site, half_width * 2 ** 0.5, grow, max_dist)
+    hw = round(half_width + grow, 3) if grow else half_width   # RA half width grown by 1/cos(Dec): covers the cell in either convention
+    rhw = round(hw / np.cos(np.radians(min(89.0, abs(qdec) + grow))), 3) if grow else hw
     q = urllib.parse.urlencode({"mpc-code": site, "obs-time": f"{mjd_utc + 2400000.5:.5f}",
-                                "fov-ra-center": _sexa(ra / 15), "fov-dec-center": _sexa(dec),
-                                "fov-ra-hwidth": half_width, "fov-dec-hwidth": half_width,
+                                "fov-ra-center": _sexa(qra / 15), "fov-dec-center": _sexa(qdec),
+                                "fov-ra-hwidth": rhw, "fov-dec-hwidth": hw,
                                 **({"two-pass": "true", "suppress-first-pass": "true", "mag-required": "false",
                                     "sb-cdata": json.dumps({"AND": ["a|GT|5.5"]})} if two_pass else {})})
     r = json.loads(net.fetch(f"{SB_IDENT}?{q}", timeout=600))
     k = "second" if two_pass else "first"
     f = r.get(f"fields_{k}", [])
     rows = [dict(zip(f, x)) for x in r.get(f"data_{k}_pass", [])]
-    key = 'Dist. from center Norm (")'
-    out = [(x["Object name"].strip(), float(x[key]), x.get("Visual magnitude (V)")) for x in rows if float(x[key]) < max_dist]
+    ka, kd = (next(c for c in f if c.startswith(p)) for p in ("Astrometric RA", "Astrometric Dec")) if rows else (None, None)
+    out = []
+    for x in rows:
+        a, d = _deg(x[ka], hours=True), _deg(x[kd])
+        dra = ((a - ra + 180) % 360 - 180) * np.cos(np.radians(dec))
+        if abs(dra) <= half_width and abs(d - dec) <= half_width and _sep(a, d, ra, dec) < max_dist:     # the caller's box
+            out.append((x["Object name"].strip(), round(_sep(a, d, ra, dec), 2), x.get("Visual magnitude (V)")))
     return sorted(out, key=lambda x: x[1])
 
 
-def _skybot(ra, dec, mjd_utc, site, radius, max_dist):
-    q = urllib.parse.urlencode({"-ep": f"{mjd_utc + 2400000.5:.6f}", "-ra": f"{ra:.7f}", "-dec": f"{dec:.7f}",
-                                "-rd": f"{radius:.5f}", "-mime": "text", "-output": "basic", "-loc": site, "-filter": "0",
+def _skybot(ra, dec, qra, qdec, mjd_utc, site, radius, grow, max_dist):
+    q = urllib.parse.urlencode({"-ep": f"{mjd_utc + 2400000.5:.6f}", "-ra": f"{qra:.7f}", "-dec": f"{qdec:.7f}",
+                                "-rd": f"{radius + grow:.5f}", "-mime": "text", "-output": "basic", "-loc": site, "-filter": "0",
                                 "-objFilter": "111", "-refsys": "EQJ2000", "-from": "orbitsift"})
     out = []
     for line in net.fetch(f"{SKYBOT}?{q}", timeout=300).decode(errors="replace").splitlines():
@@ -61,9 +87,9 @@ def _skybot(ra, dec, mjd_utc, site, radius, max_dist):
         if line.startswith("#") or len(c) < 8:
             continue                                   # Num | Name | RA | DE | Class | Mv | Err | d(arcsec) | ...
         name = c[1] if c[0] in ("-", "") else f"{c[0]} ({c[1]})"
-        d = float(c[7])
-        if d < max_dist:
-            out.append((name, d, c[5]))
+        d = _sep(_deg(c[2], hours=True), _deg(c[3]), ra, dec)
+        if d < max_dist and d <= radius * 3600:
+            out.append((name, round(d, 3), c[5]))
     return sorted(out, key=lambda x: x[1])
 
 
