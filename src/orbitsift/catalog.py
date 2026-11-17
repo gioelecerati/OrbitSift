@@ -265,8 +265,11 @@ def exptimes(names):
 
 
 def objects_near(ra, dec, radius=1.0):
-    """All NSC DR2 objects within ``radius`` arcsec (box query) of (ra, dec)."""
+    """All NSC DR2 objects within ``radius`` arcsec (box) of (ra, dec). Unless net.OUTBOUND is "exact": from the
+    objects of the whole 1 deg tile cell (``near``, cached), so the query never names (ra, dec)."""
     r = radius / 3600
     c = np.cos(np.radians(dec))
+    if not net.exact():                 # ponytail: a whole cell of nsc_dr2.object (1e5-1e6 rows) per cell, cached once
+        return near("nscobj", "SELECT id, ra, dec, mjd, deltamjd, ndet FROM nsc_dr2.object", ra, dec, r)
     return tap(f"SELECT id, ra, dec, mjd, deltamjd, ndet FROM nsc_dr2.object WHERE "
                f"ra BETWEEN {ra - r / c} AND {ra + r / c} AND dec BETWEEN {dec - r} AND {dec + r}")

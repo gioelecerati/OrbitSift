@@ -176,11 +176,15 @@ def by_header(exp, ra, dec):
     from astropy.wcs import WCS, FITSFixedWarning
     a0, d0 = orbit.centre_ra(ra, np.median), float(np.median(dec))
     day = datetime.date(2000 + int(exp["id"][4:6]), int(exp["id"][6:8]), int(exp["id"][8:10]))
-    c = 1 / max(np.cos(np.radians(d0)), 0.05)
+    h = 1.2
+    if not net.exact():                               # the box around the tile cell, not around the positions
+        a0, d0, grow = net.snap(a0, d0)
+        h = round(h + grow, 2)
+    c = 1 / max(np.cos(np.radians(min(89.0, abs(d0) + h - 1.2))), 0.05)
     body = dict(outfields=["md5sum", "archive_filename", "release_date", "proc_type", "prod_type"],
                 search=[["instrument", "decam"], ["proc_type", "instcal"], ["prod_type", "image"],
                         ["caldat", str(day - datetime.timedelta(1)), str(day)],
-                        ["ra_center", (a0 - 1.2 * c) % 360, (a0 + 1.2 * c) % 360], ["dec_center", d0 - 1.2, d0 + 1.2]])
+                        ["ra_center", round((a0 - h * c) % 360, 4), round((a0 + h * c) % 360, 4)], ["dec_center", d0 - h, d0 + h]])
     res = json.loads(net.fetch(f"{images.ARCHIVE}/api/adv_search/find/?limit=2000&format=json", data=json.dumps(body).encode(),
                                 headers={"Content-Type": "application/json"}, timeout=900))[1:]
     today = str(np.datetime64("today"))

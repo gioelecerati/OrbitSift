@@ -41,6 +41,7 @@ def headers(oid):
 
 
 def fetch(exp, pos, outdir):
+    net.require("cutouts")                  # the cutout box gives the target's position to ~2'
     from astropy.io import fits
     from astropy.wcs import WCS
     H = headers(exp["id"])

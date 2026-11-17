@@ -572,7 +572,7 @@ def cmd_extend(a, cfg):
     start, end = a.start, a.end or str(np.datetime64("today"))
     R = extend.run(arc, V, start, end, names, a.samples, a.ssois_clones, a.max_ext, a.max_exposures, a.per_night, a.max_iter,
                    a.min_snr, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"], cloud=a.cloud, loo=a.loo,
-                   exposures=a.exposures, allow_ssois=a.allow_ssois)
+                   exposures=a.exposures, allow_ssois=a.allow_ssois, allow_cutouts=a.allow_cutouts)
     pts = R["points"]
     o = R["orbit"]
     if a.backend == "findorb" and pts:                          # the reported fit (the search itself uses the internal one)
@@ -734,7 +734,7 @@ def cmd_identify(a, cfg):
     S = orbit.sample(arc, o, a.clones + 1, a.cloud)
     hits = known.screen(S, o.t0, known.sbdb_outer(refresh=a.refresh))
     mjd = Time(a.date or str(np.datetime64("today"))).mjd
-    fw = known.forward(S, o.t0, mjd, a.fwd_site, cfg["vet"]["ident_backend"])
+    fw = known.forward(S, o.t0, mjd, a.fwd_site, cfg["vet"]["ident_backend"], allow=True)   # the command asks for it
     print(f"{trk}: SBDB screen ({a.clones} clones): {len(hits)} orbit(s) inside the cloud" +
           "".join(f"\n  {h['name']}: {h['ang_deg']:.3f} deg (cloud {h['cloud99_deg']:.3f}), dr {h['dr_au']:.2f} AU, arc {h['arc_days']} d"
                   for h in hits[:10]))
@@ -1158,10 +1158,13 @@ def dry_extend(a, cfg):
     trk, obs, arc, o, S = _cloud(a, cfg)
     epoch, els = extend.clone_elements(S, o.t0, a.ssois_clones)
     end = a.end or str(np.datetime64("today"))
-    items = [dict(service="cadc_ssois", what=f"SSOIS orbel search, clone {k} (elements only)",
-                  cached=archives.ssois_query(el, epoch, a.start, end)[1].exists(), s=(20, 120)) for k, el in enumerate(els)]
-    items.append(dict(service="archives", what=f"cutouts of up to {a.max_exposures} exposures per iteration (known after SSOIS)",
-                      cached=False, n=None))
+    note = "" if a.allow_ssois else " (sends the elements: refused without --allow-ssois)"
+    items = [] if a.exposures else [dict(service="cadc_ssois", what=f"SSOIS orbel search, clone {k} (elements only){note}",
+                                         cached=archives.ssois_query(el, epoch, a.start, end)[1].exists(), s=(20, 120))
+                                    for k, el in enumerate(els)]
+    items.append(dict(service="archives", what=f"images of up to {a.max_exposures} exposures per iteration (known after the "
+                      f"{'local exposure tables' if a.exposures else 'SSOIS search'}; CCDs and files by ID, CADC/PS1 cutouts "
+                      "only with --allow-cutouts)", cached=False, n=None))
     return _plan(items, f"{a.samples} clones, stack + PSF fits: ~2 s per CCD, up to {a.max_iter} iterations", (10, 60), trk=trk)
 
 
@@ -1439,6 +1442,8 @@ def build_parser():
     p.add_argument("--exposures", action="append", help="local exposure table (CSV; repeatable): exposures are selected here "
                    "from predicted clone positions, nothing is sent (required unless --allow-ssois)")
     p.add_argument("--allow-ssois", action="store_true", help="send the clones' elements to SSOIS: DESIGNATED objects only")
+    p.add_argument("--allow-cutouts", action="store_true", help="ask CADC/PS1 for cutouts around the clones (the box gives the "
+                   "position to ~2'): DESIGNATED objects only; without it leave cadc and ps1 out of --archives")
     p.add_argument("--max-ext", type=float, default=600.0, help="use exposures where the 95%% clone cloud is shorter than this [arcsec] (default 600)")
     p.add_argument("--max-exposures", type=int, default=40, help="exposures measured per iteration (default 40)")
     p.add_argument("--per-night", type=int, default=4, help="exposures per night and site per iteration (default 4)")

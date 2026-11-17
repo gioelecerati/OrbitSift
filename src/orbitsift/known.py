@@ -37,7 +37,7 @@ def _sep(ra1, dec1, ra2, dec2):
     return float(np.degrees(np.arccos(np.clip(c, -1, 1))) * 3600)
 
 
-def identify(ra, dec, mjd_utc, site="W84", half_width=0.05, max_dist=300.0, backend="jpl", two_pass=False):
+def identify(ra, dec, mjd_utc, site="W84", half_width=0.05, max_dist=300.0, backend="jpl", two_pass=False, allow=False):
     """Known small bodies near (ra, dec) [deg] at a UTC MJD seen from an MPC site.
 
     half_width: half size of the search box [deg]; max_dist: keep objects within this many arcsec.
@@ -48,9 +48,11 @@ def identify(ra, dec, mjd_utc, site="W84", half_width=0.05, max_dist=300.0, back
     ~0.1" where the first pass can be off by arcminutes; slower).
 
     Unless net.OUTBOUND is "exact", the service is asked about the whole 1 deg tile holding (ra, dec) (``net.snap``,
-    box/cone grown to cover the caller's), and objects are kept here by their distance from (ra, dec)."""
+    box/cone grown to cover the caller's), and objects are kept here by their distance from (ra, dec). The service
+    still learns the tile and the epoch: only with ``allow`` (the caller's per-run flag; ``net.require``)."""
     if backend not in ("jpl", "skybot"):
         raise ValueError(f"unknown identify backend {backend!r}")
+    net.require("ident", allow)
     qra, qdec, grow = (ra, dec, 0.0) if net.exact() else net.snap(ra, dec)
     if backend == "skybot":
         return _skybot(ra, dec, qra, qdec, mjd_utc, site, half_width * 2 ** 0.5, grow, max_dist)
@@ -170,7 +172,7 @@ def screen(states, t0, rows=None, margin_deg=0.05, max_dr=2.0):
     return sorted(out, key=lambda x: x["ang_deg"])
 
 
-def forward(states, t0, mjd_utc, site="500", backend="jpl"):
+def forward(states, t0, mjd_utc, site="500", backend="jpl", allow=False):
     """Forward check: predict the nominal orbit and clones (``states`` at t0, as in ``screen``) to a recent date
     ``mjd_utc`` and list the known objects inside the clones' 99% extent + 70" (sb_ident second pass, or SkyBoT).
     -> dict(ra, dec, ext99_arcsec, half_width_deg, known=[(name, distance ["], V)])."""
@@ -180,7 +182,8 @@ def forward(states, t0, mjd_utc, site="500", backend="jpl"):
     sep = np.hypot(((ra - ra[0] + 180) % 360 - 180) * np.cos(np.radians(dec[0])), dec - dec[0]) * 3600
     ext = float(np.percentile(sep, 99)) if len(sep) > 1 else 0.0
     hw = min(1.5, max(0.05, (ext + 70) / 3600))
-    k = identify(float(ra[0]), float(dec[0]), mjd_utc, site, half_width=hw, max_dist=ext + 70, backend=backend, two_pass=True)
+    k = identify(float(ra[0]), float(dec[0]), mjd_utc, site, half_width=hw, max_dist=ext + 70, backend=backend, two_pass=True,
+                 allow=allow)
     return dict(ra=float(ra[0]), dec=float(dec[0]), ext99_arcsec=ext, half_width_deg=hw, known=k)
 
 

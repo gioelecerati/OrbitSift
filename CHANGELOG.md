@@ -20,6 +20,16 @@
 - `link --mode dense`: the compiled core (`native/src/dense.rs`) is the survey's faster seed core: the same links in the
   same order, 4.3x less CPU on the survey's crowded d25 tiles. The old core sorted its whole link list after every
   anchor once it held 200,000 links; the list is now de-duplicated when it has grown by a quarter.
+- Privacy of undesignated targets (`ORBITSIFT_OUTBOUND`, default `field`): no request names a position finer than the
+  1 deg tile cell. Gaia/Legacy Survey stars, the SIA CCD search, the static-source test of `vet` and the known-object
+  lookups go per tile cell and are cut locally; the PS1 zero point of `images` is asked at the CCD centre; the noirlab
+  CCD fallback search is a box around the cell. SSOIS (orbital elements), sb_ident/SkyBoT (tile + epoch) and CADC/PS1
+  cutouts (a box around the target) run only with the run's flag (`--allow-ssois`, `--ident` / the `identify` command,
+  `--allow-cutouts`; `ORBITSIFT_ALLOW=ssois,ident,cutouts`), else `OutboundBlocked`. `extend --exposures` selects
+  exposures from local tables instead of SSOIS. `ORBITSIFT_OUTBOUND=exact` restores the old requests (designated
+  objects only).
+- Every request goes to `<cache>/requests.log` (`[net] log`); `[net] strict` sends only requests on an allowlist; the
+  User-Agent carries a contact (`[net] contact`, `ORBITSIFT_CONTACT`, `~/.orbitsift_contact`; one warning if none).
 
 - The verdict `confirmed` of `precover`, `forced` and `extend` is now `consistent` (`not_consistent:<rules>`,
   `n_consistent`): no false-confirmation rate has been measured for it. `extend` runs leave-one-night-out by default

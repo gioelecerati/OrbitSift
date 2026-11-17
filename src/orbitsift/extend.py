@@ -38,6 +38,7 @@ _ang, _rad = _rng.uniform(0, 2 * np.pi, 64), _rng.uniform(60, 180, 64)
 CONTROLS = np.r_[CONTROLS, np.c_[_rad * np.cos(_ang), _rad * np.sin(_ang)]]     # 96: the first 32 are the 60-120" ones
 RULES = dict(snr=5.0, dmag_point=1.0, static_snr=4.0, radius=2.0, radius2=1.0, wmin_frac=0.5, clip=4.0)
 ARCHIVES = archives.NAMES
+CUTOUTS = {"cadc", "ps1"}           # archives whose cutout requests carry a box around the target
 SKIP = (OSError, ValueError, IndexError, KeyError, TimeoutError, http.client.HTTPException, net.ServiceError)   # logged, not fatal
 
 
@@ -499,13 +500,18 @@ def _fit_points(arc, pts, r_min, r_max):
 
 def run(arc, V, start, end, names=ARCHIVES, samples=20000, ssois_clones=24, max_ext=600.0, max_exposures=40, per_night=4,
         max_iter=6, min_snr=RULES["snr"], r_min=15.0, r_max=200.0, log=print, cloud="auto", loo=False,
-        exposures=None, allow_ssois=False):
+        exposures=None, allow_ssois=False, allow_cutouts=False):
     """The extend loop on ``arc`` (orbit.Arc of the starting observations; V: expected V magnitude). -> dict(points,
     rejected, listed, iterations, orbit, arc, second_pass). ``exposures``: local exposure table paths (``table_rows``);
-    without them the exposures come from SSOIS, which receives the orbit: only with ``allow_ssois`` (designated objects)."""
+    without them the exposures come from SSOIS, which receives the orbit: only with ``allow_ssois`` (designated objects).
+    The archives in CUTOUTS are asked for a box around the clones: only with ``allow_cutouts`` (designated objects)."""
     from astropy.io import fits
     if not exposures:
         archives.ssois_guard(allow_ssois)
+    if set(names) & CUTOUTS:
+        net.require("cutouts", allow_cutouts)
+        if allow_cutouts:
+            net.ALLOW.add("cutouts")        # ponytail: stays on for the rest of the process (one run per CLI call)
     conns = archives.connectors(names)
     cutdir = archives.cache("cut", "x").parent
     used_nights = {night(m, s) for m, s in zip(arc.mjd, arc.site)}

@@ -299,6 +299,6 @@ def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0
         if ident and l["vet"]["survives"]:
             k = len(l["det"]) // 2
             l["vet"]["known"] = known.identify(l["det"][k][0], l["det"][k][1], l["det"][k][2], site, half_width=0.5, max_dist=1800,
-                                                backend=ident_backend, two_pass=ident_two_pass)
+                                                backend=ident_backend, two_pass=ident_two_pass, allow=True)
     doc["vetted"] = dict(static=static, kepler=kepler, ident=ident, survivors=sum(l["vet"]["survives"] for l in doc["links"]))
     return doc

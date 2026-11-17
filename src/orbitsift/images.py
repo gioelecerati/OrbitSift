@@ -10,7 +10,6 @@ import inspect
 import io
 import json
 import math
-import os
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -446,7 +445,11 @@ def measure(path, pred_fn):
                mag=float(zp - 2.5 * np.log10(flux)) if flux > 0 and zp else None,
                magerr=float(1.0857 * ef[0] / pf[0]) if pf[0] > 0 else None, s_ratio=float(pfs[3] / s))
     try:                                         # the same magnitude on the PS1-based scale, for colours
-        ps1 = ps1_offset(S.get("phot"), out["filt"], zp, S.get("apc", 1.0), a0, d0)
+        if net.exact():
+            ps1 = ps1_offset(S.get("phot"), out["filt"], zp, S.get("apc", 1.0), a0, d0)
+        else:                                    # the CCD's centre (field level), radius covering the CCD
+            ca, cd = (float(v) for v in w.pix2world(d.shape[1] / 2, d.shape[0] / 2))
+            ps1 = ps1_offset(S.get("phot"), out["filt"], zp, S.get("apc", 1.0), ca, cd, radius=0.2)
     except net.ServiceError:
         ps1 = None
     if ps1 and out["mag"] is not None:

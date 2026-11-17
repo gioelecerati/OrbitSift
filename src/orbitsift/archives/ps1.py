@@ -30,6 +30,7 @@ def exposures(rows, V=None):
 
 
 def fetch(exp, pos, outdir):
+    net.require("cutouts")                  # the cutout box gives the target's position to ~2'
     return [p for c in sorted(exp["cells"]) for p in _cell(c, exp, pos, outdir)]
 
 

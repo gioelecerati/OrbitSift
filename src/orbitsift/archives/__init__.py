@@ -63,10 +63,11 @@ def ssois_query(el, epoch, start, end):
 
 def ssois_guard(allow):
     """Raise unless SSOIS may be used: it receives the object's orbital elements, so designated objects only."""
-    if not (allow or net.exact()):
-        raise net.OutboundBlocked("SSOIS would receive the orbital elements: give a local exposure table (extend.run "
-                                  "exposures=..., orbitsift extend --exposures) or, for a DESIGNATED object only, pass "
-                                  "allow_ssois=True / --allow-ssois (or set ORBITSIFT_OUTBOUND=exact)")
+    try:
+        net.require("ssois", allow)
+    except net.OutboundBlocked as e:
+        raise net.OutboundBlocked(f"{e}; or give a local exposure table (extend.run exposures=..., orbitsift extend "
+                                  "--exposures)") from None
 
 
 def ssois(el, epoch, start, end, allow=False):
