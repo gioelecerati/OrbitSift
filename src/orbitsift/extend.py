@@ -436,13 +436,14 @@ def leave_one_out(arc, pts, frames, start_nights, r_min=15.0, r_max=200.0, clip=
     return out
 
 
-FOV = {"CFHT/MegaCam": 0.75, "CTIO-4m/DECam": 1.1, "ESO-VST/OMEGACAM": 0.75, "Pan-STARRS1": 1.6}   # field radius [deg]
+# field half width [deg] around the pointing (box in RA cos Dec, Dec): MegaCam 0.96 x 0.94 deg, VST 1 x 1, DECam within r 1.1
+FIELD_HALF = {"CFHT/MegaCam": 0.5, "CTIO-4m/DECam": 1.1, "ESO-VST/OMEGACAM": 0.5, "Pan-STARRS1": 1.6}
 
 
 @lru_cache(maxsize=4)
 def exposure_table(path):
     """A local exposure table (CSV) as SSOIS-like rows plus pointing arrays. Columns: Image, MJD, Filter, Exptime,
-    Telescope/Instrument, ra, dec (pointing centre) [, Ext, radius]; or the CFHT catalogue format (productID, mjd,
+    Telescope/Instrument, ra, dec (pointing centre) [, Ext, half (field half width, deg)]; or the CFHT catalogue format (productID, mjd,
     band, exptime, ra, dec), read as CFHT/MegaCam."""
     import csv
     rows = []
@@ -453,7 +454,7 @@ def exposure_table(path):
                      "Telescope/Instrument": "CFHT/MegaCam", "ra": r["ra"], "dec": r["dec"]}
             rows.append(r)
     col = lambda k: np.array([float(r[k]) for r in rows])
-    rad = np.array([float(r.get("radius") or FOV.get(r["Telescope/Instrument"], 1.0)) for r in rows])
+    rad = np.array([float(r.get("half") or FIELD_HALF.get(r["Telescope/Instrument"], 1.0)) for r in rows])
     return rows, col("MJD"), col("ra"), col("dec"), rad
 
 
@@ -472,7 +473,8 @@ def table_rows(tables, S, t0, start, end, k):
             if not len(j):
                 continue
             R, D = orbit.predict(S[idx], t0, mjd[j], "500")
-            hit = (images._sep(R, D, pra[j], pde[j]) <= rad[j]).any(axis=0)
+            dx = ((R - pra[j] + 180) % 360 - 180) * np.cos(np.radians(pde[j]))
+            hit = ((np.abs(dx) <= rad[j]) & (np.abs(D - pde[j]) <= rad[j])).any(axis=0)
             for i in j[hit]:
                 out.setdefault((rows[i]["Image"], rows[i].get("Ext", "")), rows[i])
     return list(out.values())

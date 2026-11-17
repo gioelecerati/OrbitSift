@@ -19,10 +19,8 @@ HORIZONS = "https://ssd.jpl.nasa.gov/api/horizons.api"
 
 def _sexa(x):
     sg = "-" if x < 0 else ""
-    d = abs(x)
-    m = (d % 1) * 60
-    s = (m % 1) * 60
-    return f"{sg}{int(d):02d}-{int(m):02d}-{s:04.1f}"
+    t = round(abs(x) * 36000)                          # tenths of a second: never prints 60.0
+    return f"{sg}{t // 36000:02d}-{t // 600 % 60:02d}-{t % 600 / 10:04.1f}"
 
 
 def _deg(s, hours=False):
