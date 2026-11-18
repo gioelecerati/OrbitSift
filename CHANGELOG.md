@@ -44,6 +44,21 @@
 
 ### Fixed
 
+- Background maps sat off the image (survey audit, 15 Nov 2026). `extract` and `extend` expanded their mesh medians
+  with `scipy.ndimage.zoom`, which puts the first block on pixel 0 and the last block on the last pixel instead of on
+  the block centres, and `extract` skipped the partial last block row and column: on a 4094 x 2046 DECam CCD the
+  `extract` background and noise maps read the sky from up to 189 px away (46 px for the 32-px map of `extend`),
+  leaving bright-star halos unsubtracted beside an over-subtracted patch. Both now interpolate between the true block
+  centres (`extract.mesh_up`; `extract` samples the partial blocks too) and the output of `extract` is identical to
+  the survey's corrected extractor. **Catalogue output changes.** On a two-CCD DECam g exposure (c4d_180908_050826,
+  S29 + S30): 1,926 -> 1,905 rows (85 lost, 64 gained, matched within 1 px); matched rows move by median 0.0008 px,
+  95th percentile 0.007 px (0.002"), |Δmag| median 0.009, 95th percentile 0.064 (0.0016 / 0.013 at S/N > 20). The
+  survey measured -7% detections on 28 real CCDs, the lost ones mostly spurious peaks near bright stars and along the
+  high-x/high-y edges, with injected-star recovery unchanged (1,951 vs 1,947 of 3,150). In `extend` the background
+  changes by median 0.014 sigma (95th percentile up to 0.30 sigma) on the 25 validation cutouts. `benchmarks/golden`
+  is unchanged: its catalogue cases read NSC DR2, not `extract`. The extend bundle must be re-recorded
+  (`validate.py --extend`, network): its SSOIS answers are keyed on clone elements to 7 decimals, and the first two
+  points `extend` accepts now move by 0.0001", enough to ask SSOIS a query the bundle does not hold.
 - Image chain (found in the survey on 15 Nov 2026, where it recorded real objects as unmeasurable): the CCD list of a
   DECam exposure (`archives.noirlab.ccds`) was cached under the exposure only, so the first object measured on an
   exposure fixed the CCDs of every later one (an empty answer hid the next object's CCD, a cloud reaching a second CCD
