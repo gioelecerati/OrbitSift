@@ -161,8 +161,8 @@ def test_union_cloud_covers_what_ranging_misses():
 
 @pytest.mark.skipif(not (FIX / "extend").exists(), reason="extend cutouts not present (benchmarks/fixtures_bundle.py)")
 def test_leave_one_night_out_offline(monkeypatch, tmp_path):
-    """2015 BH518 from its 27-day arc: each of the 6 new nights (bundle of 18 Nov 2026) re-measured at an orbit fitted
-    without it. 5 pass the 96-control rule, one is on a masked position; every blind prediction is within 0.35" of the accepted point."""
+    """2015 BH518 from its 27-day arc: each of the 10 new nights (bundle of 18 Nov 2026, 04:06) re-measured at an orbit
+    fitted without it. 7 pass the 96-control rule, 3 are on masked positions; every blind prediction is within 0.4" of the accepted point."""
     monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path))
     monkeypatch.setattr(net, "fetch", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("offline test: no network")))
     spec = importlib.util.spec_from_file_location("validate", FIX.parents[1] / "validate.py")
@@ -171,8 +171,8 @@ def test_leave_one_night_out_offline(monkeypatch, tmp_path):
     v.fresh_cache(v.EXT_CACHE)
     monkeypatch.setitem(v.EXTEND["run"], "loo", True)
     L = v.extend_run(v.load("truth.json"))[1]["leave_one_out"]
-    assert len(L) == 6 and sum(z["passed"] is True for z in L.values()) == 5 and sum(z["passed"] is None for z in L.values()) == 1
-    assert max(z["miss"] for z in L.values()) < 0.35
+    assert len(L) == 10 and sum(z["passed"] is True for z in L.values()) == 7 and sum(z["passed"] is None for z in L.values()) == 3
+    assert max(z["miss"] for z in L.values()) < 0.4
 
 
 def test_extend_verdict_counts_only_tested_nights(tmp_path, monkeypatch, capsys):

@@ -89,6 +89,14 @@
 
 ### Fixed
 
+- `extend`: `point()` now passes its magnitude to the LS DR10 mask, so a Legacy Survey source masks a point only if it
+  could hold the measured flux (brighter than mag + 1), as the 10 Nov change intended; before, every source within its
+  mask radius vetoed the point. The extend bundle is re-recorded (18 Nov 2026, 04:06, 2015 BH518 only).
+  **Extend benchmark changes:** 6 -> 10 new nights, 0 -> 0 false, arc 775 -> 1067 d, |Δa|/a 5.2e-5 -> 6.1e-5, rms
+  0.046" -> 0.087" (largest offset from JPL 0.20" -> 0.33"). 2016-05-14 (iteration 2) and 2015-03-10 (iteration 3) are no
+  longer masked; 2015-03-28/29 are reached in iteration 3. The 2019 night is still not reached (iteration cap 3, exposure
+  cap 8). Leave one night out: 7 of 10 pass, 3 masked (was 5 of 6, 1 masked).
+
 - `extend`: a control track above the best clone no longer lets the stack say "detected". The rule was
   max(95th percentile, 1.5 x 90th percentile) of the 96 control maxima only; on the 18 Nov 2026 bundle (2015 BH518,
   iteration 2) one control reached S/N 16.6 against the best clone's 15.6 and the stack still passed. Now the best clone

@@ -71,5 +71,5 @@ succeeds. That is why `extend` searches the cloud, and why its own controls matt
 many faint sources, and only the comparison with the shifted tracks says whether the best one is special.
 
 The offline benchmark ([VALIDATION.md](VALIDATION.md), section 9) starts from a 27-day arc of the Centaur 2015 BH518
-and adds 6 nights (none false), growing the arc to 775 days; leave one night out passes 5 of them and finds the sixth on a
-masked position.
+and adds 10 nights (none false), growing the arc to 1067 days; leave one night out passes 7 of them and finds the other
+3 on masked positions.
