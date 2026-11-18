@@ -76,6 +76,35 @@ detector = "CCD"
 comment = []            # replaces the default "! line" comments
 ```
 
+## What leaves the machine
+
+By default (`ORBITSIFT_OUTBOUND=field`) no request names a position finer than a 1 deg tile cell. The services that
+would learn a target's position, orbit or detections run only with the run's flag (or `ORBITSIFT_ALLOW=ssois,ident,
+cutouts,ids`); without it the command stops before sending anything. `ORBITSIFT_OUTBOUND=exact` restores the old
+exact-position requests: designated objects only. Every request is in the request log and carries the contact.
+
+Classes: **A** = the target's position, orbit or detection ids; **C** = field level (1 deg tile cells, file or exposure
+IDs, CCD centres); **D** = nothing about the target.
+
+| command | what is sent | class | flag |
+|---|---|---|---|
+| `fetch`, `link`, `run` | Data Lab: single-night objects in the tile box (+0.15 deg), exposures in the box + 1.6 deg | C | - |
+| `vet` | Data Lab: `nsc_dr2.object` of the 1 deg cell(s), cut locally (static test) | C | - |
+| `vet --ident`, `identify` | JPL sb_ident (or SkyBoT): tile centre, a 1.2-1.9 deg box, the epoch, the site | C | `--ident` / the command |
+| `fit`, `libration`, `classify` | MPC ObsCodes once for an unknown site; the DE440 kernel once | D | - |
+| `precover` | Data Lab: exposures in the track box rounded out to whole degrees; single-night objects per tile | C | - |
+| `forced` | NOIRLab SIA at the tile centre; CCDs by md5 + HDU; Gaia per cell; PS1 at the CCD centre | C | - |
+| `extend --exposures T` | local exposure tables; then CCDs and files by ID, archive searches at the tile centre, Gaia/LS per cell | C | - |
+| `extend` without `--exposures` | CADC SSOIS: the clones' orbital elements | A | `--allow-ssois` |
+| `extend` with cadc or ps1 | CADC / PS1 cutout boxes at the clone centre | A | `--allow-cutouts` |
+| `unused`, `lov`, `lov --verify` | Data Lab per tile box; NOIRLab CCDs by ID; Gaia per cell | C | - |
+| `known-check` | MPC Distant / MPCORB (bulk); MPC get-obs by designation of the known objects near the orbit | D | - |
+| `itf`, `extract`, `seeds`, `grow` | nothing (local files only; `grow` reads a local DE440s kernel) | D | - |
+| `export-ades` from a vet file | Data Lab: `nsc_dr2.meas` by the links' NSC object ids, exposure times by name | A (by ID) | `--allow-ids` |
+| `export-ades` from a forced file | nothing | D | - |
+| `export-ades --validate` | MPC test validator: the whole PSV and the e-mail | A | `--validate` |
+| any | astropy may fetch IERS tables itself (not through orbitsift: no contact, not logged) | D | - |
+
 ## Cache layout
 
 ```

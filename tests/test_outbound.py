@@ -352,3 +352,61 @@ def test_request_log_and_contact_header(monkeypatch, tmp_path):
     from orbitsift import config
     log = (config.cache_dir() / "requests.log").read_text().splitlines()
     assert len(log) == 5 and all(x.endswith(" " + url) for x in log)
+
+
+def test_multiyear_seeds_and_grow_send_nothing(monkeypatch, tmp_path):
+    """seeds and grow read local files only (class D): no net.fetch, no socket, on a hand-made one-tile region."""
+    import gzip
+    import socket
+    import urllib.request
+    from orbitsift import cli, growth
+    from orbitsift._native import lib
+    if lib is None or not hasattr(lib, "grow"):
+        pytest.skip("needs orbitsift-native with grow")
+    no = lambda *a, **k: pytest.fail("network call: " + str(a[:2])[:200])
+    monkeypatch.setattr(net, "fetch", no)
+    monkeypatch.setattr(urllib.request, "urlopen", no)
+    monkeypatch.setattr(socket.socket, "connect", no)
+    monkeypatch.setattr(socket, "create_connection", no)
+    r = np.random.default_rng(3)
+    nights = 57000.1 + np.array([0, 1, 3, 10, 30, 365, 367])
+    with gzip.open(tmp_path / "exp.csv.gz", "wt") as f:
+        f.write("exposure,mjd,filter,exptime,ra,dec,depth95,nmeas\n")
+        f.writelines(f"e{k},{t},r,90,26.5,0.5,23.5,100\n" for k, t in enumerate(nights))
+    (tmp_path / "rows").mkdir()
+    with gzip.open(tmp_path / "rows" / "026+00.csv.gz", "wt", newline="") as f:
+        w = csv.DictWriter(f, ["id", "ra", "dec", "mjd", "deltamjd", "ndet", "gmag", "rmag", "imag", "zmag", "ymag", "vrmag",
+                               "class_star", "fwhm", "flags", "gaia", "ls"])
+        w.writeheader()
+        for k, t in enumerate(nights):
+            for i in range(200):
+                w.writerow(dict(id=f"{k}_{i}", ra=r.uniform(26, 27), dec=r.uniform(0, 1), mjd=t + 1e-4, deltamjd=0, ndet=1, gmag="",
+                                rmag=r.uniform(20, 23), imag="", zmag="", ymag="", vrmag="", class_star=0.9, fwhm=1.2, flags=0, gaia="", ls=""))
+    out = tmp_path / "seeds"
+    assert cli.main(["seeds", "--rows", str(tmp_path / "rows"), "--exposures", str(tmp_path / "exp.csv.gz"), "--region", "26", "27",
+                     "0", "1", "--boxes", "0", "--catalogue", "-o", str(out), "--json"]) == 0
+    t = np.arange(56500.0, 57800.0, 0.125)                 # a circular Earth stands in for the kernel (a local file anyway)
+    w_ = 2 * np.pi / 365.25
+    monkeypatch.setattr(growth, "earth_table", lambda k: dict(t=t, P=np.c_[np.cos(w_ * t), np.sin(w_ * t), 0 * t],
+                                                               V=np.c_[-w_ * np.sin(w_ * t), w_ * np.cos(w_ * t), 0 * t], GM=growth.fsum(growth.GM)))
+    (tmp_path / "k.bsp").write_bytes(b"")
+    assert cli.main(["grow", "--seeds", str(out), "--catalogue", str(out / "catalogue.npz"), "--kernel", str(tmp_path / "k.bsp"),
+                     "--preset", "a2", "-o", str(tmp_path / "c.json"), "--json"]) in (0, 1)      # 1: no candidates in random rows
+    assert not (tmp_path / "requests.log").exists()
+
+
+def test_precover_box_whole_degrees_and_export_ids_need_the_flag(monkeypatch, tmp_path):
+    """precover asks for exposures in whole-degree cells; export-ades of links names NSC ids only with --allow-ids."""
+    from orbitsift import cli, precovery
+    monkeypatch.setattr(net, "OUTBOUND", "field")
+    monkeypatch.setattr(net, "ALLOW", set())
+    monkeypatch.setattr(net, "fetch", lambda *a, **k: pytest.fail("no request: " + str(a[0])[:200]))
+    monkeypatch.setattr(precovery, "predict", lambda S, t0, mj, site: (np.full((2, len(mj)), RA) + np.linspace(0, 3, len(mj)),
+                                                                       np.full((2, len(mj)), DEC)))
+    box = precovery.track_box(np.zeros((2, 6)), 0.0)
+    assert all(x == int(x) for x in box) and box[0] < RA - 2 and box[1] > RA + 5
+    with pytest.raises(net.OutboundBlocked):
+        catalog.measurements(["1_2"])
+    (tmp_path / "v.json").write_text(json.dumps(dict(site="W84", links=[dict(ids=["1_2"], vet=dict(survives=True))])))
+    assert cli.main(["export-ades", str(tmp_path / "v.json"), "-o", str(tmp_path / "v.psv")]) == 2      # bad input, nothing sent
+    assert not (tmp_path / "v.psv").exists()
