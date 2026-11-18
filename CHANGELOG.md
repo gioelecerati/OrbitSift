@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- `orbitsift seeds` and `orbitsift.multiyear`: the seed stage of the survey's multi-year (DES-style) linker on NSC DR2:
+  the tile loader (exposure of each row, magnitude error, cuts), row keys that stay unique across tile files (F2), exposure
+  cap and clump mask, 2-degree boxes on a lattice, DES-style windows, and the growth catalogue. On the public 32-tile
+  fixture the 42 seed tables are the survey's own: same rows in the same order, gamma to 1e-11.
+- `link.to_plane` (and so `dense.prep`) takes an observer function as `site`; `multiyear.ctio` is the survey's.
+
 ### Changed
 
 - `link --mode dense`: the compiled core (`native/src/dense.rs`) is the survey's faster seed core: the same links in the
