@@ -256,7 +256,8 @@ criteria of Bernardinelli et al. (2022): >= 90% of windows librate, scattering i
 
 For DECam data the NSC DR2 does not cover (after 2019, or programmes it left out), `extract` builds a source catalogue
 from a Community Pipeline image and its data-quality file. Per CCD: pixels with a DQ code other than 7 are masked;
-background and noise are medians and MADs on a 128-px mesh, interpolated linearly; sources are peaks of the image
+background and noise are medians and MADs on a 128-px mesh (the partial last block row and column included),
+interpolated linearly between the block centres; sources are peaks of the image
 smoothed with a 1.6-px Gaussian that exceed 5 sigma, are maxima over 5x5 px and have no masked pixel within 2 px and
 no image edge within 6 px; positions are first moments in 5x5 px through the CP WCS, fluxes 4-px aperture sums on the
 CP zero point (MAGZERO), widths from second moments in 9x9 px. DQ code 7 ("diff detect") marks a transient the CP

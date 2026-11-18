@@ -29,22 +29,16 @@ COLUMNS = ("ra", "dec", "mag", "magerr", "fwhm", "nbad", "ccd", "dq7")
 _DIAMOND = [(a, b) for a in range(-2, 3) for b in range(-2 + abs(a), 3 - abs(a))]
 
 
-def zoom1(a, ny, nx):
-    """= scipy.ndimage.zoom(a, (ny/a.shape[0], nx/a.shape[1]), order=1, mode='nearest')[:ny, :nx], as two separable
-    1-D linear interpolations (same coordinates; float rounding differences only)."""
-    out = [int(round(n * (m / n))) for n, m in zip(a.shape, (ny, nx))]
-
-    def w(n, m):
-        c = np.arange(m) * ((n - 1) / (m - 1) if m > 1 else 0.0)
-        i0 = np.floor(c).astype(int)
-        return i0, np.minimum(i0 + 1, n - 1), c - i0
-    y0, y1, ty = w(a.shape[0], out[0])
-    x0, x1, tx = w(a.shape[1], out[1])
-    A = a[:, x0] * (1 - tx) + a[:, x1] * tx
-    o = np.empty((len(y0), A.shape[1]))
-    for i in range(len(y0)):                       # row by row: one pass over memory
-        np.add(A[y0[i]] * (1 - ty[i]), A[y1[i]] * ty[i], out=o[i])
-    return o[:ny, :nx]
+def mesh_up(a, ny, nx, mesh):
+    """Mesh values (one per ``mesh`` x ``mesh`` block, the last block of a row or column may be partial) -> full ny x nx
+    map, bilinear between the true block centres and constant outside the outer centres. (scipy.ndimage.zoom, used up to
+    Nov 2026, put mesh 0 on pixel 0 and the last mesh on the last pixel: on a 4094 x 2046 DECam CCD with a 128 px mesh
+    the map was displaced by up to 189 px towards the high-x / high-y edges.)"""
+    def c(n, k):
+        s = np.arange(k) * mesh
+        return (s + np.minimum(s + mesh, n) - 1) / 2
+    t = np.array([np.interp(np.arange(nx), c(nx, a.shape[1]), r) for r in a])
+    return np.array([np.interp(np.arange(ny), c(ny, a.shape[0]), col) for col in t.T]).T
 
 
 def detect(img, bad, nsig=5.0, mesh=128, r_ap=4.0):
@@ -52,12 +46,14 @@ def detect(img, bad, nsig=5.0, mesh=128, r_ap=4.0):
     from scipy import ndimage as nd
     ny, nx = img.shape
     g = np.where(bad, np.nan, img)
-    by, bx = ny // mesh, nx // mesh
-    blk = g[: by * mesh, : bx * mesh].reshape(by, mesh, bx, mesh).transpose(0, 2, 1, 3).reshape(by, bx, -1)
+    by, bx = -(-ny // mesh), -(-nx // mesh)              # ceil: the partial last block row / column is sampled too
+    gp = np.full((by * mesh, bx * mesh), np.nan, np.float32)
+    gp[:ny, :nx] = g
+    blk = gp.reshape(by, mesh, bx, mesh).transpose(0, 2, 1, 3).reshape(by, bx, -1)
     med = np.nanmedian(blk, -1)
     rms = 1.4826 * np.nanmedian(np.abs(blk - med[..., None]), -1)
     med, rms = (np.where(np.isfinite(a), a, np.nanmedian(a)) for a in (med, rms))
-    back, noise = zoom1(med, ny, nx), zoom1(rms, ny, nx)
+    back, noise = mesh_up(med, ny, nx, mesh), mesh_up(rms, ny, nx, mesh)
     sub = np.where(bad, 0.0, img - back).astype(np.float32)
     sm = nd.gaussian_filter(sub, 1.6)
     smn = noise / (2 * np.sqrt(np.pi) * 1.6)

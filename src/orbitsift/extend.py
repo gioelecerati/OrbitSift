@@ -26,6 +26,7 @@ from astropy.wcs import FITSFixedWarning
 from scipy import ndimage
 
 from . import archives, catalog, images, net, orbit
+from .extract import mesh_up
 
 warnings.filterwarnings("ignore", category=FITSFixedWarning)     # archive headers: deprecated keywords, DATE-OBS fixes
 _rng = np.random.default_rng(11)
@@ -111,7 +112,7 @@ class Frame:
         mh, mw = max(1, ny // bs), max(1, nx // bs)
         m = np.array([[np.median(np.minimum(t, np.percentile(t, 80))) for t in
                        (d[i * bs:(i + 1) * bs, j * bs:(j + 1) * bs] for j in range(mw))] for i in range(mh)])
-        bg = ndimage.zoom(ndimage.median_filter(m, 3), (ny / mh, nx / mw), order=1)[:ny, :nx]
+        bg = mesh_up(ndimage.median_filter(m, 3), ny, nx, bs)
         r = d - bg
         self.sig = float(1.4826 * np.median(np.abs(r[~bad] - np.median(r[~bad]))))
         self.r, self.bad = r, bad | (r < -6 * self.sig)
