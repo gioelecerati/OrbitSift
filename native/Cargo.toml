@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }
 numpy = "0.30"
 rayon = "1.10"
+libm = { version = "=0.2.16", default-features = false }   # grow.rs: the same bits on every machine (no architecture-specific code)
 
 [profile.release]
 lto = true

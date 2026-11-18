@@ -7,6 +7,7 @@ use numpy::{IntoPyArray, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2,
 use pyo3::prelude::*;
 use rayon::prelude::*;
 mod dense;
+mod grow;
 
 use std::hint::black_box; // keeps LLVM from fusing sin and cos into __sincos_stret (not bit-equal to libm sin, cos)
 
@@ -549,6 +550,23 @@ fn py_dense_link(py: Python<'_>, rows: Vec<PyReadonlyArray1<'_, f64>>, irows: Ve
     py.detach(|| dense::run(r, ri, e, en, nn, &par)).map_err(pyo3::exceptions::PyValueError::new_err)
 }
 
+/// growth.run: the multi-year growth stage on catalogue rows and seeds (see grow.rs).
+#[pyfunction(name = "grow")]
+#[allow(clippy::too_many_arguments)]
+fn py_grow(py: Python<'_>, rows: Vec<PyReadonlyArray1<'_, f64>>, irows: Vec<PyReadonlyArray1<'_, i32>>, nn: usize, soff: PyReadonlyArray1<'_, u64>,
+           srow: PyReadonlyArray1<'_, i32>, sg: PyReadonlyArray1<'_, f64>, sgd: PyReadonlyArray1<'_, f64>, par: Vec<f64>, et0: f64, edt: f64,
+           ep: PyReadonlyArray1<'_, f64>, ev: PyReadonlyArray1<'_, f64>, threads: usize) -> PyResult<(Vec<grow::Out>, Vec<u64>)> {
+    if rows.len() != 5 || irows.len() != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("grow: 5 float row arrays (ra, dec, t, sig, v), 3 int (night, exp, lvl)"));
+    }
+    let r = rows.iter().map(|a| a.as_slice()).collect::<Result<Vec<_>, _>>()?;
+    let ri = irows.iter().map(|a| a.as_slice()).collect::<Result<Vec<_>, _>>()?;
+    let (soff, srow, sg, sgd, ep, ev) = (soff.as_slice()?, srow.as_slice()?, sg.as_slice()?, sgd.as_slice()?, ep.as_slice()?, ev.as_slice()?);
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+    py.detach(|| pool.install(|| grow::run(r[0], r[1], r[2], r[3], r[4], ri[0], ri[1], ri[2], nn, soff, srow, sg, sgd, &par, et0, edt, ep, ev)))
+        .map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
 #[pymodule]
 fn orbitsift_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_kepler, m)?)?;
@@ -557,6 +575,7 @@ fn orbitsift_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_csv_columns, m)?)?;
     m.add_function(wrap_pyfunction!(py_seed_hits, m)?)?;
     m.add_function(wrap_pyfunction!(py_dense_link, m)?)?;
+    m.add_function(wrap_pyfunction!(py_grow, m)?)?;
     m.add_class::<NightGrid>()?;
     Ok(())
 }
