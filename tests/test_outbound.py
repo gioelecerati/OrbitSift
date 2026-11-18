@@ -447,3 +447,38 @@ def test_precover_box_whole_degrees_and_export_ids_need_the_flag(monkeypatch, tm
     (tmp_path / "v.json").write_text(json.dumps(dict(site="W84", links=[dict(ids=["1_2"], vet=dict(survives=True))])))
     assert cli.main(["export-ades", str(tmp_path / "v.json"), "-o", str(tmp_path / "v.psv")]) == 2      # bad input, nothing sent
     assert not (tmp_path / "v.psv").exists()
+
+
+def test_recover_sends_nothing_with_local_astrometry(monkeypatch, tmp_path):
+    """recover with --astrometry reads local files only (class D); with a designation it sends only that to MPC get-obs."""
+    import shutil
+    import socket
+    import urllib.request
+    from pathlib import Path
+
+    from orbitsift import cli, growth
+    from orbitsift._native import lib
+    if lib is None or not hasattr(lib, "grow"):
+        pytest.skip("needs orbitsift-native with grow")
+    fx = Path(__file__).resolve().parent / "fixtures" / "recover"
+    no = lambda *a, **k: pytest.fail("network call: " + str(a[:2])[:200])
+    monkeypatch.setattr(net, "fetch", no)
+    monkeypatch.setattr(urllib.request, "urlopen", no)
+    monkeypatch.setattr(socket.socket, "connect", no)
+    monkeypatch.setattr(socket, "create_connection", no)
+    monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path))
+    shutil.copy(fx / "ObsCodes.html", tmp_path)
+    t = np.arange(47800.0, 61600.0, 0.125)                 # a circular Earth stands in for the kernel (a local file anyway)
+    w_ = 2 * np.pi / 365.25
+    monkeypatch.setattr(growth, "earth_table", lambda k, *a: dict(t=t, P=np.c_[np.cos(w_ * t), np.sin(w_ * t), 0 * t],
+                                                                   V=np.c_[-w_ * np.sin(w_ * t), w_ * np.cos(w_ * t), 0 * t], GM=growth.fsum(growth.GM)))
+    (tmp_path / "k.bsp").write_bytes(b"")
+    r = np.random.default_rng(1)
+    n = 3000
+    mjd = np.repeat(56600.1 + np.arange(30) * 37.0, n // 30)
+    np.savez(tmp_path / "c.npz", key=np.arange(n, dtype=np.uint64), ra=r.uniform(26, 36, n), dec=r.uniform(-2.5, 1, n), mjd=mjd,
+             V=np.full(n, 23.5, "f4"), sig=np.full(n, 0.1, "f4"), exp=np.arange(n, dtype=np.int32) // 100, lvl=np.zeros(n, np.int32),
+             night=np.floor(mjd - 0.5).astype(np.int32), expname=np.array([f"e{k}" for k in range(n // 100)]))
+    assert cli.main(["recover", "--astrometry", str(fx / "2016_SS57_getobs.json"), "--catalogue", str(tmp_path / "c.npz"),
+                     "--kernel", str(tmp_path / "k.bsp"), "-o", str(tmp_path / "r.json"), "--json"]) in (0, 1)
+    assert not (tmp_path / "requests.log").exists()
