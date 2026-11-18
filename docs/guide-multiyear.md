@@ -56,7 +56,8 @@ ORBITSIFT_MULTIYEAR_FIXTURE=FIX pytest tests/test_multiyear.py
 All 64 tables (49 tiles, 15 boxes; 37,829 seeds) have the survey's rows in the survey's order; gamma and its rate agree
 to 1e-10 (relative).
 
-With the native kernels and a JPL DE440s kernel, `orbitsift grow` adds the growth stage (next section), and
+With the native kernels and a JPL DE440s kernel (32 MB: https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp,
+or `<cache>/de440s.bsp` once `libration` or `classify` has run), `orbitsift grow` adds the growth stage (next section), and
 `python benchmarks/validate.py --multiyear FIX --kernel de440s.bsp` runs seeds, growth and the shift controls on the
 fixture and compares them with the survey's own code (below).
 

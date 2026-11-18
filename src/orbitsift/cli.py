@@ -1240,7 +1240,7 @@ def dry_extract(a, cfg):
 
 def dry_classify(a, cfg):
     s = 0.32 * a.myr * (a.clones + 1)                 # measured: Pluto, 11 orbits, 2 Myr, 7 s on a laptop core
-    return _plan([dict(service="naif", what="JPL DE440s kernel (once, astropy cache)", cached=False, mb=32, s=(5, 60))],
+    return _plan([dict(service="naif", what="JPL DE440s kernel (once, <cache>/de440s.bsp)", cached=False, mb=32, s=(5, 60))],
                  f"REBOUND run of {a.clones + 1} orbits for {a.myr:g} Myr and the class test", (0.5 * s, 5 * s))
 
 
