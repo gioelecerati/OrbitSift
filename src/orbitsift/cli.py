@@ -867,14 +867,52 @@ def cmd_seeds(a, cfg):
             raise BadInput(f"--par {kv}: unknown seed parameter (see dense.PAR)")
         par[k] = float(v)
     site = multiyear.ctio if a.observer == "ctio" else (a.site or cfg.get("site") or "W84")
+    try:
+        multiyear.growth.control_seed(a.control)
+    except ValueError as e:
+        raise BadInput(f"--control: {e}") from None
     summ = multiyear.run(a.rows, a.exposures, tuple(int(v) for v in a.region), a.outdir, a.boxes, tuple(a.origin) if a.origin else None,
-                         site, a.catalogue, a.force, **par)
+                         site, a.catalogue, a.force, control=a.control, **par)
     if not summ["units"]:
         raise NoResult("no_tiles", f"no tile file of the region in {a.rows} (expected <tile>.csv.gz, e.g. 026+00.csv.gz)")
     print(f"{summ['units']} seed tables ({summ['computed']} computed, {summ['seeds']} seeds) -> {a.outdir}"
           + (f"; tile files missing: {', '.join(summ['missing_tiles'])}" if summ["missing_tiles"] else ""))
-    res = dict(verdict="seeded", outdir=a.outdir, observer=a.observer, par=par, **summ)
+    res = dict(verdict="seeded", outdir=a.outdir, observer=a.observer, control=a.control or "real", par=par, **summ)
     _dump(res, a.out, a)
+    return res
+
+
+def cmd_grow(a, cfg):
+    from . import growth, multiyear
+    for f in [*a.seeds, *a.catalogue, a.kernel]:
+        if not Path(f).exists():
+            raise BadInput(f"{f}: no such file or directory")
+    try:
+        growth.control_seed(a.control)
+        pre = growth.preset(a.preset) if a.preset else None
+    except ValueError as e:
+        raise BadInput(str(e)) from None
+    par = dict(pre["rule"]["growth"], **{k: pre["rule"]["final"][k] for k in growth.FINAL}) if pre else {}
+    for kv in a.par or ():
+        k, _, v = kv.partition("=")
+        if k not in growth.PAR and k not in growth.FINAL:
+            raise BadInput(f"--par {kv}: unknown growth parameter (see growth.PAR, growth.FINAL)")
+        par[k] = float(v)
+    tables = multiyear.seed_tables(*a.seeds)
+    if not tables:
+        raise NoResult("no_seeds", f"no seed table in {', '.join(a.seeds)} (expected tiles/*.npz, b20/*.npz ... from 'orbitsift seeds')")
+    modes = {t["stat"].get("control", "real") for _, t in tables}
+    if modes != {a.control or "real"}:
+        raise BadInput(f"seed tables of mode {sorted(modes)} but --control {a.control or 'real'}: seed the control with 'seeds --control'")
+    cat = multiyear.join_catalogues([dict(np.load(f)) for f in a.catalogue])
+    t0 = time.time()
+    res = growth.grow(cat, [t for _, t in tables], growth.earth_table(a.kernel), par, a.control, a.threads)
+    n = len(res["cands"])
+    print(f"{len(tables)} seed tables, {res['nseeds']} seeds ({res['missing']} with a row not in the catalogue), "
+          f"{len(cat['key'])} catalogue rows: {res['nraw']} sets, {n} candidates after the final rule ({time.time() - t0:.0f} s)")
+    res.update(verdict="grown" if n else "no_candidates", preset=pre and dict(name=pre["name"], rule_sha256=pre["rule_sha256"]),
+               seeds=a.seeds, catalogue=a.catalogue, tables=len(tables))
+    _dump(res, a.output or f"cand_{a.control or 'real'}.json", a)
     return res
 
 
@@ -1503,8 +1541,24 @@ def build_parser():
                    "seeds); site: orbit.observer with --site (MPC parallax constants)")
     p.add_argument("--par", nargs="*", metavar="K=V", help="override seed windows (multiyear.WINDOWS / dense.PAR), e.g. dtmax=120 k=64")
     p.add_argument("--catalogue", action="store_true", help="also write the growth catalogue (loader rows + other orphan rows) as catalogue.npz")
+    p.add_argument("--control", metavar="shiftN", help="seeds of a shift control: every night moved rigidly by 20-60\" per axis "
+                   "(random per night, seeded by N; growth.shift); use its own --outdir")
     p.add_argument("-o", "--outdir", default="seeds", help="output folder (default ./seeds)")
     p.set_defaults(fn=cmd_seeds)
+
+    p = add("grow", help="multi-year growth: grow the seeds of 'seeds' over all years of the catalogue, final rule, duplicate "
+            "rule (docs/guide-multiyear.md); needs the native kernels")
+    p.add_argument("--seeds", nargs="+", required=True, metavar="DIR", help="output folder(s) of 'seeds' (tiles/, b20/, b21/)")
+    p.add_argument("--catalogue", nargs="+", required=True, metavar="NPZ", help="catalogue.npz of 'seeds --catalogue' (one per region)")
+    p.add_argument("--kernel", required=True, help="JPL DE440s kernel (de440s.bsp): the Earth's position")
+    p.add_argument("--preset", choices=("a2",), help="a frozen rule (a2: the 2026 survey's, presets/a2.json); without it the "
+                   "pilot's start values (growth.PAR)")
+    p.add_argument("--control", metavar="shiftN", help="a shift control: the catalogue is shifted as the seeds were "
+                   "(seeds --control shiftN)")
+    p.add_argument("--par", nargs="*", metavar="K=V", help="override growth parameters (growth.PAR, FINAL), e.g. maxc=3000 fchi=2")
+    p.add_argument("--threads", type=int, default=4, help="threads of the kernel (default 4; results do not depend on it)")
+    p.add_argument("-o", "--output", help="output JSON (default cand_<real|shiftN>.json)")
+    p.set_defaults(fn=cmd_grow)
 
     p = add("extract", help="single-epoch source catalogue of a DECam Community Pipeline exposure (image + data-quality mask)")
     p.add_argument("image", help="CP image (*_ooi_*.fits.fz), all CCDs or some")
