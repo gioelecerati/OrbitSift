@@ -33,23 +33,44 @@ Rules that matter more than speed:
 - **Same version and settings everywhere.** The inputs key of every output includes the version and the settings;
   outputs made with different settings are not comparable.
 
-## With a queue
+## One machine, resumable
 
-For a fleet, a queue avoids handing out lists by hand. `orbitsift.workflow` is a small library for a coordinator
-(job records, leases, dependencies; [workflow.md](workflow.md)) on a local SQLite file. `examples/tiles_queue.py`
-puts tiles in it and runs a worker that claims one tile at a time:
+`examples/tiles_queue.py` runs `orbitsift run` over a tile list on one machine and can be killed and relaunched at any
+time: finished tiles go to `done.txt` and are skipped, failed ones to `errors.jsonl` and are tried again. Create `STOP`
+in the output folder to end after the current tile; `STATUS.txt` shows done / total, rate, ETA, errors and free disk.
+It also stops when the disk is nearly full or after 5 failures in a row (a service is down: relaunch later).
 
 ```bash
-python examples/tiles_queue.py enqueue queue.sqlite 18.5,-7.5 19.5,-7.5
-python examples/tiles_queue.py work queue.sqlite worker-a survey
+python examples/tiles_queue.py tiles.txt survey --no-static     # tiles.txt: one "ra,dec" per line
+cat survey/STATUS.txt
+touch survey/STOP                                               # clean stop; rm survey/STOP, then relaunch to resume
 ```
 
-The SQLite file must stay on the coordinator's local disk; remote workers need an authenticated service in front of
-it (not included). A worker that dies leaves its lease to expire; `quarantine_expired()` and `release()` in
-[workflow.md](workflow.md) handle that.
+## With a queue
 
-## What the survey did
+For a fleet that should take work as it frees up, `orbitsift.workflow` is a small coordinator (job records, leases,
+dependencies; [workflow.md](workflow.md)) on a local SQLite file. The file must stay on the coordinator's local disk;
+remote workers need an authenticated service in front of it (not included). A worker that dies leaves its lease to
+expire; `quarantine_expired()` and `release()` handle that.
 
-The survey this code comes from ran per-tile jobs on several machines: about 24,000 tiles, of which about 21,500
-tile cores were fully evaluated in the 30-150 AU mode, plus the cross-tile, near and far passes, with the catalogue
-tiles fetched once and shared between the machines.
+## Running a large search on a few ordinary computers
+
+The survey this code comes from ran on what was at home: one desktop with a large data disk, three laptops and a
+small handheld Linux PC, all on one home network, with paid cloud machines only for short bursts. About 24,000 tiles
+(21,500 tile cores fully evaluated in the 30-150 AU mode), plus the cross-tile, near, far, multi-year and recovery passes.
+What made it work:
+
+- **Fetch once, share read-only.** One machine downloaded each catalogue tile once, one stream per service, with a
+  contact header. The others read the tiles from it through a temporary read-only HTTP server on the home network
+  (`python -m http.server --directory <the tile folder>`), started for the job and stopped after it.
+- **Fixed work lists, not live scheduling.** Each machine got its own list of tiles or sky blocks and ran one runner like
+  the example above: a done-list, a STOP file, a STATUS file, a free-disk check before each task. A reboot, a sleeping
+  laptop or a crash costs the task in hand; relaunching the same command resumes. Results were copied back at the end.
+- **Leave the machines usable.** Workers ran at low priority (`nice 19` / below-normal) with a thread cap, a RAM ceiling
+  (about 70%) and a disk reserve; large outputs went to the disk with room, never to a system disk.
+- **Same code, same numbers.** Every worker ran the same commit (checked by hash before a frozen run); the compiled
+  kernels use a portable maths library, so Linux, macOS and Windows give the same bits.
+- **Controls with every pass.** Each real pass was followed by the same pass on shifted catalogues (`--control
+  shiftN`), on the same machine and list, so a false-alarm rate exists for every result.
+- **Scale of a pass.** The seeded recovery over the whole NSC footprint (91 sky blocks, real + 3 controls): rebuilding
+  the block catalogues took about 3.5 hours on the desktop with 3 fetchers; the passes about 1 hour on a second machine.

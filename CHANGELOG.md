@@ -23,6 +23,15 @@
   shiftN`) and `validate.py --multiyear` (recall, controls and identity on the public fixture). On the fixture its
   candidates are those of the survey's own growth code to the last bit; the controls give 0 / 0 / 0.
 
+- `orbitsift recover` and `orbitsift.recover`: seeded recovery of a known object with a short or old arc (the survey's
+  'lostrec'): its published astrometry is the seed of the growth stage, searched along the corridor over every year of
+  the catalogue, with the frozen rule (`presets/lostrec.json`: n >= 4 catalogue nights, dchi <= 3, P* <= 0.05; shift
+  controls). The survey's self-check and the worked case 2016 SS57 give the survey code's sets to the last bit.
+- `examples/tiles_queue.py` is now a single-machine runner: a done-list (kill and relaunch at any time), a STOP file, a
+  STATUS file (done / total, rate, ETA, errors, disk free), a disk-space and a failures-in-a-row stop. For a fleet,
+  the SQLite queue of `orbitsift.workflow` (docs/workflow.md) replaces its old enqueue / work example.
+- docs/guide-machines.md: running a large search on a few ordinary computers (how the survey did it).
+
 ### Changed
 
 - `link --mode dense`: the compiled core (`native/src/dense.rs`) is the survey's faster seed core: the same links in the
