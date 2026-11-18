@@ -9,6 +9,11 @@
   cap and clump mask, 2-degree boxes on a lattice, DES-style windows, and the growth catalogue. On the public 49-tile
   fixture the 64 seed tables are the survey's own: same rows in the same order, gamma to 1e-10.
 - `link.to_plane` (and so `dense.prep`) takes an observer function as `site`; `multiyear.ctio` is the survey's.
+- `orbitsift grow` and `orbitsift.growth`: the growth stage of the multi-year linker (the survey's `grow`, now
+  `native/src/grow.rs`, portable libm: the same bits on every machine, not the frozen run's last digits), the frozen
+  rule `--preset a2` (`presets/a2.json`, sha256-checked), shift controls (`seeds --control shiftN`, `grow --control
+  shiftN`) and `validate.py --multiyear` (recall, controls and identity on the public fixture). On the fixture its
+  candidates are those of the survey's own growth code to the last bit; the controls give 0 / 0 / 0.
 
 ### Changed
 
