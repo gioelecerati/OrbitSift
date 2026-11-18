@@ -94,7 +94,7 @@ The tile of RA 18-19, Dec -8..-7, where NSC DR2 has 41 nights and 2014 QX441 was
 ```bash
 orbitsift run --tile 18.5 -7.5 --ident --outdir quick                # the output above
 # the surviving link as ADES (your name; observers = who took the images)
-orbitsift export-ades quick/018-08_vet.json -o qx441.psv --submitter "J. Smith" --observers "A. Observer"
+orbitsift export-ades quick/018-08_vet.json -o qx441.psv --submitter "J. Smith" --observers "A. Observer" --allow-ids   # designated: its NSC ids may be sent
 orbitsift fit qx441.psv --samples 500                  # barycentric orbit + uncertainty samples
 orbitsift precover qx441.psv --max-tiles 8             # other nights in NSC DR2 (single-point candidates; see the guide)
 orbitsift forced qx441.psv --start 2018-08-20 --end 2018-10-01 --plot   # forced photometry on DECam CCDs

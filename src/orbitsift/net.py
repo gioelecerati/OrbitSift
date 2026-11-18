@@ -72,16 +72,17 @@ class OutboundBlocked(RuntimeError):
 
 
 def require(kind, allow=False):
-    """Raise OutboundBlocked unless ``kind`` ("ssois", "ident", "cutouts") was asked for in this run: ``allow`` (the
+    """Raise OutboundBlocked unless ``kind`` ("ssois", "ident", "cutouts", "ids") was asked for in this run: ``allow`` (the
     caller's flag), ORBITSIFT_ALLOW, or OUTBOUND "exact"."""
     if not (allow or kind in ALLOW or exact()):
         raise OutboundBlocked(f"{kind}: this service would receive the target's {WHAT[kind]}; for a DESIGNATED object pass "
                               f"the per-run flag ({FLAG[kind]}) or set ORBITSIFT_ALLOW={kind}")
 
 
-WHAT = {"ssois": "orbital elements", "ident": "tile and epoch (known-object lookup)", "cutouts": "position (a cutout box)"}
+WHAT = {"ssois": "orbital elements", "ident": "tile and epoch (known-object lookup)", "cutouts": "position (a cutout box)",
+        "ids": "NSC object ids (they name its detections)"}
 FLAG = {"ssois": "allow_ssois=True / --allow-ssois", "ident": "allow=True / --ident",
-        "cutouts": "allow_cutouts=True / --allow-cutouts"}
+        "cutouts": "allow_cutouts=True / --allow-cutouts", "ids": "allow=True / --allow-ids"}
 
 
 def contact():

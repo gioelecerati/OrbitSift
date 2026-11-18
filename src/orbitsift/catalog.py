@@ -243,8 +243,10 @@ def detections(rows, veto=True):
                 ndet=opt("ndet"), fwhm=opt("fwhm"), flags=opt("flags"), bmag=bmag)
 
 
-def measurements(object_ids):
-    """All nsc_dr2.meas rows (single-exposure measurements) of the given object ids."""
+def measurements(object_ids, allow=False):
+    """All nsc_dr2.meas rows (single-exposure measurements) of the given object ids. The query names the ids, i.e. the
+    target's detections: only with ``allow`` (``--allow-ids``; designated objects), else net.OutboundBlocked."""
+    net.require("ids", allow)
     ids = sorted(set(object_ids))
     rows = []
     for k in range(0, len(ids), 200):

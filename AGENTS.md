@@ -49,8 +49,9 @@ An optional MCP server exposes the same commands as tools: `pip install "orbitsi
 orbitsift run --tile RA DEC --outdir survey --dry-run --json
 orbitsift run --tile RA DEC --outdir survey --ident --json        # verdict per link
 
-# 2. Observations of a surviving link as ADES (a working file for the next steps).
-orbitsift export-ades survey/TILE_vet.json --links K -o cand.psv --submitter "NAME" --observers "OBSERVERS" --json
+# 2. Observations of a surviving link as ADES (a working file for the next steps). --allow-ids sends the link's NSC
+#    object ids to Data Lab: fine for a designated object; for an undesignated candidate ask the user first.
+orbitsift export-ades survey/TILE_vet.json --links K -o cand.psv --submitter "NAME" --observers "OBSERVERS" --allow-ids --json
 
 # 3. Orbit (look at short_arc and the sample spread: short arcs do not constrain a and e).
 orbitsift fit cand.psv --samples 500 --json

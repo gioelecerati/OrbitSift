@@ -28,7 +28,7 @@ values, `veto_*` flags and `survives`.
 
 | Command | Notes |
 |---|---|
-| `export-ades VET.json -o out.psv` | All NSC DR2 measurements of the surviving links (or `--links 0,3`), trkSub = prefix + number (`--first N`). Needs `--submitter` and `--observers` (or config). |
+| `export-ades VET.json -o out.psv` | All NSC DR2 measurements of the surviving links (or `--links 0,3`), trkSub = prefix + number (`--first N`). Needs `--submitter` and `--observers` (or config), and `--allow-ids`: the query names the links' NSC object ids (designated objects only; docs/config.md, "What leaves the machine"). |
 | `export-ades FORCED.json -o out.psv` | The measurements with `"accepted": true` (edit the JSON to change the selection), trkSub of the input track, observers from the FITS headers. |
 | `--validate --email ADDRESS` | Sends the file to the MPC validation endpoint and prints the answer. Nothing is submitted. |
 | `export INPUT -o FILE --format NAME` | Writes a vet or forced output with an exporter plugin (present only when one is installed). |

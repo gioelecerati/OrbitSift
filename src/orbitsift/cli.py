@@ -934,7 +934,7 @@ def cmd_export(a, cfg):
         for n, k in enumerate(sel, a.first):
             l = doc["links"][k]
             trk = f"{c['trksub_prefix']}{n:04d}"
-            meas = catalog.measurements(l["ids"])
+            meas = catalog.measurements(l["ids"], a.allow_ids)
             et = catalog.exptimes([m["exposure"] for m in meas])
             for m in meas:
                 stn = catalog.STATIONS.get(m["exposure"][:3], doc["site"])
@@ -1250,7 +1250,8 @@ def dry_export(a, cfg):
     if "links" in doc:
         sel = [int(x) for x in a.links.split(",")] if a.links else [k for k, l in enumerate(doc["links"]) if l.get("vet", {}).get("survives")]
         n = sum(math.ceil(len(doc["links"][k]["ids"]) / 200) for k in sel)
-        items.append(dict(service="datalab_tap", what=f"measurements and exposure times of {len(sel)} links", cached=False,
+        items.append(dict(service="datalab_tap", what=f"measurements and exposure times of {len(sel)} links" +
+                          ("" if a.allow_ids else " (names the links' NSC object ids: refused without --allow-ids)"), cached=False,
                           n=2 * n, s=(5 * n, 60 * n)))
     if a.validate:
         items.append(dict(service="mpc_validator", what="validation only (nothing is submitted)", cached=False, s=(2, 60)))
@@ -1597,6 +1598,8 @@ def build_parser():
     p.add_argument("--validate", action="store_true", help="check the file with the MPC validator (nothing is submitted)")
     p.add_argument("--email", help="e-mail address the MPC validator requires (default from config)")
     p.add_argument("--obj-type", default="TNO", help="object type for the validator (default TNO)")
+    p.add_argument("--allow-ids", action="store_true", help="links: ask NSC DR2 for the measurements of the link's object ids "
+                   "(the ids name the detections): DESIGNATED objects only")
     p.set_defaults(fn=cmd_export)
     p = add("run", help="fetch + link + vet one tile")
     p.add_argument("--tile", nargs=2, type=float, required=True, metavar=("RA", "DEC"), help="the 1x1 deg tile containing RA, DEC")
@@ -1677,7 +1680,7 @@ def main(argv=None):
         print(e, file=sys.stderr)
     except KeyboardInterrupt:
         code, err = EXIT["interrupted"], dict(kind="interrupted", message="interrupted")
-    except (BadInput, ValueError, FileNotFoundError, IsADirectoryError, PermissionError) as e:
+    except (BadInput, ValueError, FileNotFoundError, IsADirectoryError, PermissionError, net.OutboundBlocked) as e:
         code, err = EXIT["bad_input"], dict(kind="bad_input", message=str(e))
         print(err["message"], file=sys.stderr)
     except NET_ERRORS as e:

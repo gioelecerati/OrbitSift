@@ -106,12 +106,14 @@ def lov_search(obs_psv: str, trk: str | None = None, start: str = "2012-09-01", 
                 _flag(verify, "--verify"), dry_run=dry_run)
 
 
-def export_ades(input_json: str, output_psv: str, submitter: str, observers: str, links: str | None = None) -> dict:
+def export_ades(input_json: str, output_psv: str, submitter: str, observers: str, links: str | None = None,
+                allow_ids: bool = False) -> dict:
     """Write the surviving links of a vet output, or the accepted measurements of a forced output, as an
     ADES PSV file, with warnings (singleton nights, astCat). It never submits: a human reviews and
-    submits the file."""
+    submits the file. Links need allow_ids: their NSC object ids are sent to Data Lab (designated objects; for an
+    undesignated candidate ask the user first)."""
     return _cli("export-ades", input_json, "-o", output_psv, "--submitter", submitter, "--observers", observers,
-                *(["--links", links] if links else []))
+                *(["--links", links] if links else []), _flag(allow_ids, "--allow-ids"))
 
 
 def list_plugins() -> dict:

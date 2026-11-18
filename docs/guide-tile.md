@@ -30,7 +30,7 @@ check identifies as 2014 QX441. The whole run took about 5 minutes, nearly all o
 ## 2. Observations of the link as ADES
 
 ```bash
-orbitsift export-ades quick/018-08_vet.json -o qx441.psv --submitter "J. Smith" --observers "A. Observer"
+orbitsift export-ades quick/018-08_vet.json -o qx441.psv --submitter "J. Smith" --observers "A. Observer" --allow-ids
 ```
 
 ```
