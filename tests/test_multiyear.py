@@ -1,6 +1,6 @@
 """multiyear: row keys (F2), DES-style windows, tile boxes and the box lattice, the loader on a few hand-made rows, the
 survey's observer; and, when the public fixture bundle is present (ORBITSIFT_MULTIYEAR_FIXTURE = its folder), the seed
-tables of all 42 tiles and boxes against the survey's own (same rows, same order, gamma to 1e-9) and 0 duplicate keys."""
+tables of all 64 tiles and boxes against the survey's own (same rows, same order, gamma to 1e-9) and 0 duplicate keys."""
 import csv
 import gzip
 import os
@@ -12,6 +12,7 @@ import pytest
 from orbitsift import dense, multiyear as my, orbit
 
 BUNDLE = os.environ.get("ORBITSIFT_MULTIYEAR_FIXTURE")
+REGIONS = [(3, 10, -6, -4), (17, 22, -4, 3)]          # the fixture: 49 tiles, 15 boxes of the pilot's lattice
 
 
 def test_key_nsc_ids_keep_their_value():
@@ -108,9 +109,11 @@ def _bundle_units(b):
 @pytest.mark.skipif(not BUNDLE, reason="ORBITSIFT_MULTIYEAR_FIXTURE not set (public fixture bundle, ~95 MB)")
 def test_fixture_seed_tables_equal_the_survey(tmp_path):
     b = Path(BUNDLE)
-    s = my.run(b / "rows", b / "exposures.csv.gz", (26, 34, 0, 4), tmp_path, 2, origin=(0, -7), log=lambda *a: None)
-    assert s["units"] == 42 and not s["missing_tiles"]
-    for kind, t, f in _bundle_units(b):
+    s = [my.run(b / "rows", b / "exposures.csv.gz", r, tmp_path, 2, origin=(0, -7), log=lambda *a: None) for r in REGIONS]
+    assert sum(x["units"] for x in s) == 64 and not any(x["missing_tiles"] for x in s)
+    units = list(_bundle_units(b))
+    assert len(units) == 64
+    for kind, t, f in units:
         a, r = my.load_seeds(tmp_path / kind / f"{my.tile_name(t)}.npz"), my.load_seeds(f)
         assert np.array_equal(a["off"], r["off"]) and np.array_equal(a["key"], r["key"]) and np.array_equal(a["nights"], r["nights"]), (kind, t)
         assert (np.abs(a["g"] - r["g"]) <= 1e-9 * np.abs(r["g"])).all() and (np.abs(a["gd"] - r["gd"]) <= 1e-9 * np.abs(r["g"])).all(), (kind, t)
