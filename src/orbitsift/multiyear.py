@@ -4,7 +4,7 @@ The dense anchor linker (``dense``) is run with DES-style windows instead of the
 120 days (``dtmax``) among the 64 nearest covering nights (``k``), kept from 3 nights on. Each kept link is a *seed*: a
 few rows and a distance and radial rate (gamma, gamma-dot). The growth stage (not here) extends seeds over all years.
 
-Steps, each one function, all on local files (nothing here touches the network):
+Steps, each one function, all on local files (nothing here touches the network). The growth stage is ``growth``.
 
 1. ``load_tile``: one tile's orphan rows (the ``catalog.orphans`` CSV: id, ra, dec, mjd, ... gaia, ls) and the NSC DR2
    exposure table -> loader rows. Each row is given its exposure (``dense.exposure_of``) and a magnitude error from the
@@ -33,7 +33,7 @@ import warnings
 
 import numpy as np
 
-from . import dense
+from . import dense, growth
 
 MAGS = ("gmag", "rmag", "imag", "zmag", "ymag", "vrmag")
 VCOL = np.array([-0.27, 0.17, 0.28, 0.31, 0.31, 0.1])    # V - band, MAGS order (catalog.VCOL)
@@ -262,15 +262,18 @@ def ctio(mjd):
 
 
 # ---------------------------------------------------------------- seeds
-def seeds(d, ex, ctr, box=False, site=ctio, native=None, **par):
+def seeds(d, ex, ctr, box=False, site=ctio, native=None, control=None, **par):
     """Seed table of a reduced tile (box=False) or merged box: dict(off (row offsets), key (row keys, uint64), g, gd,
     nights, stat). A tile above DEEP_ROWS rows is seeded with PRODUCTION; a box above it is not seeded
-    (stat skipped=1)."""
+    (stat skipped=1). control 'shiftN': the rows are first moved by ``growth.shift`` (SHIFT; exposures from the real rows)."""
     deep = len(d["ra"]) > DEEP_ROWS
     empty = dict(off=np.zeros(1, np.int64), key=np.zeros(0, np.uint64), g=np.zeros(0), gd=np.zeros(0), nights=np.zeros(0, np.int64))
     if box and deep:
-        return dict(empty, stat=dict(skipped=1, rows=len(d["ra"])))
+        return dict(empty, stat=dict(skipped=1, rows=len(d["ra"]), control=control or "real"))
     e = exposures(d, ex)
+    n = growth.control_seed(control)
+    if n is not None:
+        d = growth.shift(d, n, *SHIFT)
     rows = dict(ra=d["ra"], dec=d["dec"], mjd=d["mjd"], V=d["V"], night=d["night"], ndet=d["ndet"],
                 sig=dense.sigma(d["fwhm"], d["magerr"]), expi=d["expi"])
     P = dense.prep(rows, e, ctr[0], ctr[1], site)
@@ -279,7 +282,8 @@ def seeds(d, ex, ctr, box=False, site=ctio, native=None, **par):
     return dict(off=np.concatenate([[0], np.cumsum([len(k) for k in ks])]).astype(np.int64),
                 key=np.concatenate(ks).astype(np.uint64) if ks else np.zeros(0, np.uint64),
                 g=np.array([lk["p"][4] for lk in links], float), gd=np.array([lk["p"][5] for lk in links], float),
-                nights=np.array([lk["nights"] for lk in links], np.int64), stat=dict(st, rows=len(d["ra"]), deep=int(deep)))
+                nights=np.array([lk["nights"] for lk in links], np.int64), stat=dict(st, rows=len(d["ra"]), deep=int(deep),
+                                                                                       control=control or "real"))
 
 
 def save_seeds(s, path):
@@ -295,6 +299,22 @@ def load_seeds(path):
     if "id64" in out:                                     # the survey's own files
         out["key"] = out.pop("id64")
     return out
+
+
+def _tid(stem):
+    """'003-06' (tile_name) or '3094' (the survey's file names) -> tile id."""
+    return int(stem) if stem.isdigit() else tile_id(int(stem[:3]), int(stem[3:]))
+
+
+def seed_tables(*outdirs):
+    """Seed tables of ``run`` folders (tiles/, b20/, b21/; e.g. one per region) in the survey's reading order: tiles first,
+    then the box sets in name order; within a set by str(tile id) (the survey's file names were tile ids).
+    -> list of ('set/name', table)."""
+    from pathlib import Path
+    fs = [(p.name, f) for d in outdirs for p in Path(d).iterdir() if p.is_dir() and (p.name == "tiles" or p.name.startswith("b"))
+          for f in p.glob("*.npz")]
+    fs.sort(key=lambda x: (x[0] != "tiles", x[0], str(_tid(x[1].stem))))
+    return [(f"{s}/{f.stem}", load_seeds(f)) for s, f in fs]
 
 
 # ---------------------------------------------------------------- catalogue
@@ -321,12 +341,27 @@ def catalogue(loader, raw=None, deep=()):
     return c
 
 
+def join_catalogues(cats):
+    """Several ``catalogue`` dicts (e.g. one per region) -> one: rows in the given order, each key once (first copy), sorted by
+    key; exposure indices renamed into the union of names (first appearance)."""
+    names, parts = {}, []
+    for c in cats:
+        lut = np.array([names.setdefault(str(x), len(names)) for x in c["expname"]], np.int32)
+        parts.append(dict({k: np.asarray(c[k]) for k in ("key", "ra", "dec", "mjd", "V", "sig", "lvl")}, exp=lut[np.asarray(c["exp"])]))
+    c = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+    _, ix = np.unique(c["key"], return_index=True)
+    c = {k: v[ix] for k, v in c.items()}
+    c["night"] = np.floor(c["mjd"] - 0.5).astype(np.int32)
+    c["expname"] = np.array(list(names))
+    return c
+
+
 # ---------------------------------------------------------------- a region, end to end
 def run(rows_dir, exposures_path, region, outdir, boxes=2, origin=None, site=ctio, cat=False, force=False, native=None, log=print,
-        **par):
+        control=None, **par):
     """Seed tables of every tile of region (ra0, ra1, dec0, dec1; whole degrees) and of every n x n box (n = boxes, both
     lattice offsets, lattice through origin: ``box_corners``) that lies inside it, from rows_dir/<tile_name>.csv.gz and the
-    exposure table.
+    exposure table. control 'shiftN': the seeds of that shift control (the catalogue is always the real one).
     -> outdir/tiles/<tile>.npz, outdir/b<n><off>/<corner tile>.npz, and with cat outdir/catalogue.npz (levels 0 and 1).
     An existing table is kept unless force. Returns a summary (units, seeds, rows, missing tile files)."""
     from pathlib import Path
@@ -357,7 +392,7 @@ def run(rows_dir, exposures_path, region, outdir, boxes=2, origin=None, site=cti
         d = loaded[t] if n == 1 else merge([loaded[x] for x in box_tiles(t, n)])
         if d is None:
             continue
-        s = seeds(d, ex, centre(t, n), box=n > 1, site=site, native=native, **par)
+        s = seeds(d, ex, centre(t, n), box=n > 1, site=site, native=native, control=control, **par)
         (out / kind).mkdir(parents=True, exist_ok=True)
         save_seeds(s, out / kind / f"{tile_name(t)}.npz")
         summ["seeds"] += len(s["g"])
