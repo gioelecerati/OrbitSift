@@ -53,8 +53,8 @@ The key numbers:
   |Δi| = 0.0002° from JPL; arcs under 70 days miss a by a median 20% (worst 81%).
 - **Astrometry:** NSC DR2 positions are 0.13" rms per coordinate from JPL; forced measurements on the
   DECam images 0.031" (12 CCDs).
-- **Short arc + other archives:** `extend` grows a 27-day NSC DR2 arc of the Centaur 2015 BH518 to 1217
-  days with 7 new DECam and VST nights (0 false); |Δa|/a against JPL 2.0% -> 0.005%.
+- **Short arc + other archives:** `extend` grows a 27-day NSC DR2 arc of the Centaur 2015 BH518 to 775
+  days with 6 new DECam and VST nights (0 false); |Δa|/a against JPL 2.0% -> 0.005%.
 - **Uncertainties:** JPL's a, e, i fall inside OrbitSift's 68% sample interval in 68% of 111 cases, and
   inside the 99.7% interval in only 93% (multi-year arcs are overconfident).
 
@@ -192,9 +192,9 @@ link reaches `consistent` has not been measured (one benchmark object, no contro
 stays yours.
 
 Benchmark ([docs/VALIDATION.md](docs/VALIDATION.md), section 9, offline on ~11 MB of fixtures): from a 27-day,
-4-night NSC DR2 arc of the Centaur 2015 BH518, three iterations add 7 new nights (6 DECam, 1 VST), none false;
-the arc grows to 1217 days and abs(Δa)/a against JPL drops from 2.0% to 0.005% (rms 0.046", every point found
-again by the second pass, all within 0.21" of JPL).
+4-night NSC DR2 arc of the Centaur 2015 BH518, three iterations add 6 new nights (5 DECam, 1 VST), none false;
+the arc grows to 775 days and abs(Δa)/a against JPL drops from 2.0% to 0.005% (rms 0.046", all within 0.2" of
+JPL; fixtures recorded 18 Nov 2026).
 
 ## For agents
 
@@ -339,9 +339,10 @@ wording from each provider's website**:
 
 ## Troubleshooting
 
-- `CERTIFICATE_VERIFY_FAILED` from JPL services: Python's certificate bundle lacks the root that JPL's servers
-  chain to. Point Python at an up-to-date bundle, e.g. `export SSL_CERT_FILE="$(python -m certifi)"` after
-  `pip install certifi`, or your system's.
+- `CERTIFICATE_VERIFY_FAILED` (any service): Python's certificate bundle is missing or lacks the root the server
+  chains to. The python.org installers for macOS ship without one: run their `Install Certificates.command`, or point
+  Python at an up-to-date bundle, e.g. `export SSL_CERT_FILE="$(python -m certifi)"` after `pip install certifi`, or
+  your system's.
 
 ## Development
 

@@ -732,7 +732,7 @@ def extend_run(truth):
     noirlab.LEGACY = not (EXT_CACHE / "extend" / "noirlab" / "pos").exists()    # a bundle cached before 15 Nov 2026
     old, net.OUTBOUND = net.OUTBOUND, "exact"       # a designated object; the fixtures hold the exact-position answers
     try:                                                # (an empty cache, as in --extend, has nothing old to read)
-        return arc, extend.run(arc, V, EXTEND["start"], EXTEND["end"], **EXTEND["run"])
+        return arc, extend.run(arc, V, EXTEND["start"], EXTEND["end"], allow_ssois=True, allow_cutouts=True, **EXTEND["run"])
     finally:
         noirlab.LEGACY = False
         net.OUTBOUND = old
@@ -759,7 +759,8 @@ def extend_refresh():
         t0s = sorted({o0.t0, R["orbit"].t0})
         jpl = {f"{t:.6f}": e for t, e in zip(t0s, horizons_elements(hz_target(EXTEND["pdes"]), t0s))}
     shutil.rmtree(EXT_CACHE, ignore_errors=True)
-    for sub in ("extend/cut", "extend/ssois", "extend/noirlab", "extend/cfht", "extend/eso", "nsc"):   # nsc: Gaia DR3 and LS DR10 stars
+    for sub in ("extend/cut", "extend/ssois", "extend/noirlab", "extend/cfht", "extend/eso", "nsc", "archive", "gaia"):
+        # nsc: Gaia DR3 and LS DR10 stars; archive: NOIRLab HDU searches of the CCD lookup; gaia: stars per CCD
         if (tmp / sub).exists():
             shutil.copytree(tmp / sub, EXT_CACHE / sub)
     shutil.rmtree(tmp, ignore_errors=True)

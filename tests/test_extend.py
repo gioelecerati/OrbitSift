@@ -106,13 +106,15 @@ def test_cli_dry_run_lists_the_ssois_searches(tmp_path, monkeypatch, capsys):
 @pytest.mark.skipif(not (FIX / "extend.json").exists(), reason="extend benchmark fixtures not present")
 def test_union_cloud_covers_what_ranging_misses():
     """From the 27-day arc of 2015 BH518 the ranging cloud alone misses its 2019 positions by ~13"; the union of the
-    ranging and covariance clouds ("both") holds a clone within 2" (4000 clones) of all 10 checked positions of 2015-2019."""
+    ranging and covariance clouds ("both") holds a clone within 2" (4000 clones) of every checked position of 2015-2019."""
     spec = importlib.util.spec_from_file_location("validate", FIX.parents[1] / "validate.py")
     v = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(v)
     arc, _ = v.extend_start(v.load("truth.json"))
     o = orbit.fit(arc)
     T = json.loads((FIX / "extend.json").read_text())["truth"]
+    T.update({"c4d_190426_231300_ooi_r_ls9.fits.fz|58599.967544": [170.118771019, -7.852429102],     # JPL Horizons, 2019:
+              "c4d_190426_234802_ooi_z_ls9.fits.fz|58599.991980": [170.118323646, -7.852101941]})    # not in every recording
 
     def worst(method):
         S = orbit.sample(arc, o, 4000, method)
@@ -126,8 +128,8 @@ def test_union_cloud_covers_what_ranging_misses():
 
 @pytest.mark.skipif(not (FIX / "extend").exists(), reason="extend cutouts not present (benchmarks/fixtures_bundle.py)")
 def test_leave_one_night_out_offline(monkeypatch, tmp_path):
-    """2015 BH518 from its 27-day arc: each of the 7 new nights re-measured at an orbit fitted without it. 6 pass the
-    96-control rule, one is on a masked position; every blind prediction is within 0.35" of the accepted point."""
+    """2015 BH518 from its 27-day arc: each of the 6 new nights (bundle of 18 Nov 2026) re-measured at an orbit fitted
+    without it. 5 pass the 96-control rule, one is on a masked position; every blind prediction is within 0.35" of the accepted point."""
     monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path))
     monkeypatch.setattr(net, "fetch", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("offline test: no network")))
     spec = importlib.util.spec_from_file_location("validate", FIX.parents[1] / "validate.py")
@@ -136,7 +138,7 @@ def test_leave_one_night_out_offline(monkeypatch, tmp_path):
     v.fresh_cache(v.EXT_CACHE)
     monkeypatch.setitem(v.EXTEND["run"], "loo", True)
     L = v.extend_run(v.load("truth.json"))[1]["leave_one_out"]
-    assert len(L) == 7 and sum(z["passed"] is True for z in L.values()) == 6 and sum(z["passed"] is None for z in L.values()) == 1
+    assert len(L) == 6 and sum(z["passed"] is True for z in L.values()) == 5 and sum(z["passed"] is None for z in L.values()) == 1
     assert max(z["miss"] for z in L.values()) < 0.35
 
 

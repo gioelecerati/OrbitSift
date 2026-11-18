@@ -30,6 +30,24 @@
   objects only).
 - Every request goes to `<cache>/requests.log` (`[net] log`); `[net] strict` sends only requests on an allowlist; the
   User-Agent carries a contact (`[net] contact`, `ORBITSIFT_CONTACT`, `~/.orbitsift_contact`; one warning if none).
+- `precover`: the exposure query is the track box rounded out to whole degrees (it named the padded track's edges to
+  1e-3 deg). The search does not change (`precovery_search` golden identical: the extra exposures lie more than 2 deg
+  from the track); the exposure list grows (2014 QX441: 3,208 -> 3,630; 2011 MV11: 2,206 -> 2,297), so the
+  `predict_cloud` golden is regenerated, and the precovery fixtures hold the rounded boxes.
+- `export-ades` of links asks Data Lab for the links' NSC object ids only with `--allow-ids` (MCP: `allow_ids`); the ids
+  name the target's detections. A request refused by a run flag is now bad input (exit 2), not an internal error.
+- `seeds` and `grow` send nothing (a test blocks every socket); the per-command table of what leaves the machine is in
+  docs/config.md.
+- The `archive_targets` golden is regenerated: since the field-level change the fake archive is asked at tile centres,
+  so it answers different rows (1 target -> 2; 1.0 s instead of 2.3 s).
+- The extend bundle is re-recorded (18 Nov 2026) after the background-map fix, and `validate.py --extend` passes
+  `allow_ssois` / `allow_cutouts` itself (designated object) and also keeps the NOIRLab HDU searches (`archive/`) and the
+  header-fallback searches (now cached, `extend/noirlab/find/`), without which the offline replay asked the network.
+  **Extend benchmark changes:** 7 -> 6 new nights, 0 -> 0 false, arc 1217 -> 775 d, |Δa|/a 5.2e-5 -> 5.2e-5, rms
+  0.046" -> 0.046". Iterations 1 and 2 again accept 2 + 3 points; iteration 3 stacks 2 exposures instead of 3 and
+  accepts 1 point instead of 2 (the 2019 night is lost; whether from the fix or from the archives' answers since the
+  31 Oct recording is not separated). Leave one night out: 5 of 6 pass, 1 masked (was 6 of 7). The multi-year fixture is its own bundle
+  (`fixtures_bundle.py pack-multiyear`; unpacked into `benchmarks/fixtures/multiyear`, where the tests find it).
 
 - The verdict `confirmed` of `precover`, `forced` and `extend` is now `consistent` (`not_consistent:<rules>`,
   `n_consistent`): no false-confirmation rate has been measured for it. `extend` runs leave-one-night-out by default

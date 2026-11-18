@@ -185,8 +185,9 @@ def by_header(exp, ra, dec):
                 search=[["instrument", "decam"], ["proc_type", "instcal"], ["prod_type", "image"],
                         ["caldat", str(day - datetime.timedelta(1)), str(day)],
                         ["ra_center", round((a0 - h * c) % 360, 4), round((a0 + h * c) % 360, 4)], ["dec_center", d0 - h, d0 + h]])
-    res = json.loads(net.fetch(f"{images.ARCHIVE}/api/adv_search/find/?limit=2000&format=json", data=json.dumps(body).encode(),
-                                headers={"Content-Type": "application/json"}, timeout=900))[1:]
+    q = json.dumps(body).encode()                    # cached like the SIA searches (the answer to a past date does not change)
+    res = cached_json(cache("noirlab", "find", hashlib.sha1(q).hexdigest()[:16] + ".json"), lambda: json.loads(net.fetch(
+        f"{images.ARCHIVE}/api/adv_search/find/?limit=2000&format=json", data=q, headers={"Content-Type": "application/json"}, timeout=900)))[1:]
     today = str(np.datetime64("today"))
     vs = sorted((x for x in res if x["archive_filename"].split("/")[-1].startswith(exp["id"]) and str(x.get("release_date", "9999"))[:10] <= today),
                 key=lambda x: x["archive_filename"], reverse=True)
