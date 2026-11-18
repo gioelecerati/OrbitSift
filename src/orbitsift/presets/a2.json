@@ -1,0 +1,85 @@
+{
+ "name": "A2",
+ "description": "Frozen rule of the 2026 multi-year (DES-style) linker: pilot PREREG amendment A2 (16 Nov 2026 03:04 CET, with A1), used unchanged for the production run (PREREG_PROD section 1). Do not edit: the sha256 below is checked on load.",
+ "growth_line": "rcap=20000 minfar=3 maxmem=2 maxc=3000 rcapmin=1800 pfa=0.02 fchi=2 rawgate=1 sets=b20,b21",
+ "frozen_code_sha1": {
+  "pl.py": "2816abfc2784",
+  "growlib.py": "f3ec2c84c56c",
+  "ephlib.py": "ebe60a5c5a1e",
+  "grow/src/main.rs": "a9a937c67b09",
+  "grow binary (Linux)": "4cc90c77cc97",
+  "dlcore binary (Linux)": "a1e23fa1fede"
+ },
+ "rule": {
+  "seeds": {
+   "windows": {
+    "gmin": 0.0125,
+    "gmax": 0.04,
+    "dtmax": 120.0,
+    "k": 64,
+    "nmin": 3,
+    "nminu": 3
+   },
+   "deep_rows": 100000,
+   "deep_windows": "dense defaults (dtmax 40, k 8, nmin 4, nminu 6) with gmin 1/80, gmax 1/25",
+   "boxes": 2,
+   "box_offsets": [
+    0,
+    1
+   ],
+   "deep_boxes": "not seeded",
+   "observer": "ctio"
+  },
+  "catalogue": "mix: loader rows of every tile (level 0) + other orphan rows of the tiles with at most deep_rows loader rows (level 1)",
+  "growth": {
+   "gmin": 0.0125,
+   "gmax": 0.04,
+   "kgate": 4.0,
+   "rcap": 20000.0,
+   "pad": 1.0,
+   "dmag": 1.0,
+   "nrms4": 2.0,
+   "kclu": 4.0,
+   "minfar": 3,
+   "fardt": 150.0,
+   "katt": 3.5,
+   "attfloor": 0.5,
+   "rcapatt": 120.0,
+   "npass": 3,
+   "krej": 3.5,
+   "nfinal": 7,
+   "chi2max": 4.0,
+   "arccut": 183.0,
+   "cell": 0.02,
+   "maxc": 3000,
+   "fitonly": 0,
+   "mu": 0.0,
+   "bmargin": 1.05,
+   "sgmax": 1000000000.0,
+   "minarc": 0.0,
+   "maxmem": 2,
+   "rcapmin": 1800.0
+  },
+  "final": {
+   "fchi": 2.0,
+   "pfa": 0.02,
+   "rawgate": 1,
+   "nfinal": 7,
+   "arccut": 183.0,
+   "chi2max_growth": 4.0,
+   "dedup": "best first (nights, chi2/nu); drop a set sharing >= 2 rows"
+  },
+  "controls": {
+   "shift_arcsec": [
+    20.0,
+    60.0
+   ],
+   "modes": [
+    "shift1",
+    "shift2",
+    "shift3"
+   ]
+  }
+ },
+ "rule_sha256": "76b33068039b4db7176c7223edde190d7dd6a33bdcd1b5076625a51b6537653f"
+}
