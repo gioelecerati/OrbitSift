@@ -1,0 +1,74 @@
+{
+ "name": "LOSTREC",
+ "description": "Frozen rule of the 2026 survey's seeded recovery (PREREG_LOSTREC.md sections 3-4, tag h1, frozen 16 Nov 2026 19:53 CET; held-out read: 127 proposals, 127 right, 0 false in 777 control seed-passes). Do not edit: the sha256 below is checked on load.",
+ "run_line": "rcap=648000 rcapmin=4500 maxc=50000 dmag=1.5 (on lr.py's PAR); props.py 4 3 0.05; hints props.py 3 3 0.05",
+ "frozen_code_sha1": {
+  "lr.py": "e1dbc27283f4",
+  "props.py": "f7ec150fc2d4",
+  "ana.py": "5f0e5d8fb809",
+  "prep.py": "bb3bb95764da",
+  "growlib.py": "f3ec2c84c56c",
+  "ephlib.py": "ebe60a5c5a1e",
+  "grow/src/main.rs": "a9a937c67b09",
+  "grow binary (Linux)": "4cc90c77cc97"
+ },
+ "rule": {
+  "growth": {
+   "gmin": 0.01,
+   "gmax": 0.05,
+   "kgate": 4.0,
+   "rcap": 648000.0,
+   "pad": 1.0,
+   "dmag": 1.5,
+   "nrms4": 2.0,
+   "kclu": 4.0,
+   "minfar": 2,
+   "fardt": 150.0,
+   "katt": 3.5,
+   "attfloor": 0.5,
+   "rcapatt": 120.0,
+   "npass": 3,
+   "krej": 3.5,
+   "nfinal": 1,
+   "chi2max": 4.0,
+   "arccut": 0.0,
+   "cell": 0.05,
+   "maxc": 50000,
+   "fitonly": 0,
+   "mu": 0.0,
+   "bmargin": 1.05,
+   "sgmax": 1000000000.0,
+   "minarc": 0.0,
+   "maxmem": 2,
+   "rcapmin": 4500.0
+  },
+  "decision": {
+   "nmin": 4,
+   "dchi": 3.0,
+   "pmax": 0.05,
+   "hint_nmin": 3,
+   "definitions": "n = distinct catalogue nights of a set; dchi = (chi2 joint - chi2 seed alone) / (2 x catalogue rows - 2); P* = 1 - exp(-T x P(Poisson(fpr) >= n - 2)), T = sets of the same seed in the same pass; one proposal per seed: most nights, then lowest dchi; a second passing set sharing no row = ambiguous (no proposal); n = 3 = hint only"
+  },
+  "seed": {
+   "minrows": 4,
+   "minnights": 2,
+   "sigma_arcsec": "0.45 before 2005, 0.35 in 2005-2009, 0.20 from 2010; the ADES rms if larger; never below 0.20",
+   "magnitude": "median of the published magnitudes moved to V with recover.BAND; H + 5 log10(r delta) if none",
+   "position": "moved to the kernel's CTIO topocentre with the site parallax at the object's distance",
+   "catalogue": "every catalogue row usable (rawgate); seed rows appended as level 1 with their own exposures"
+  },
+  "controls": {
+   "shift_arcsec": [
+    20.0,
+    60.0
+   ],
+   "modes": [
+    "shift1",
+    "shift2",
+    "shift3"
+   ],
+   "moved": "catalogue rows only; the seed rows stay"
+  }
+ },
+ "rule_sha256": "bdde144d000b9da8da67d9e6110cf211f61cfae620f3c1c8bd1449fb9a8066f6"
+}
