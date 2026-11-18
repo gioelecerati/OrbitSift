@@ -30,10 +30,11 @@ def frame(ra0, dec0):
 
 
 def to_plane(ra, dec, mjd, ra0, dec0, site="W84"):
-    """Gnomonic coordinates theta (n, 2) [rad] and observer position in the frame (n, 3) [AU]."""
+    """Gnomonic coordinates theta (n, 2) [rad] and observer position in the frame (n, 3) [AU]. site: an MPC code, or a
+    function mjd (UTC) -> barycentric ICRS observer positions (n, 3) [AU]."""
     R = frame(ra0, dec0)
     v = unit(ra, dec) @ R.T
-    return v[:, :2] / v[:, 2:], observer(mjd, site)[1] @ R.T
+    return v[:, :2] / v[:, 2:], (site(mjd) if callable(site) else observer(mjd, site)[1]) @ R.T
 
 
 def from_plane(theta, ra0, dec0):
