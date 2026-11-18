@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from orbitsift import ades, cli, net, precovery
+from orbitsift import ades, cli, net
 
 FIX = Path(__file__).resolve().parent.parent / "benchmarks" / "fixtures"
 pytestmark = pytest.mark.skipif(not (FIX / "cache").exists(), reason="benchmark fixtures not present")
@@ -81,9 +81,6 @@ def offline(*a, **k):
 def test_fit_precover_json(env, capsys, monkeypatch):
     psv = qx441_psv(env / "qx.psv")
     monkeypatch.setattr(net, "fetch", offline)
-    # the PSV rounds times to 1 ms, which moves the track box: use the cached box of the exact arc
-    monkeypatch.setattr(precovery, "track_box", lambda *a, **k: (5.573084075959993, 24.149983361742695,
-                                                                 -18.720243143521483, -2.1239753067908063))
     code, doc = run(capsys, "fit", str(psv))
     r = doc["result"]
     assert code == 0 and r["verdict"] == "fitted" and r["n_obs"] == 5 and r["rms_arcsec"] < 0.05 and r["short_arc"]

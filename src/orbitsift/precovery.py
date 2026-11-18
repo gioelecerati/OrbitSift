@@ -30,7 +30,8 @@ def p_detect(m, depth):
 
 def track_box(samples, t0, start=56170.0, end=58800.0, site="W84", pad=2.0):
     """RA/Dec box around the best orbit's track between two MJDs (default: NSC DR2 DECam era), padded
-    by the cloud size and ``pad`` deg."""
+    by the cloud size and ``pad`` deg, then rounded out to whole degrees: the exposure query names 1 deg cells, not
+    the track's edges."""
     mj = np.linspace(start, end, 60)
     RA, DE = predict(samples[:200], t0, mj, site)
     span = np.percentile(np.hypot((RA - RA[0] + 180) % 360 - 180, DE - DE[0]), 97.5)
@@ -38,7 +39,8 @@ def track_box(samples, t0, start=56170.0, end=58800.0, site="W84", pad=2.0):
     ra0, ra1 = np.degrees(a.min()), np.degrees(a.max())
     p = pad + span
     dp = p / np.cos(np.radians(min(89.0, max(abs(DE[0].min()), abs(DE[0].max())) + p)))
-    return (ra0 - dp, ra1 + dp, max(-90.0, DE[0].min() - p), min(90.0, DE[0].max() + p))
+    return (float(np.floor(ra0 - dp)), float(np.ceil(ra1 + dp)), max(-90.0, float(np.floor(DE[0].min() - p))),
+            min(90.0, float(np.ceil(DE[0].max() + p))))
 
 
 def coverage(samples, t0, ex, mags, site="W84", fov=1.0):
