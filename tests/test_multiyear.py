@@ -11,7 +11,8 @@ import pytest
 
 from orbitsift import dense, multiyear as my, orbit
 
-BUNDLE = os.environ.get("ORBITSIFT_MULTIYEAR_FIXTURE")
+_FX = Path(__file__).parents[1] / "benchmarks" / "fixtures" / "multiyear"      # fixtures_bundle.py unpack of the multi-year bundle
+BUNDLE = os.environ.get("ORBITSIFT_MULTIYEAR_FIXTURE") or (str(_FX) if (_FX / "MANIFEST.json").exists() else None)
 REGIONS = [(3, 10, -6, -4), (17, 22, -4, 3)]          # the fixture: 49 tiles, 15 boxes of the pilot's lattice
 
 

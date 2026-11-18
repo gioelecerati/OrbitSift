@@ -14,7 +14,8 @@ from orbitsift import growth, multiyear, orbit
 from orbitsift._native import lib
 
 NATIVE = lib is not None and hasattr(lib, "grow")
-BUNDLE = os.environ.get("ORBITSIFT_MULTIYEAR_FIXTURE")
+_FX = Path(__file__).parents[1] / "benchmarks" / "fixtures" / "multiyear"      # fixtures_bundle.py unpack of the multi-year bundle
+BUNDLE = os.environ.get("ORBITSIFT_MULTIYEAR_FIXTURE") or (str(_FX) if (_FX / "MANIFEST.json").exists() else None)
 KERNEL = os.environ.get("ORBITSIFT_DE440S")
 
 

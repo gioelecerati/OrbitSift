@@ -42,7 +42,10 @@ exists is kept; `--force` remakes all.
 ## Check on the public fixture
 
 The fixture (49 tiles in two regions, RA 3-10 x Dec -6..-4 and RA 17-22 x Dec -4..3, about 95 MB; a download bundle,
-not in the repository) holds the tile files, the exposure table, and the survey's own seed tables. With it unpacked:
+not in the repository) holds the tile files, the exposure table, and the survey's own seed tables.
+`python benchmarks/fixtures_bundle.py unpack orbitsift-multiyear-fixture.tar.gz` puts it in
+`benchmarks/fixtures/multiyear` (= FIX below), where the tests find it without `ORBITSIFT_MULTIYEAR_FIXTURE`; without
+it they are skipped. With it unpacked:
 
 ```
 orbitsift seeds --rows FIX/rows --exposures FIX/exposures.csv.gz --region 3 10 -6 -4 --origin 0 -7 -o out
