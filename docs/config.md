@@ -94,10 +94,11 @@ IDs, CCD centres); **D** = nothing about the target.
 | `fit`, `libration`, `classify` | MPC ObsCodes once for an unknown site; the DE440 kernel once | D | - |
 | `precover` | Data Lab: exposures in the track box rounded out to whole degrees; single-night objects per tile | C | - |
 | `forced` | NOIRLab SIA at the tile centre; CCDs by md5 + HDU; Gaia per cell; PS1 at the CCD centre | C | - |
-| `extend --exposures T` | local exposure tables; then CCDs and files by ID, archive searches at the tile centre, Gaia/LS per cell | C | - |
+| `extend --exposures T` | local exposure tables; NOIRLab files by exposure name (or start hour), headers and CCDs by md5; other archives' searches at the tile centre; Gaia/LS per cell | C | - |
 | `extend` without `--exposures` | CADC SSOIS: the clones' orbital elements | A | `--allow-ssois` |
 | `extend` with cadc or ps1 | CADC / PS1 cutout boxes at the clone centre | A | `--allow-cutouts` |
-| `unused`, `lov`, `lov --verify` | Data Lab per tile box; NOIRLab CCDs by ID; Gaia per cell | C | - |
+| `unused` | Data Lab per tile box; NOIRLab files by exposure name (or start hour), CCDs by md5; Gaia per cell | C | - |
+| `lov`, `lov --verify` | Data Lab per tile box; NOIRLab CCDs by ID (tile-centred HDU search); Gaia per cell | C | - |
 | `known-check` | MPC Distant / MPCORB (bulk); MPC get-obs by designation of the known objects near the orbit | D | - |
 | `itf`, `extract`, `seeds`, `grow` | nothing (local files only; `grow` reads a local DE440s kernel) | D | - |
 | `export-ades` from a vet file | Data Lab: `nsc_dr2.meas` by the links' NSC object ids, exposure times by name | A (by ID) | `--allow-ids` |

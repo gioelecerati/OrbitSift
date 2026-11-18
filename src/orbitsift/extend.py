@@ -546,6 +546,8 @@ def run(arc, V, start, end, names=ARCHIVES, samples=20000, ssois_clones=24, max_
             if x.get("listed"):
                 listed.setdefault(x["id"], x)
         exps = [x for x in exps if not x.get("listed") and night(x["mjd"], x["site"]) not in used_nights]
+        for x in exps:
+            x["by_id"] = bool(exposures)          # local tables: NOIRLab CCDs by exposure name, no position searches
         by_site = {}
         for x in exps:
             by_site.setdefault(x["site"], []).append(x)

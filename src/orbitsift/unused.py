@@ -39,7 +39,7 @@ def eligible(S, t0, V, used_mjd, start="2012-09-01", end="2019-12-31", site="W84
     _, u = np.unique(E["name"], return_index=True)
     E = {k: v[u] for k, v in E.items()}
     mid = E["mjd"] + E["exptime"] / 2 / 86400
-    ok = (E["mjd"] >= m0) & (E["mjd"] <= m1) & np.array([str(n).startswith("c4d") for n in E["name"]], bool)
+    ok = (E["mjd"] >= m0) & (E["mjd"] <= m1) & np.array([str(n).startswith(("c4d", "tu")) for n in E["name"]], bool)   # tu: 2013-14 CP names
     used = np.asarray(used_mjd, float)
     if len(used):
         ok &= np.min(np.abs(mid[:, None] - used[None]), 1) * 86400 > E["exptime"] / 2 + 5
@@ -64,7 +64,7 @@ def measure(x, outdir):
     c = np.cos(np.radians(x["dec"]))
     P = np.r_[[(0.0, 0.0)], extend.CONTROLS[:32]]
     A, D = x["ra"] + P[:, 0] / 3600 / c, x["dec"] + P[:, 1] / 3600
-    e = dict(archive="noirlab", inst="DECam", id=x["name"][:17], mjd=x["mid"] - x["exptime"] / 2 / 86400, exptime=x["exptime"])
+    e = dict(archive="noirlab", inst="DECam", id=x["name"][:17], mjd=x["mid"] - x["exptime"] / 2 / 86400, exptime=x["exptime"], by_id=True)
     s = [None] * len(P)
     for p in noirlab.fetch(e, lambda m, site: (A, D), outdir):
         fr = extend.Frame(str(p), x["ra"], x["dec"])

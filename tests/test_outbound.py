@@ -210,6 +210,43 @@ def test_noirlab_by_header_tile_centred(monkeypatch):
         assert np.allclose(centre, (RA, DEC) if mode == "exact" else (123.5, -12.5), atol=1e-3)
 
 
+def test_noirlab_by_name_sends_only_the_exposure(monkeypatch):
+    """The ID-only path (extend --exposures, unused): files by exposure name, headers by md5, the CCD chosen here from the
+    header WCS; a 2013-14 'tu' name falls back to the archive names of its start hour (file within 3 s of the start).
+    In strict mode every request is on the allowlist, and none carries a number near the position."""
+    from orbitsift.archives import noirlab
+
+    def hdr(ra0):
+        return {"CRVAL1": ra0, "CRVAL2": DEC, "CRPIX1": 1024.5, "CRPIX2": 2048.5, "CTYPE1": "RA---TAN", "CTYPE2": "DEC--TAN",
+                "CD1_1": -7.3e-5, "CD1_2": 0.0, "CD2_1": 0.0, "CD2_2": 7.3e-5, "NAXIS1": 2048, "NAXIS2": 4096}
+    f = lambda n, md5, t: {"md5sum": md5, "archive_filename": f"/a/{n}.fits.fz", "release_date": "2015-01-01", "dateobs_min": t}
+    sent = []
+
+    def fetch(url, data=None, *a, **k):
+        net._check(url, data)
+        sent.append(url + " " + (data.decode() if data else ""))
+        if "/api/header/" in url:                                       # CCD 1 holds the position, CCD 0 is 0.3 deg west
+            return json.dumps([{}, hdr(RA - 0.3), hdr(RA)]).encode()
+        q = json.loads(data)["search"][-1][1]
+        if q == "c4d_140301_030651_ooi":
+            return json.dumps([{}, f("c4d_140301_030651_ooi_g_ls11", "a" * 32, "2014-03-01T03:03:00Z")]).encode()
+        if q == "c4d_140301_03":                                        # start 03:03:00; a file 10 s later is another exposure
+            return json.dumps([{}, f("c4d_140301_030651_ooi_g_ls11", "a" * 32, "2014-03-01T03:03:01.5Z"),
+                               f("c4d_140301_030811_ooi_g_ls11", "b" * 32, "2014-03-01T03:03:11Z")]).encode()
+        return b"[{}]"
+    monkeypatch.setattr(net, "fetch", fetch)
+    monkeypatch.setitem(net.settings, "strict", True)
+    pos = (np.array([RA, RA + 0.002]), np.array([DEC, DEC + 0.001]))
+    start = 56717 + 3 / 24 + 3 / 1440                                  # 2014-03-01 03:03:00 UTC
+    got = noirlab.ccds(dict(id="c4d_140301_030651", inst="DECam", by_id=True, mjd=start), *pos)
+    assert [(x["hdu_idx"], x["md5sum"]) for x in got] == [(1, "a" * 32)]
+    got = noirlab.ccds(dict(id="tu2199234", inst="DECam", by_id=True, mjd=start), *pos)
+    assert [(x["hdu_idx"], x["md5sum"]) for x in got] == [(1, "a" * 32)]
+    assert not leaks(sent) and not any("_center" in s or "sia" in s for s in sent)
+    assert [json.loads(s.split(" ", 1)[1])["search"][-1][1] for s in sent if "find" in s] == ["c4d_140301_030651_ooi", "tu2199234_ooi",
+                                                                                               "c4d_140301_03"]
+
+
 def test_vet_static_query_per_tile(monkeypatch):
     """vet's static-source test (catalog.objects_near, on by default): the objects of the tile cell, cut here."""
     old, new, sent = both(monkeypatch, lambda: catalog.objects_near(RA + 0.00001, DEC, 300.0))

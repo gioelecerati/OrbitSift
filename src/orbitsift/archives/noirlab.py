@@ -159,7 +159,7 @@ def ccds(exp, ra, dec):
     old = cache("noirlab", exp["id"] + ".json")
     if LEGACY and old.exists():
         return json.loads(old.read_bytes())
-    got = find() or by_header(exp, ra, dec)
+    got = by_name(exp, ra, dec) if exp.get("by_id") else find() or by_header(exp, ra, dec)
     if got:
         net.save(path, json.dumps(got))
     return got
@@ -207,6 +207,67 @@ def by_header(exp, ra, dec):
         if out:
             return out
     return []
+
+
+def _search(search, limit):
+    q = json.dumps(dict(outfields=["md5sum", "archive_filename", "release_date", "dateobs_min"], search=[
+        ["instrument", "decam"], ["proc_type", "instcal"], ["prod_type", "image"]] + search)).encode()
+    return json.loads(net.fetch(f"{images.ARCHIVE}/api/adv_search/find/?limit={limit}&format=json", data=q,
+                                headers={"Content-Type": "application/json"}, timeout=300))[1:]
+
+
+def files_by_name(eid, mjd=None):
+    """Public-or-not instcal files of a DECam exposure, found by its NAME only (no position is sent): the archive names
+    that contain ``<eid>_ooi``. 2013-14 NSC names that are not archive names (old Community Pipeline 'tu2199234', or a
+    c4d name the archive lacks) fall back to the exposure START (UTC MJD ``mjd``): the instcal files of that hour and the
+    next whose dateobs_min is within 3 s of it (archive names stamp a later time: tu2199234 = c4d_140301_030651).
+    Cached when found. = the survey's exposure-ID guard (decamrec img.py _files, 17 Nov 2026)."""
+    import datetime
+    path = cache("noirlab", "name", eid + ".json")
+    if path.exists():
+        return json.loads(path.read_bytes())
+    out = [x for x in _search([["archive_filename", eid + "_ooi", "icontains"]], 20)]
+    if not out and mjd is not None:
+        t = datetime.datetime(1858, 11, 17, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=float(mjd))
+        for h in sorted({(t + datetime.timedelta(minutes=m)).strftime("c4d_%y%m%d_%H") for m in (0, 20)}):
+            for x in _search([["archive_filename", h, "icontains"]], 2000):
+                try:
+                    d = abs((datetime.datetime.fromisoformat(str(x["dateobs_min"]).replace("Z", "+00:00")) - t).total_seconds())
+                except ValueError:
+                    continue
+                if d < 3 and "_ooi_" in x["archive_filename"]:
+                    out.append(x)
+    out = [{k: x.get(k) for k in ("md5sum", "archive_filename", "release_date")} for x in out]
+    if out:
+        net.save(path, json.dumps(out).encode())
+    return out
+
+
+def by_name(exp, ra, dec):
+    """ID-only CCD list (``exp['by_id']``: extend with local exposure tables, unused): the exposure's files by name
+    (``files_by_name``), their HDU headers by md5, and the HDUs whose footprint holds a position, chosen here. Per HDU the
+    Legacy Surveys 'ls9' reprocessing first, then the highest name. Nothing in the requests depends on the positions."""
+    import warnings
+    from astropy.io import fits
+    from astropy.wcs import WCS, FITSFixedWarning
+    today = str(np.datetime64("today"))
+    best = {}
+    for f in files_by_name(exp["id"], exp.get("mjd")):
+        if str(f.get("release_date") or "9999")[:10] > today:
+            continue
+        name = f["archive_filename"].split("/")[-1]
+        for k, e in enumerate(_headers(f["md5sum"])[1:]):
+            if "CRVAL1" not in e or "NAXIS1" not in e:
+                continue
+            h = fits.Header({q: v for q, v in e.items() if v is not None and isinstance(v, (int, float, str)) and len(q) <= 8
+                             and q not in ("COMMENT", "HISTORY", "")})
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", FITSFixedWarning)
+                x, y = WCS(h).all_world2pix(np.atleast_1d(ra), np.atleast_1d(dec), 0, quiet=True)
+            if ((x >= 0) & (x < e["NAXIS1"]) & (y >= 0) & (y < e["NAXIS2"])).any() and (k not in best or ("ls9" in name, name) > best[k][0]):
+                best[k] = ("ls9" in name, name), dict(archive_filename=f["archive_filename"], hdu_idx=k, md5sum=f["md5sum"], file_dateobs=None,
+                                                     filter=None, exposure=None, proposal=None)
+    return [v for _, (_, v) in sorted(best.items())]
 
 
 def fetch(exp, pos, outdir):

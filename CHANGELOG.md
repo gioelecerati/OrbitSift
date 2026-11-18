@@ -4,6 +4,14 @@
 
 ### Added
 
+- Identifier-only NOIRLab image path (`noirlab.by_name`, `files_by_name`) for `extend --exposures T` and `unused`: the
+  exposure's instcal files are found by its name, its HDU headers by md5, and the CCD holding the positions is chosen
+  locally from the header WCS; no position search is sent (strict-mode allowlist holds). A 2013-14 NSC name that is not an
+  archive name (old Community Pipeline `tu...`, or a c4d name the archive lacks) falls back to the archive names of its
+  start hour, keeping the file whose start is within 3 s. `unused` now admits the `tu` exposures. Same as the survey's
+  exposure-ID guard: on (2015 DW249), NSC exposure tu2199234 is found as c4d_140301_030651 (HDU index 27) and measured at
+  S/N 12.906, the guard's value to 4e-8, position within 1e-9", controls 2/24 in both (with the pre-fix background map;
+  12.906 again with the fixed one).
 - `orbitsift seeds` and `orbitsift.multiyear`: the seed stage of the survey's multi-year (DES-style) linker on NSC DR2:
   the tile loader (exposure of each row, magnitude error, cuts), row keys that stay unique across tile files (F2), exposure
   cap and clump mask, 2-degree boxes on a lattice, DES-style windows, and the growth catalogue. On the public 49-tile
