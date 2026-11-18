@@ -9,7 +9,8 @@ One iteration:
   4. shift-and-stack: the PSF-matched-filter flux at every clone's position in every exposure (Gaia-tied WCS, Legacy
      Survey DR10 sources masked), combined per clone with inverse-variance weights; the same for 96 control tracks
      (the whole cloud shifted by 60-180"). The best clone must beat max(95th percentile, 1.5 x 90th percentile)
-     of the 96 control maxima (a control that falls on a star must not veto the object);
+     of the 96 control maxima and every control; a control at or above it is first put through the tests a point
+     faces (static source, point-like) and dropped if it fails them (a star or a trail must not veto the object);
   5. a PSF fit per exposure at the best clone's track (S/N, PSF width ratio, magnitude, Gaia-tied position), and a
      static test (forced flux at the same sky position on the other nights' exposures);
   6. refit with the accepted points (internal fitter); the smaller cloud reaches more dates.
@@ -346,26 +347,41 @@ def _combine(F, s, clip):
     return mu * np.sqrt(w.sum(0)), keep.sum(0), w.sum(0)
 
 
-def stack(F, C, s, wmin_frac=RULES["wmin_frac"], clip=RULES["clip"]):
+def stack(F, C, s, wmin_frac=RULES["wmin_frac"], clip=RULES["clip"], check=None):
     """Per-clone inverse-variance stack over exposures. F (e, n) fluxes, C (e, k, n) control fluxes, s (e,) errors.
     Clones on >= 2 exposures holding >= wmin_frac of the best-covered clone's total weight compete (deep exposures
-    count more than shallow ones). -> dict(best clone, snr, n exposures, control maxima)."""
+    count more than shallow ones). The best clone must beat max(95th percentile, 1.5 x 90th percentile) of the control
+    maxima AND every counted control. A control at or above the best clone is first given to ``check(j, e, clone)``
+    (e: its strongest exposure): a reason string (static source, not point-like) drops it from the controls; None
+    counts it. -> dict(best clone, snr, n exposures, control maxima, excluded controls)."""
     snr, n, w = _combine(F, s, clip)
     wmin = wmin_frac * w.max()
     ok = (n >= 2) & (w >= wmin)
     if not ok.any():
         return None
     best = int(np.argmax(np.where(ok, snr, -np.inf)))
-    ctl = []
+    ctl, arg = [], []
     for j in range(C.shape[1]):
         cs, cn, cw = _combine(C[:, j], s, clip)
-        ctl.append(float(np.max(np.where((cn >= 2) & (cw >= wmin), cs, -np.inf))))
+        v = np.where((cn >= 2) & (cw >= wmin), cs, -np.inf)
+        arg.append(int(np.argmax(v)))
+        ctl.append(float(v[arg[-1]]))
     ctl = np.array(ctl)
+    excluded = []
+    for j in np.argsort(-ctl):
+        if not ctl[j] >= snr[best]:
+            break
+        e = int(np.argmax(np.where(np.isfinite(C[:, j, arg[j]]), C[:, j, arg[j]] / s, -np.inf)))
+        why = check(int(j), e, arg[j]) if check else None
+        if why:
+            excluded.append(dict(control=int(j), snr=float(ctl[j]), exposure=e, why=why))
+            ctl[j] = -np.inf
     c = ctl[np.isfinite(ctl)]
     p90, p95 = (float(np.percentile(c, q)) for q in (90, 95)) if len(c) else (None, None)
     thr = max(p95, 1.5 * p90) if len(c) else -np.inf
-    return dict(best=best, snr=float(snr[best]), n=int(n[best]), clones=int(ok.sum()), ctl_max=float(ctl.max()),
-                ctl_p90=p90, ctl_p95=p95, threshold=float(thr), detected=bool(snr[best] > thr))
+    cmax = float(c.max()) if len(c) else -np.inf
+    return dict(best=best, snr=float(snr[best]), n=int(n[best]), clones=int(ok.sum()), ctl_max=cmax,
+                ctl_p90=p90, ctl_p95=p95, threshold=float(thr), excluded=excluded, detected=bool(snr[best] > max(thr, cmax)))
 
 
 # ---------------------------------------------------------------- the loop
@@ -585,7 +601,22 @@ def run(arc, V, start, end, names=ARCHIVES, samples=20000, ssois_clones=24, max_
                 per[nt] = per.get(nt, 0) + 1
                 if len(used) >= max_exposures:
                     break
-        st = stack(np.array(F), np.array(C), np.array(E)) if len(F) >= 2 else None
+        def control_check(j, e, b):
+            """The tests a point faces, at control j's strongest exposure: static (LS DR10 or another night) or not point-like."""
+            for p in used[e][1]:
+                fr = frames[p]
+                R, D = pos(fr.mid, fr.site)
+                q = point(fr, R[b] + CONTROLS[j, 0] / 3600 / np.cos(np.radians(D[b])), D[b] + CONTROLS[j, 1] / 3600, RULES["radius"])
+                if q is None:
+                    continue
+                if q["masked"]:
+                    return "static: LS DR10 source"
+                if not images.point_like(q["snr"], q["shape"]):
+                    return f"not point-like (width ratio {q['shape']:.2f}, S/N {q['snr']:.1f})"
+                sn = [v for f2 in frames.values() if abs(f2.mid - fr.mid) > 0.5 for v in [forced_snr(f2, q["ra"], q["dec"])] if v is not None]
+                return "static: a source at this sky position on another night" if sn and max(sn) > RULES["static_snr"] else None
+            return None
+        st = stack(np.array(F), np.array(C), np.array(E), check=control_check) if len(F) >= 2 else None
         info = dict(iteration=it + 1, exposures=len(used), clones=len(S), max_ext=float(max(x["ext"] for x, _ in used)) if used else None,
                     stack=st, new_points=0, new_nights=[])
         iters.append(info)
@@ -593,7 +624,8 @@ def run(arc, V, start, end, names=ARCHIVES, samples=20000, ssois_clones=24, max_
             log("  fewer than 2 exposures measured: stop")
             break
         log(f"  stack of {len(used)} exposures: best clone S/N {st['snr']:.1f} on {st['n']} exposures, controls max {st['ctl_max']:.1f}"
-            f" -> {'detected' if st['detected'] else 'nothing above the controls'}")
+            + "".join(f"; control {z['control']} at {z['snr']:.1f} dropped ({z['why']})" for z in st["excluded"])
+            + f" -> {'detected' if st['detected'] else 'nothing above the controls'}")
         if not st["detected"]:
             break
         new = []

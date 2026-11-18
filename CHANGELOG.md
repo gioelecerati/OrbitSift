@@ -72,6 +72,13 @@
 
 ### Fixed
 
+- `extend`: a control track above the best clone no longer lets the stack say "detected". The rule was
+  max(95th percentile, 1.5 x 90th percentile) of the 96 control maxima only; on the 18 Nov 2026 bundle (2015 BH518,
+  iteration 2) one control reached S/N 16.6 against the best clone's 15.6 and the stack still passed. Now the best clone
+  must also beat every counted control; a control at or above it is first measured like a point (PSF fit at its
+  strongest exposure: LS DR10 mask, point-like shape, forced flux on other nights) and dropped, with the reason in the
+  log and in `stack.excluded`, if it fails. That control was an extended source (width 2.7 x PSF, 18 sigma on one
+  z exposure, no LS DR10 or Gaia source within 9"); it is dropped and the benchmark is unchanged (6 nights, 0 false).
 - Background maps sat off the image (survey audit, 15 Nov 2026). `extract` and `extend` expanded their mesh medians
   with `scipy.ndimage.zoom`, which puts the first block on pixel 0 and the last block on the last pixel instead of on
   the block centres, and `extract` skipped the partial last block row and column: on a 4094 x 2046 DECam CCD the

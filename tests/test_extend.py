@@ -24,6 +24,27 @@ def test_stack_beats_controls_only_on_the_object():
     assert r["detected"] and r["best"] == j and r["n"] == e
 
 
+def test_a_control_above_the_object_vetoes_unless_it_fails_the_point_tests():
+    """2015 BH518, 18 Nov 2026 bundle, iteration 2: one control reached S/N 16.6 (18 sigma on a single exposure, an
+    extended non-catalogue source: width 2.7 x PSF) above the best clone's 15.6, and the percentile rule still said
+    'detected'. A counted control above the object vetoes it; one that fails the point tests is dropped and named."""
+    rng = np.random.default_rng(3)
+    e, n, j = 6, 4000, 1234
+    s = np.r_[0.05, np.full(e - 1, 0.4)]                    # one deep exposure: a spike on it sets the mean, no clip
+    F = (rng.normal(0, 1, (e, n)) * s[:, None]).astype(np.float32)
+    C = (rng.normal(0, 1, (e, 32, n)) * s[:, None, None]).astype(np.float32)
+    F[:, j] += 0.4
+    C[0, 7, 99] += 0.9                                      # 18 sigma on the deep exposure of control 7
+    C[2:, 7, 99] = np.nan                                   # and seen on one other exposure only
+    r = extend.stack(F, C, s)
+    assert not r["detected"] and r["ctl_max"] > r["snr"] > r["threshold"]     # the old rule would have said detected
+    seen = []
+    r = extend.stack(F, C, s, check=lambda c, x, k: seen.append((c, x, k)) or "not point-like")
+    assert seen == [(7, 0, 99)] and r["detected"] and r["excluded"][0]["control"] == 7 and r["ctl_max"] < r["snr"]
+    r = extend.stack(F, C, s, check=lambda c, x, k: None)                    # passes the tests: still counted
+    assert not r["detected"] and not r["excluded"]
+
+
 def _synthetic(tmp_path, monkeypatch, g_obj=22.0):
     """600 x 600 px TAN image, 0.26"/px, Gaia-like stars and a source at (ra0, dec0) of G = g_obj (zp 30)."""
     from astropy.wcs import WCS

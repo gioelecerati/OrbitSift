@@ -54,7 +54,9 @@ Each iteration draws orbit clones (ranging for arcs under 300 days; `--cloud bot
 covariance, which keeps the object inside the cloud when a few-night arc is extrapolated by years), asks SSOIS which
 exposures may hold them, and cuts the CCDs where they fall. The cutouts are stacked along every clone; the same stack
 along 96 control tracks, the whole cloud shifted by 60-180", gives the noise of that sky, and the best clone must beat
-max(95th percentile, 1.5 x 90th percentile) of the controls. On that track each exposure gets a PSF fit: a point is
+max(95th percentile, 1.5 x 90th percentile) of the controls and every single control. A control at or above the best
+clone is first measured like a point (below) and dropped if it is a static source or not point-like (a star, a
+satellite trail); the log names each dropped control. On that track each exposure gets a PSF fit: a point is
 kept at S/N >= 5 if it is point-like (width ratio 0.5-1.6 at S/N 4-6, 0.7-1.5 above), its magnitude agrees with the
 others within 1 mag and nothing is at that sky position on other nights. The refit shrinks the cloud and the next
 iteration reaches farther dates. At the end a second forced pass at the final orbit must find every point again, and
