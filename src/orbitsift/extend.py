@@ -307,7 +307,7 @@ def point(fr, ra, dec, radius):
     sfit = float(np.hypot(e[1], e[2]) / np.sqrt(2) * ps)
     mag = float(fr.zp - 2.5 * np.log10(p[0])) if p[0] > 0 else None
     return dict(ra=a, dec=dd, sig=float(np.hypot(sfit, fr.wcs_rms)), sig_fit=sfit, snr=float(p[0] / e[0]) if e[0] > 0 else 0.0,
-                mag=mag, shape=float(abs(pf[3]) / s), offset=float(images._sep(a, dd, ra, dec) * 3600), masked=_ls_masked(fr, a, dd))
+                mag=mag, shape=float(abs(pf[3]) / s), offset=float(images._sep(a, dd, ra, dec) * 3600), masked=_ls_masked(fr, a, dd, mag))
 
 
 def _stamp(fr, x, y, h, r_in, r_core):

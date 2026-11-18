@@ -86,6 +86,18 @@ def test_frame_measures_a_synthetic_source(tmp_path, monkeypatch):
     assert abs((q["ra"] - ra0) * np.cos(np.radians(dec0)) * 3600) < 0.05 and abs((q["dec"] - dec0) * 3600) < 0.05
 
 
+def test_point_masks_only_for_a_source_that_could_hold_its_flux(tmp_path, monkeypatch):
+    """point() passes its magnitude to the LS DR10 mask: a source 3 mag fainter than the measured flux under the point
+    does not mask it (before 18 Nov 2026 it did: every source counted); one as bright as the point does."""
+    p, ra0, dec0 = _synthetic(tmp_path, monkeypatch)
+    fr = extend.Frame(p, ra0, dec0)
+    stars = extend._ls10()
+    for g, masked in ((25.0, False), (22.0, True)):
+        monkeypatch.setattr(extend, "_ls10", lambda *a, g=g: stars + [dict(ra=str(ra0), dec=str(dec0), mag_r=str(g), mag_g="")])
+        q = extend.point(fr, ra0, dec0, 2.0)
+        assert abs(q["mag"] - 22) < 0.1 and q["masked"] is masked, (g, q["masked"])
+
+
 @pytest.mark.skipif(not (FIX / "extend").exists(), reason="extend cutouts not present (benchmarks/fixtures_bundle.py)")
 def test_extend_benchmark_offline(monkeypatch, tmp_path):
     monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path))
