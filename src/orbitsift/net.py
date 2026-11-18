@@ -12,6 +12,7 @@ carries a contact in its User-Agent (``contact``).
 import http.client
 import os
 import re
+import ssl
 import threading
 import time
 import urllib.error
@@ -214,6 +215,9 @@ def fetch(url, data=None, headers=None, timeout=None, retries=None, deadline=Non
                     raise
                 err = e
             except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, http.client.HTTPException) as e:
+                if isinstance(getattr(e, "reason", e), ssl.SSLCertVerificationError):
+                    raise ServiceError(f"{host}: {e.reason}: this Python has no usable certificate bundle (README, "
+                                       "Troubleshooting: certificate errors)") from None
                 err = e
         wait = min(10 * 2 ** k, 300)
         if k == retries or time.monotonic() + wait >= end:
