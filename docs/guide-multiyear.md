@@ -30,7 +30,7 @@ over all years. `orbitsift seeds` (module `orbitsift.multiyear`) makes those see
    of the tiles that are not that dense), the input of the growth stage.
 
 The observer is the survey's (`--observer ctio`: geocentre + CTIO by sidereal time). With the MPC site model
-(`--observer site`) borderline links change: 18 of the 42 fixture tables differ.
+(`--observer site`) borderline links change: 17 of the 64 fixture tables differ.
 
 ## Output
 
@@ -41,13 +41,14 @@ exists is kept; `--force` remakes all.
 
 ## Check on the public fixture
 
-The fixture (32 tiles, RA 26-34, Dec 0-4, about 95 MB; a download bundle, not in the repository) holds the tile files,
-the exposure table, and the survey's own seed tables. With it unpacked:
+The fixture (49 tiles in two regions, RA 3-10 x Dec -6..-4 and RA 17-22 x Dec -4..3, about 95 MB; a download bundle,
+not in the repository) holds the tile files, the exposure table, and the survey's own seed tables. With it unpacked:
 
 ```
-orbitsift seeds --rows FIX/rows --exposures FIX/exposures.csv.gz --region 26 34 0 4 --origin 0 -7 -o out
+orbitsift seeds --rows FIX/rows --exposures FIX/exposures.csv.gz --region 3 10 -6 -4 --origin 0 -7 -o out
+orbitsift seeds --rows FIX/rows --exposures FIX/exposures.csv.gz --region 17 22 -4 3 --origin 0 -7 -o out
 ORBITSIFT_MULTIYEAR_FIXTURE=FIX pytest tests/test_multiyear.py
 ```
 
-All 42 tables (32 tiles, 10 boxes; 175,064 seeds) have the survey's rows in the survey's order; gamma and its rate agree
-to 1e-11 (relative). About 45 s on one laptop core plus two threads.
+All 64 tables (49 tiles, 15 boxes; 37,829 seeds) have the survey's rows in the survey's order; gamma and its rate agree
+to 1e-10 (relative).

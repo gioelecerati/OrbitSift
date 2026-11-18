@@ -246,8 +246,8 @@ _GEO = {}
 def ctio(mjd):
     """The survey's observer (the one the 2026 seeds were made with): astropy's geocentre at the UTC MJD rounded to 1e-6 d,
     plus CTIO rotated by GMST only. It differs from ``orbit.observer(mjd, 'W84')`` (MPC parallax constants) by a few
-    km; that is enough to flip borderline links: on the public fixture 18 of 42 seed tables differ with 'W84' (and gamma
-    of the other 24 by up to 5e-5 relative); with this one all 42 are the survey's (gamma to 1e-11)."""
+    km; that is enough to flip borderline links: on the public fixture 17 of 64 seed tables differ with 'W84' (and gamma
+    of the other 47 by up to 1e-3 relative); with this one all 64 are the survey's (gamma to 1e-10)."""
     mjd = np.asarray(mjd, float)
     key = np.round(mjd, 6)
     miss = np.setdiff1d(key, list(_GEO))
