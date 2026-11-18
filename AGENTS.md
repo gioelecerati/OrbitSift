@@ -73,6 +73,11 @@ orbitsift lov cand.psv --dry-run --json
 orbitsift lov cand.psv --json
 orbitsift lov cand.psv --verify --json                 # a point with status "failed" is unknown, not absent: re-run
 
+# 4e. A DESIGNATED object with a short or old arc: its published rows seed the multi-year growth along its corridor
+#     (catalogue from 'seeds --catalogue' over the tiles of --plan; frozen rule; always the 3 shift controls too).
+orbitsift recover "2016 SS57" --plan 56000 58850 --json
+orbitsift recover "2016 SS57" --catalogue region/catalogue.npz --kernel de440s.bsp --json
+
 # 5. Archival images: forced photometry where the orbit predicts the object (32 MB per CCD). failed > 0 (a service did not
 #    answer for a CCD's calibration) means not complete: re-run, it is not "not on the image".
 orbitsift forced cand.psv --dry-run --json

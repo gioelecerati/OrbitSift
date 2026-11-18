@@ -101,6 +101,7 @@ IDs, CCD centres); **D** = nothing about the target.
 | `lov`, `lov --verify` | Data Lab per tile box; NOIRLab CCDs by ID (tile-centred HDU search); Gaia per cell | C | - |
 | `known-check` | MPC Distant / MPCORB (bulk); MPC get-obs by designation of the known objects near the orbit | D | - |
 | `itf`, `extract`, `seeds`, `grow` | nothing (local files only; `grow` reads a local DE440s kernel) | D | - |
+| `recover` | MPC get-obs: the designation only (none with `--astrometry`); MPC ObsCodes once | D | - |
 | `export-ades` from a vet file | Data Lab: `nsc_dr2.meas` by the links' NSC object ids, exposure times by name | A (by ID) | `--allow-ids` |
 | `export-ades` from a forced file | nothing | D | - |
 | `export-ades --validate` | MPC test validator: the whole PSV and the e-mail | A | `--validate` |
