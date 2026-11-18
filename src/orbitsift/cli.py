@@ -853,6 +853,31 @@ def cmd_extract(a, cfg):
     return summary
 
 
+def cmd_seeds(a, cfg):
+    from . import multiyear
+    for f in (a.rows, a.exposures):
+        if not Path(f).exists():
+            raise BadInput(f"{f}: no such file or directory")
+    if any(v != int(v) for v in a.region) or a.region[0] >= a.region[1] or a.region[2] >= a.region[3]:
+        raise BadInput("--region: whole degrees RA0 < RA1, DEC0 < DEC1")
+    par = {}
+    for kv in a.par or ():
+        k, _, v = kv.partition("=")
+        if k not in multiyear.dense.PAR:
+            raise BadInput(f"--par {kv}: unknown seed parameter (see dense.PAR)")
+        par[k] = float(v)
+    site = multiyear.ctio if a.observer == "ctio" else (a.site or cfg.get("site") or "W84")
+    summ = multiyear.run(a.rows, a.exposures, tuple(int(v) for v in a.region), a.outdir, a.boxes, tuple(a.origin) if a.origin else None,
+                         site, a.catalogue, a.force, **par)
+    if not summ["units"]:
+        raise NoResult("no_tiles", f"no tile file of the region in {a.rows} (expected <tile>.csv.gz, e.g. 026+00.csv.gz)")
+    print(f"{summ['units']} seed tables ({summ['computed']} computed, {summ['seeds']} seeds) -> {a.outdir}"
+          + (f"; tile files missing: {', '.join(summ['missing_tiles'])}" if summ["missing_tiles"] else ""))
+    res = dict(verdict="seeded", outdir=a.outdir, observer=a.observer, par=par, **summ)
+    _dump(res, a.out, a)
+    return res
+
+
 def cmd_export(a, cfg):
     c = cfg["ades"]
     submitter = a.submitter or c["submitter"]
@@ -1107,6 +1132,10 @@ def dry_libration(a, cfg):
     return _plan([], f"N-body integration of {n} particles for {a.kyr:g} kyr, no network", (0.5 * s, 3 * s))
 
 
+def dry_seeds(a, cfg):
+    return _plan([], "local tile files and exposure table only: load, reduce, seed every tile and box; no network", (5, 3600))
+
+
 def dry_itf(a, cfg):
     return _plan([], "parse the ITF once (minutes), then the clone cloud against every tracklet; no network", (10, 600))
 
@@ -1187,7 +1216,8 @@ def dry_export(a, cfg):
 
 
 DRY = {"fetch": dry_fetch, "link": dry_link, "vet": dry_vet, "run": dry_run, "fit": dry_fit, "precover": dry_precover,
-       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "extract": dry_extract, "identify": dry_identify, "lov": dry_lov, "known-check": dry_known_check, "unused": dry_unused, "itf": dry_itf, "export-ades": dry_export}
+       "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "extract": dry_extract, "identify": dry_identify, "lov": dry_lov, "known-check": dry_known_check, "unused": dry_unused, "itf": dry_itf, "export-ades": dry_export,
+       "seeds": dry_seeds}
 
 
 # ---- inputs key: an output whose stored key matches is up to date and is not recomputed ----
@@ -1231,6 +1261,8 @@ def _out(a):
         return a.output or f"{_obs(a.obs, a.trk)[0]}_lov.json"
     if c == "extract":
         return a.output or Path(a.image).name.split(".")[0] + "_cat.json"
+    if c == "seeds":
+        return str(Path(a.outdir) / "seeds.json")
     if c == "classify":
         return a.output or f"{_obs(a.obs, a.trk)[0]}_classes.json"
     if c == "libration":
@@ -1457,6 +1489,22 @@ def build_parser():
                    "one NOIRLab CCD download, ~32 MB, per point)")
     p.add_argument("-o", "--output", help="output JSON (default <trk>_lov.json)")
     p.set_defaults(fn=cmd_lov)
+
+    p = add("seeds", help="multi-year seeds: the dense anchor linker with DES-style windows on 1-deg tiles and 2-deg boxes "
+            "of a region, from local NSC DR2 orphan tile files (docs/guide-multiyear.md)")
+    p.add_argument("--rows", required=True, help="folder of orphan tile files <tile>.csv.gz (catalog.orphans columns; tile "
+                   "026+00 = RA 26-27, Dec 0-1, cut with a 0.15 deg margin, RA margin 0.15 / cos(dec + 0.5))")
+    p.add_argument("--exposures", required=True, help="NSC DR2 exposure table, CSV(.gz): exposure, mjd, filter, exptime, ra, dec, depth95")
+    p.add_argument("--region", nargs=4, type=float, required=True, metavar=("RA0", "RA1", "DEC0", "DEC1"), help="whole degrees")
+    p.add_argument("--boxes", type=int, default=2, metavar="N", help="also seed N x N degree boxes, both lattice offsets (default 2; 0 = tiles only)")
+    p.add_argument("--origin", nargs=2, type=int, metavar=("RA", "DEC"), help="a corner of the box lattice (default: the region's; "
+                   "the 2026 pilot used 0 -7)")
+    p.add_argument("--observer", choices=("ctio", "site"), default="ctio", help="ctio: the survey's observer (default; reproduces its "
+                   "seeds); site: orbit.observer with --site (MPC parallax constants)")
+    p.add_argument("--par", nargs="*", metavar="K=V", help="override seed windows (multiyear.WINDOWS / dense.PAR), e.g. dtmax=120 k=64")
+    p.add_argument("--catalogue", action="store_true", help="also write the growth catalogue (loader rows + other orphan rows) as catalogue.npz")
+    p.add_argument("-o", "--outdir", default="seeds", help="output folder (default ./seeds)")
+    p.set_defaults(fn=cmd_seeds)
 
     p = add("extract", help="single-epoch source catalogue of a DECam Community Pipeline exposure (image + data-quality mask)")
     p.add_argument("image", help="CP image (*_ooi_*.fits.fz), all CCDs or some")
