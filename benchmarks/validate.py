@@ -7,6 +7,8 @@ orbits, astrometry, precovery and dynamics are, and whether its uncertainties ar
     python benchmarks/validate.py --select    # re-pick tiles and objects from JPL SBDB + the NSC DR2 exposure list
     python benchmarks/validate.py --forced    # forced measurements on DECam CCDs vs JPL (network, CCDs not kept)
     python benchmarks/validate.py --extend    # extend from a short arc with archival images (network; keeps the cutouts)
+    python benchmarks/validate.py --multiyear FIXTURE --kernel de440s.bsp   # multi-year linker (A2) on the public fixture:
+                                              # recall of its DES objects, shift controls, identity with the survey's code
 
 Inputs are public: NSC DR2 single-night objects and exposures (Astro Data Lab), and for designated objects
 only, JPL SBDB elements and JPL Horizons positions and osculating elements (the truth). Tiles and objects
@@ -1122,6 +1124,67 @@ def forced(net_cache, per_object=4, n_objects=4):
     print(f"forced: {len(ok)} measurements, rms {f(rms)}\"")
 
 
+def multiyear_recall(fix, kernel, work=None, threads=4):
+    """The multi-year linker with the frozen rule A2 on the public fixture (two regions of the 2026 pilot strip, block 3):
+    seeds (real and the shift controls 1-3), growth, then
+    - recall: the DES objects among the frozen run's candidates (survey/candidates_z1.json) with >= 7 nights in the fixture's
+      catalogue, each credited to a candidate holding more than half of its rows from the object's rows (PREREG rule), against
+      the survey's own code on the same input (survey/growth_fixture.json);
+    - controls: candidates of shift1-3 (the survey's: 0 / 0 / 0);
+    - identity: every candidate equal to the survey's code's: rows, nights, chi2/nu and P_chance exactly, q to 1e-6 (the seeds
+      made here start the fits from gamma, gamma-dot equal to the survey's seed tables to 1e-10, so q moves in the last digits).
+    work: a folder to keep seeds and catalogues (existing seed tables are reused). -> dict; ok = all three hold."""
+    from orbitsift import growth, multiyear
+    fix = Path(fix)
+    work = Path(work or tempfile.mkdtemp(prefix="orbitsift-my-"))
+    regions = [tuple(b["ra"] + b["dec"]) for b in json.loads((fix / "MANIFEST.json").read_text())["region"]["boxes"]]
+    ref = json.loads((fix / "survey" / "growth_fixture.json").read_text())
+    pre = growth.preset("a2")["rule"]
+    par = dict(pre["growth"], **{k: pre["final"][k] for k in growth.FINAL})
+    earth = growth.earth_table(kernel)
+    out, cat = {}, None
+    for mode in ("real", "shift1", "shift2", "shift3"):
+        dirs = []
+        for k, reg in enumerate(regions):
+            d = work / mode / f"r{k}"
+            multiyear.run(fix / "rows", fix / "exposures.csv.gz", reg, d, origin=(0, -7), cat=mode == "real" and not (d / "catalogue.npz").exists(),
+                          control=None if mode == "real" else mode, log=lambda *a: None)
+            dirs.append(d)
+        if cat is None:
+            cat = multiyear.join_catalogues([dict(np.load(work / "real" / f"r{k}" / "catalogue.npz")) for k in range(len(regions))])
+        r = growth.grow(cat, [t for _, t in multiyear.seed_tables(*dirs)], earth, par, None if mode == "real" else mode, threads)
+        out[mode] = {" ".join(map(str, sorted(c["ids"]))): [c["nights"], c["chi2nu"], c["pch"], c["q"]] for c in r["cands"]}
+        print(f"{mode}: {r['nseeds']} seeds, {r['nraw']} sets, {len(r['cands'])} candidates", flush=True)
+    Z = json.loads((fix / "survey" / "candidates_z1.json").read_text())["candidates"]
+    keys = set(cat["key"].tolist())
+    objs = []
+    for k, z in enumerate(Z):
+        inside = [d for i, d in zip(z["ids"], z["det"]) if i in keys]
+        if z["status"].startswith("DES object") and len(np.unique(np.floor(np.array([d[2] for d in inside]) - 0.5))) >= 7:
+            objs.append(k)
+
+    def credited(cands):
+        got = set()
+        for c in cands:
+            ids = [int(i) for i in c.split()]
+            for k in objs:
+                if sum(i in set(Z[k]["ids"]) for i in ids) > 0.5 * len(ids):
+                    got.add(k)
+        return got
+    mine, theirs = credited(out["real"]), credited(ref["real"]["cands"])
+    print(f"recall on the fixture: {len(mine)} of {len(objs)} DES objects with >= 7 nights in it; the survey's code: {len(theirs)} "
+          f"({'same list' if mine == theirs else 'DIFFERENT lists'})")
+    for k in objs:
+        name = Z[k]["status"].split("(")[0].replace("DES object", "").strip() or "(held-out half)"
+        print(f"  candidate {k:2d} {name:16s} nights {Z[k]['nights']:2d} in the strip run | recovered: port {'yes' if k in mine else 'no '} survey {'yes' if k in theirs else 'no'}")
+    ctrl = [len(out[m]) for m in ("shift1", "shift2", "shift3")]
+    same = all(out[m].keys() == ref[m]["cands"].keys() and all(out[m][c][:3] == ref[m]["cands"][c][:3]
+               and np.allclose(out[m][c][3], ref[m]["cands"][c][3], rtol=1e-6, atol=1e-12) for c in out[m]) for m in out)
+    print(f"controls shift1-3: {ctrl[0]} / {ctrl[1]} / {ctrl[2]} candidates; every candidate equal to the survey's code's: {same}")
+    return dict(objects=objs, recovered=sorted(mine), survey=sorted(theirs), controls=ctrl, identical=same,
+                ok=mine == theirs and ctrl == [0, 0, 0] and same)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--quick", action="store_true", help="minimal subset; check the thresholds, write nothing")
@@ -1130,6 +1193,10 @@ def main():
     ap.add_argument("--select", action="store_true", help="re-pick tiles and objects (network; rewrites manifest.json)")
     ap.add_argument("--forced", action="store_true", help="forced measurements on DECam CCDs vs JPL (network)")
     ap.add_argument("--extend", action="store_true", help="extend from a short arc with archival images; rewrites its fixtures (network)")
+    ap.add_argument("--multiyear", metavar="FIXTURE", help="the multi-year linker on the public fixture folder (offline; needs the "
+                    "native kernels and --kernel)")
+    ap.add_argument("--kernel", help="JPL DE440s kernel (de440s.bsp) for --multiyear")
+    ap.add_argument("--work", help="--multiyear: keep seeds and catalogues in this folder (reused on the next run)")
     ap.add_argument("--net-cache", default=None, help="cache for downloads that are not fixtures (default: $ORBITSIFT_CACHE, else a temp dir)")
     a = ap.parse_args()
     nc = a.net_cache or USER_CACHE or str(Path(tempfile.gettempdir()) / "orbitsift-validation-net")
@@ -1147,6 +1214,10 @@ def main():
         extend_refresh()
         return
     offline()
+    if a.multiyear:
+        if not a.kernel:
+            sys.exit("--multiyear needs --kernel (a JPL DE440s .bsp file)")
+        sys.exit(0 if multiyear_recall(a.multiyear, a.kernel, a.work)["ok"] else 1)
     import fixtures_bundle
     if not fixtures_bundle.complete():
         sys.exit("validation fixtures not present: see benchmarks/fixtures_bundle.py (the bundle is available on request, "
