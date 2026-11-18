@@ -5,6 +5,8 @@ edition = "2021"
 license = "MIT"
 description = "Optional compiled kernels for OrbitSift (same results as its numpy code)"
 
+[workspace]   # a crate of its own, also when cloned inside another Cargo workspace
+
 [lib]
 name = "orbitsift_native"
 crate-type = ["cdylib"]
