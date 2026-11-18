@@ -917,6 +917,71 @@ def cmd_grow(a, cfg):
     return res
 
 
+def cmd_recover(a, cfg):
+    from . import growth, known, multiyear, recover
+    if a.self_test:
+        if not a.kernel or not Path(a.kernel).exists():
+            raise BadInput("--self-test needs --kernel (a DE440s .bsp)")
+        rs = recover.selftest(growth.earth_table(a.kernel, *recover.EARTH_SPAN), a.threads)
+        for r in rs:
+            print(f"{r['mode']}: {r['rows']} rows, {r['sets']} sets, largest set {r['largest_ours']} catalogue rows "
+                  f"({r['largest_true']} true), most nights {r['max_nights']}, fit4 {r['fit4']}: {'OK' if r['ok'] else 'FAILED'}")
+        res = dict(verdict="self_test_ok" if all(r["ok"] for r in rs) else "not_ok", runs=rs)
+        _dump(res, a.output or "recover_selftest.json", a)
+        return res
+    if not a.designation and not a.astrometry:
+        raise BadInput("give a designation (its published rows come from MPC get-obs) or --astrometry FILE")
+    rows = json.load(open(a.astrometry)) if a.astrometry else known.get_obs(a.designation)
+    o = recover.published(rows)
+    key = a.designation or Path(a.astrometry).stem
+    if len(o["mjd"]) < 4 or len(set(np.floor(o["mjd"] - 0.5))) < 2:
+        raise NoResult("not_searchable", f"{key}: {len(o['mjd'])} usable published rows; a seed needs >= 4 rows on >= 2 nights")
+    if a.plan:
+        t = recover.corridor_tiles(o, a.plan[0], a.plan[1], a.margin)
+        print(f"{len(t)} tiles within {a.margin} deg of the nominal track, MJD {a.plan[0]:.0f}-{a.plan[1]:.0f}: "
+              + " ".join(multiyear.tile_name(x) for x in t))
+        res = dict(verdict="planned", key=key, tiles=[multiyear.tile_name(x) for x in t], margin=a.margin, mjd=a.plan)
+        _dump(res, a.output or f"recover_plan_{key.replace(' ', '_')}.json", a)
+        return res
+    for f in [*(a.catalogue or ()), a.kernel]:
+        if not f or not Path(f).exists():
+            raise BadInput(f"{f}: no such file or directory (--catalogue and --kernel are needed)")
+    try:
+        growth.control_seed(a.control)
+        pre = recover.preset()
+    except ValueError as e:
+        raise BadInput(str(e)) from None
+    par = dict(pre["rule"]["growth"])
+    for kv in a.par or ():
+        k, _, v = kv.partition("=")
+        if k not in growth.PAR:
+            raise BadInput(f"--par {kv}: unknown growth parameter (see growth.PAR)")
+        par[k] = float(v)
+    r, dl = recover.distances(o)
+    s = recover.seed(o, r, dl, key=key, H=a.H)
+    cat = multiyear.join_catalogues([dict(np.load(f)) for f in a.catalogue])
+    t0 = time.time()
+    res = recover.search(cat, [s], growth.earth_table(a.kernel, *recover.EARTH_SPAN), par, a.control, a.threads)
+    dec = recover.decide(res, pre["rule"]["decision"])
+    best = dec[0] if dec else None
+    verdict = {"proposal": "recovered", "hint": "hint", "ambiguous": "ambiguous"}.get(best and best["kind"], "not_recovered")
+    print(f"{key}: seed {s['nrows']} rows on {s['nights']} nights over {s['arc']:.1f} d; {len(cat['key'])} catalogue rows; "
+          f"{len(res['sets'])} sets ({time.time() - t0:.1f} s): " + (f"{verdict}, {best['n']} catalogue nights, dchi {best['dchi']:.3f}, "
+          f"P* {best['pstar']:.2e} ({best['T']} trials), r {best['r_au']:.2f} au" if best else verdict))
+    out = dict(verdict=verdict, key=key, control=a.control or "real", preset=dict(name=pre["name"], rule_sha256=pre["rule_sha256"]),
+               seed={k: s[k] for k in ("nrows", "nights", "arc", "t0", "t1", "V", "g0", "stn")}, decision=dec, sets=len(res["sets"]),
+               stat=res["stat"], rows=res["rows"], catalogue=a.catalogue)
+    if best and not a.control:
+        out["orbit"] = recover.orbit_change(o, best["det"])
+        b, f = out["orbit"]["before"], out["orbit"]["after"]
+        if b and f:
+            print(f"internal orbit: sigma(a) {b['sigma_a']:.4g} -> {f['sigma_a']:.4g} au, arc {b['arc_days']} -> {f['arc_days']} d, rms {f['rms']}\"")
+    if (res["stat"].get("capskip") or res["stat"].get("capc")) and not best:
+        print("note: some nights were skipped for the size of the corridor (stat capskip / capc)")
+    _dump(out, a.output or f"recover_{key.replace(' ', '_')}_{a.control or 'real'}.json", a)
+    return out
+
+
 def cmd_export(a, cfg):
     c = cfg["ades"]
     submitter = a.submitter or c["submitter"]
@@ -1569,6 +1634,23 @@ def build_parser():
     p.add_argument("--threads", type=int, default=4, help="threads of the kernel (default 4; results do not depend on it)")
     p.add_argument("-o", "--output", help="output JSON (default cand_<real|shiftN>.json)")
     p.set_defaults(fn=cmd_grow)
+
+    p = add("recover", help="seeded recovery: the published astrometry of one designated object grown over the multi-year "
+            "catalogue with the frozen rule of the survey (docs/guide-recover.md); needs the native kernels")
+    p.add_argument("designation", nargs="?", help="designation (its published rows come from MPC get-obs: only the designation is sent)")
+    p.add_argument("--astrometry", metavar="JSON", help="published rows as a local file (get-obs ADES_DF JSON) instead of get-obs")
+    p.add_argument("--catalogue", nargs="+", metavar="NPZ", help="catalogue.npz of 'seeds --catalogue' covering the corridor")
+    p.add_argument("--kernel", help="JPL DE440s kernel (de440s.bsp): the Earth's position")
+    p.add_argument("--control", metavar="shiftN", help="a shift control: the catalogue rows are moved (20-60\" per night), the seed is not")
+    p.add_argument("--H", type=float, help="absolute magnitude, used only if no published row has a magnitude")
+    p.add_argument("--par", nargs="*", metavar="K=V", help="override growth parameters of the frozen rule (results are then not the rule's)")
+    p.add_argument("--plan", nargs=2, type=float, metavar=("MJD0", "MJD1"), help="only list the tiles within --margin of the nominal "
+                   "track between two dates (what the catalogue must cover)")
+    p.add_argument("--margin", type=float, default=0.5, help="deg around the nominal track for --plan (default 0.5)")
+    p.add_argument("--self-test", action="store_true", help="the survey's self-check (synthetic object, real + shift control); needs --kernel")
+    p.add_argument("--threads", type=int, default=4, help="threads of the kernel (default 4; results do not depend on it)")
+    p.add_argument("-o", "--output", help="output JSON (default recover_<designation>_<real|shiftN>.json)")
+    p.set_defaults(fn=cmd_recover)
 
     p = add("extract", help="single-epoch source catalogue of a DECam Community Pipeline exposure (image + data-quality mask)")
     p.add_argument("image", help="CP image (*_ooi_*.fits.fz), all CCDs or some")
