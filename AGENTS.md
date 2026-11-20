@@ -104,7 +104,9 @@ Other searches: `run --tile RA DEC --blocks 3` (cross-tile, objects near 30 AU t
 DEC --near` (8-35 AU, any direction; data 2.5 deg around the tile), `--mode far` (80-1500 AU) or `--mode mid`
 (15-30 AU), `--mode dense` (25-80 AU, crowded tiles: the survey's anchor linker with exposure cap and clump mask; links
 stay in one season; build `./native` first, the Python fallback is hundreds of times slower there). Images the NSC DR2 does not cover: `extract IMAGE MASK` builds a single-epoch catalogue
-([guide](docs/guide-catalogue.md)). Guides for humans, with real outputs: [docs/guide-*.md](docs/).
+([guide](docs/guide-catalogue.md)). Rubin Observatory: `rubin --tile RA DEC --start D --end D` makes the standard tables from public
+alerts, `--site X05 link --tile RA DEC --rows rubin` links them, `export-ades LINKS --links K` writes their rows; `vet` does not
+run on them, so a link there has had no veto and no control: say so ([docs/RUBIN.md](docs/RUBIN.md)). Guides for humans, with real outputs: [docs/guide-*.md](docs/).
 
 `precover` does not change your PSV. To use precovered detections, add their points (from the
 candidate's `points` in `<trk>_precovery.json`: mjd, ra, dec, mag, band; astCat Gaia2) to the PSV and
@@ -125,6 +127,7 @@ behind them.
 | CADC SSOIS, CADC data, ESO archive, MAST PS1 | `extend` | 20-120 s per SSOIS search (one per clone, 24 per iteration); cutouts of 0.2-2 MB, VST raw frames ~250 MB (deleted once cut) |
 | MPC bulk orbit files, MPC get-obs | `known-check` | Distant.txt 2 MB once a day (MPCORB.DAT.gz ~80 MB with `--mpcorb`); one get-obs query per linkable pair (usually 0-2), by designation |
 | MPC validator | `export-ades --validate` | only when the user asks |
+| Fink broker (Rubin alerts) | `rubin` | 2 requests per tile and date range (~1 MB, seconds), cached; a shared service with no stated limits ("Do not abuse!"): tiles one after the other, and ask the user before a region of hundreds |
 
 - OrbitSift spaces requests to each host (1 s) and runs at most 2 at a time per host, 1 for JPL
   sb_ident (`[net]` settings). **Do not raise these, and do not run several OrbitSift processes in

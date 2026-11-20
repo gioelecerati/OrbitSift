@@ -9,6 +9,16 @@
 
 ### Added
 
+- Rubin Observatory input, first part (docs/RUBIN.md: the plan for alerts, Science Platform tables, Butler images and
+  scaling, with sources). `orbitsift rubin` and `orbitsift.rubin`: the public alerts of a tile from the Fink broker
+  (tile-centred requests through `net.fetch`, on the strict-mode allowlist) as the standard single-night rows and an
+  exposure table rebuilt from the detections, one row per (visit, detector); the same from saved Rubin Science Platform
+  tables (`--adql` writes the queries, `--diasource` / `--detectors` read the answers: checked against the published
+  DP1 and DP2 schemas, not tested on real RSP data). `link --rows PATH [--exposures FILE]` links a local table of
+  standard rows (dense mode: rows matched to their exposure by name, footprint radius from the table); `export-ades`
+  writes the rows of such links without any query. Site X05 is built in. Worked example on public alerts: the tile's
+  only link is 2025 MQ350 (4 single detections, 26 Jun - 14 Jul 2026), named by `known-check` (joint fit 31/31 rows,
+  0.19"). `benchmarks/rubin_scaling.py`: linker cost against detection density on a synthetic Rubin-like tile.
 - Identifier-only NOIRLab image path (`noirlab.by_name`, `files_by_name`) for `extend --exposures T` and `unused`: the
   exposure's instcal files are found by its name, its HDU headers by md5, and the CCD holding the positions is chosen
   locally from the header WCS; no position search is sent (strict-mode allowlist holds). A 2013-14 NSC name that is not an

@@ -168,6 +168,25 @@ matter of running tiles in parallel on several machines ([docs/guide-machines.md
 - [Building a single-epoch catalogue from images](docs/guide-catalogue.md)
 - [Seeded recovery of a known object](docs/guide-recover.md)
 - [Running on several machines](docs/guide-machines.md)
+- [Rubin Observatory data: alerts, Science Platform tables, images (plan and first part)](docs/RUBIN.md)
+
+## Rubin Observatory data
+
+Rubin links moving objects itself, from pairs of detections per night within two weeks and for distances out to 10 au
+(as documented). OrbitSift is for what that leaves: objects beyond 50-100 au, single detections per night, links across
+seasons and years, and arc extension in other archives. `orbitsift rubin` turns the public alerts of a tile (Fink
+broker, no account) into the tables the linkers read, and `link --rows` links them:
+
+```bash
+orbitsift rubin --tile 329.5 -12.5 --start 2026-06-20 --end 2026-07-20 -o rubin
+orbitsift --site X05 link --tile 329.5 -12.5 --rows rubin -o links.json          # 1 link, 4 nights
+orbitsift export-ades links.json --links 0 -o link0.psv --submitter "J. Smith" --observers "Rubin Observatory"
+orbitsift known-check link0.psv                                                  # verdict known:2025 MQ350
+```
+
+The adapter for Rubin Science Platform tables is written against the published schema and not tested on real data;
+images through the Butler are a plan. The core vetoes do not run on these rows yet. All of it, with sources and
+measured numbers: [docs/RUBIN.md](docs/RUBIN.md).
 
 ## Extending a short arc
 

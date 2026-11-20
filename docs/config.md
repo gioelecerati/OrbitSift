@@ -101,6 +101,8 @@ IDs, CCD centres); **D** = nothing about the target.
 | `lov`, `lov --verify` | Data Lab per tile box; NOIRLab CCDs by ID (tile-centred HDU search); Gaia per cell | C | - |
 | `known-check` | MPC Distant / MPCORB (bulk); MPC get-obs by designation of the known objects near the orbit | D | - |
 | `itf`, `extract`, `seeds`, `grow` | nothing (local files only; `grow` reads a local DE440s kernel) | D | - |
+| `rubin` (broker) | Fink: a cone of 0.95 deg at the centre of the tile's 1 deg cell with the dates; then the public diaObject ids of that cell's single-night objects with several sources | C | - |
+| `rubin --adql`, `rubin --diasource`, `link --rows`, `export-ades` from its links | nothing (the Rubin Science Platform queries are run by the user) | D | - |
 | `recover` | MPC get-obs: the designation only (none with `--astrometry`); MPC ObsCodes once | D | - |
 | `export-ades` from a vet file | Data Lab: `nsc_dr2.meas` by the links' NSC object ids, exposure times by name | A (by ID) | `--allow-ids` |
 | `export-ades` from a forced file | nothing | D | - |
@@ -116,6 +118,7 @@ IDs, CCD centres); **D** = nothing about the target.
 <cache>/gaia/<ra>_<dec>_<r>.csv          Gaia DR3 stars per CCD
 <cache>/ccd/<file>_<hdu>.fits            downloaded CCDs (or --download-dir)
 <cache>/ObsCodes.html                    MPC observatory codes
+<cache>/rubin/<broker>_<tile>_<dates>.csv.gz   broker answers per tile (+ _sources<n>: all sources of its multi-detection objects)
 ```
 
 A tile's catalogue files are typically 1-10 MB; a DECam CCD is ~30 MB. Delete the directory at any time.
