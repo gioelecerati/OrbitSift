@@ -61,6 +61,9 @@ STRICT_ALLOW = [
     re.escape("https://data.minorplanetcenter.net/api/get-obs ") + r'\{"desigs": \["[\w ]+"\]',  # by designation
     re.escape("https://ssd-api.jpl.nasa.gov/sbdb_query.api?") + r"fields=[\w,%]+&sb-class=[\w,%]+$",
     re.escape("https://naif.jpl.nasa.gov/pub/naif/generic_kernels/"),
+    r'https://api\.lsst\.fink-portal\.org/api/v1/conesearch \{"ra": \d+\.5, "dec": -?\d+\.5, "radius": 3420, "startdate": "[\d-]+", '
+    r'"stopdate": "[\d-]+", "columns": "[\w:,]+", "output-format": "csv"\}$',                       # rubin: one tile cell
+    r'https://api\.lsst\.fink-portal\.org/api/v1/sources \{"diaObjectId": "[\d,]+", "columns": "[\w:,]+", "output-format": "csv"\}$',
 ]
 
 

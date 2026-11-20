@@ -41,6 +41,7 @@ SITES = {"W84": (289.19358, 0.865572, -0.499793),   # Cerro Tololo, DECam
          "309": (289.59569, 0.909943, -0.414336),   # Cerro Paranal (VST OmegaCAM)
          "F51": (203.74409, 0.936241, 0.351543),    # Pan-STARRS 1, Haleakala
          "I41": (243.14022, 0.836322, 0.546875),    # Palomar (ZTF)
+         "X05": (289.25058, 0.864981, -0.500958),   # Cerro Pachon (Rubin Observatory, Simonyi Survey Telescope)
          "500": (0.0, 0.0, 0.0)}                    # geocentre
 _obs_cache = {}
 
