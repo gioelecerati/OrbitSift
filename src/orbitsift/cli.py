@@ -243,8 +243,25 @@ def cmd_fetch(a, cfg):
                 cache_dir=str(config.cache_dir()))
 
 
+def _rows_file(a):
+    """--rows: a rows file, or a folder of tile files <tile id>.csv.gz (then --tile says which)."""
+    p = Path(a.rows)
+    if p.is_dir():
+        if not a.tile:
+            raise BadInput("--rows DIR holds one file per tile: give --tile RA DEC")
+        p = p / f"{tiles.tile(*a.tile)['id']}.csv.gz"
+    if not p.exists():
+        raise BadInput(f"{p}: no such rows file")
+    return p
+
+
 def _detections(a, box):
-    """(n single-night rows, detections) from NSC DR2, or from a source plugin (--source)."""
+    """(n single-night rows, detections) from NSC DR2, from a local table of standard rows (--rows: cleaned by whoever
+    made it, so no shape cut here), or from a source plugin (--source)."""
+    if getattr(a, "rows", None):
+        from .multiyear import read_rows
+        rows = [r for r in read_rows(_rows_file(a)) if (float(r["ra"]) - box[0]) % 360 <= box[1] - box[0] and box[2] <= float(r["dec"]) <= box[3]]
+        return len(rows), catalog.detections(rows, fwhm_range=(0.0, 99.0))
     if not getattr(a, "source", None):
         rows = catalog.orphans(box)
         return len(rows), catalog.detections(rows)
@@ -268,6 +285,11 @@ def cmd_link(a, cfg, out=None):
             p[k] = v
     blocks = getattr(a, "blocks", 1) or 1
     left, dense = [], False                    # tiles of the block left out as too dense; the centre was one
+    local = getattr(a, "rows", None)
+    if local and (blocks > 1 or getattr(a, "near", False) or getattr(a, "source", None)):
+        raise BadInput("--rows links one local table: no --blocks, --near or --source")
+    if local and mode == "dense" and not a.exposures:
+        raise BadInput("--mode dense with --rows needs --exposures (the table of the rows' exposures)")
     if getattr(a, "near", False):
         if blocks > 1 or getattr(a, "source", None):
             raise BadInput("--near takes neither --blocks nor --source")
@@ -295,8 +317,15 @@ def cmd_link(a, cfg, out=None):
         if not hasattr(_native.lib, "dense_link") and len(d["ra"]) > 20000:
             print(f"{tag}: orbitsift-native is not installed: the Python linker takes ~1000 times longer than the compiled "
                   "one on a tile this size (pip install ./native)")
-        links, dinfo = anchor.link_tile(d, catalog.exposures(box), (box[0] + box[1]) / 2, (box[2] + box[3]) / 2, cfg["site"],
-                                       p["dist_min"], p["dist_max"], dtmax=p["dtmax"], nmin=p["nmin"], dmag=p["dmag"])
+        ex, foot = None if local else catalog.exposures(box), {}
+        if local:
+            from .multiyear import read_exposures
+            ex = read_exposures(a.exposures)
+            if "radius" in ex:                   # a table of single detectors: its footprint instead of DECam's
+                r = 3600 * float(np.nanmedian(ex["radius"]))
+                foot = dict(rmiss=r, rcov=r + 400.0)
+        links, dinfo = anchor.link_tile(d, ex, (box[0] + box[1]) / 2, (box[2] + box[3]) / 2, cfg["site"],
+                                       p["dist_min"], p["dist_max"], dtmax=p["dtmax"], nmin=p["nmin"], dmag=p["dmag"], **foot)
         if dinfo["too_dense"]:
             print(f"{tag}: too dense ({dinfo['rows_linked']} rows after the exposure cap and the clump mask, max "
                   f"{anchor.MAX_ROWS}): not searched")
@@ -325,6 +354,9 @@ def cmd_link(a, cfg, out=None):
             doc["not_searched"] = "too_dense"
     if getattr(a, "source", None):
         doc["source"] = a.source
+    if local:
+        doc["source"] = "rows"
+        doc["tables"] = dict(rows=str(_rows_file(a)), exposures=a.exposures)
     print(f"{tag}: {len(d['ra'])} detections, {doc['nights']} nights -> {len(links)} links "
           f"(>= 5 nights: {sum(l['nights'] >= 5 for l in links)}) in {doc['seconds']} s")
     doc["summary"] = _link_summary(doc, tag)
@@ -397,7 +429,7 @@ def cmd_vet(a, cfg, doc=None, out=None):
             raise BadInput(f"{a.links}: not a 'link' output file")
     if doc.get("source"):
         raise BadInput(f"links from source '{doc['source']}': the core vetoes use NSC DR2 data; vet them with that "
-                       "source's own vetter plugin")
+                       "source's own vetter plugin (links of local tables, 'rows': docs/RUBIN.md)")
     vet.vet(doc, cfg["site"], static=not a.no_static, kepler=not a.no_kepler, ident=a.ident, vetters=plugins.get("vetters"),
             **cfg["vet"])
     _vet_table(doc)
@@ -854,6 +886,46 @@ def cmd_extract(a, cfg):
     return summary
 
 
+def _mjd(date):
+    return float((np.datetime64(date) - np.datetime64("1858-11-17")) / np.timedelta64(1, "D"))
+
+
+def _csv_rows(path):
+    import csv
+    import gzip
+    if not Path(path).exists():
+        raise BadInput(f"{path}: no such file")
+    with (gzip.open if str(path).endswith(".gz") else open)(path, "rt", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def cmd_rubin(a, cfg):
+    from . import rubin
+    t = tiles.tile(*a.tile)
+    if (a.adql or not a.diasource) and not (a.start and a.end):
+        raise BadInput("--start and --end (UTC dates, YYYY-MM-DD) say which nights are wanted")
+    if a.adql:
+        q = rubin.adql(t["box"], _mjd(a.start), _mjd(a.end), a.release)
+        for k, v in q.items():
+            print(f"-- {k}, {a.release}: run it on the RSP TAP service yourself and save the answer as CSV\n{v}\n")
+        return dict(verdict="adql", tile=t["id"], release=a.release, queries=q, sent=False)
+    if a.diasource:
+        T, src = rubin.tile_rows(rubin.table(_csv_rows(a.diasource)), t), "rsp"
+        ex = rubin.ccdvisits(_csv_rows(a.detectors)) if a.detectors else rubin.exposures(T)
+    else:
+        T, src = rubin.alerts(t, a.start, a.end, a.broker), a.broker
+        ex = rubin.exposures(T)
+    rows = rubin.orphans(T, known=a.known, min_reliability=a.min_reliability)
+    f_rows, f_ex = rubin.write(a.outdir, t["id"], rows, ex)
+    nights = {int(np.floor(float(r["mjd"]) - 0.5)) for r in rows}
+    print(f"{t['id']} ({src}): {len(T['ra'])} DiaSources in the tile box, {len(rows)} single-night detections on {len(nights)} nights, "
+          f"{len(ex['name'])} detector exposures -> {f_rows}, {f_ex} (site {rubin.SITE})")
+    s = dict(verdict="written" if rows else "no_rows", tile=t["id"], source=src, sources=len(T["ra"]), detections=len(rows),
+             nights=len(nights), exposures=len(ex["name"]), rows=str(f_rows), exposure_table=str(f_ex), site=rubin.SITE)
+    _dump(dict(summary=s), a.out, a)
+    return s
+
+
 def cmd_seeds(a, cfg):
     from . import multiyear
     for f in (a.rows, a.exposures):
@@ -996,6 +1068,24 @@ def cmd_export(a, cfg):
             raise NoResult("no_links_to_export", "no surviving links to export (choose some with --links)")
         cat = ades.AST_CAT["nsc"]
         by_stn = {}
+        if doc.get("tables"):                    # link --rows: the rows are the measurements, nothing is fetched
+            from .multiyear import read_rows
+            byid = {r["id"]: r for r in read_rows(doc["tables"]["rows"])}
+            cat, stn, rows = a.astcat or "Gaia3", doc["site"], []
+            for n, k in enumerate(sel, a.first):
+                trk = f"{c['trksub_prefix']}{n:04d}"
+                for r in (byid[i] for i in doc["links"][k]["ids"]):
+                    band, col = next((b, v) for b, v in catalog.MAG_COLUMNS.items() if r.get(v))
+                    num = lambda key, default: float(r[key]) if r.get(key) else default
+                    rows.append(ades.row(trk, num("mid", float(r["mjd"])), float(r["ra"]), float(r["dec"]), max(num("raerr", 0.1), 0.05),
+                                         max(num("decerr", 0.1), 0.05), float(r[col]), num("magerr", 0.1), (r.get("band") or band).lower(), stn, cat))
+                print(f"{trk} = link {k}")
+                tracks[trk] = dict(link=k)
+            comment = c["comment"] or [f"Positions and magnitudes from the detection table {Path(doc['tables']['rows']).name} "
+                                       "(docs/RUBIN.md); obsTime = mid-exposure UTC."]
+            blocks.append((ades.header(submitter, observers, measurers, stn, comment=comment,
+                                       **dict(tel, aperture={"X05": 8.4}.get(stn, tel["aperture"]))), rows))
+            sel = []
         for n, k in enumerate(sel, a.first):
             l = doc["links"][k]
             trk = f"{c['trksub_prefix']}{n:04d}"
@@ -1299,6 +1389,19 @@ def dry_known_check(a, cfg):
                  "the object is sent", (2, 30), trk=trk)
 
 
+def dry_rubin(a, cfg):
+    from . import rubin
+    t = tiles.tile(*a.tile)
+    if a.adql or a.diasource:
+        return _plan([], "the ADQL text, nothing is sent" if a.adql else "the saved RSP tables are converted, no network")
+    hit = (config.cache_dir() / "rubin" / f"{a.broker}_{t['id']}_{a.start}_{a.end}.csv.gz").exists()
+    return _plan([dict(service=a.broker, what=f"alerts within {rubin.CONE} deg of the centre of tile {t['id']}, first seen {a.start} "
+                       f"to {a.end}", cached=hit, mb=0.3, s=(5, 120)),
+                  dict(service=a.broker, what="every source of the tile's single-night objects that have several (their public "
+                       "ids, 100 per request; usually 1 request)", cached=hit, mb=0.01, s=(2, 60))],
+                 "the standard rows and the exposure table: seconds", (1, 5))
+
+
 def dry_extract(a, cfg):
     return _plan([], "source extraction: ~1 s per CCD, no network", (1, 120))
 
@@ -1312,7 +1415,7 @@ def dry_classify(a, cfg):
 def dry_export(a, cfg):
     doc = json.load(open(a.input))
     items = []
-    if "links" in doc:
+    if "links" in doc and not doc.get("tables"):
         sel = [int(x) for x in a.links.split(",")] if a.links else [k for k, l in enumerate(doc["links"]) if l.get("vet", {}).get("survives")]
         n = sum(math.ceil(len(doc["links"][k]["ids"]) / 200) for k in sel)
         items.append(dict(service="datalab_tap", what=f"measurements and exposure times of {len(sel)} links" +
@@ -1325,7 +1428,7 @@ def dry_export(a, cfg):
 
 DRY = {"fetch": dry_fetch, "link": dry_link, "vet": dry_vet, "run": dry_run, "fit": dry_fit, "precover": dry_precover,
        "forced": dry_forced, "extend": dry_extend, "libration": dry_libration, "classify": dry_classify, "extract": dry_extract, "identify": dry_identify, "lov": dry_lov, "known-check": dry_known_check, "unused": dry_unused, "itf": dry_itf, "export-ades": dry_export,
-       "seeds": dry_seeds}
+       "seeds": dry_seeds, "rubin": dry_rubin}
 
 
 # ---- inputs key: an output whose stored key matches is up to date and is not recomputed ----
@@ -1335,7 +1438,10 @@ _NOKEY = {"json", "force", "dry_run", "config", "cache_dir", "output", "outdir",
 
 def _key(a, cfg):
     args = {k: v for k, v in vars(a).items() if k not in _NOKEY and not (k.endswith("backend") and v == "internal")}
-    files = {k: hashlib.sha256(Path(getattr(a, k)).read_bytes()).hexdigest() for k in ("obs", "links") if getattr(a, k, None)}
+    files = {k: hashlib.sha256(Path(getattr(a, k)).read_bytes()).hexdigest() for k in ("obs", "links", "diasource", "detectors")
+             if getattr(a, k, None)}
+    if a.cmd == "link" and getattr(a, "rows", None):
+        files.update({k: hashlib.sha256(Path(f).read_bytes()).hexdigest() for k, f in (("rows", _rows_file(a)), ("exposures", a.exposures)) if f})
     if a.cmd == "forced":
         args["end"] = _forced_end(a, cfg)
     if a.cmd == "known-check":                  # the MPC files change every day: a result is up to date for that day
@@ -1371,6 +1477,8 @@ def _out(a):
         return a.output or Path(a.image).name.split(".")[0] + "_cat.json"
     if c == "seeds":
         return str(Path(a.outdir) / "seeds.json")
+    if c == "rubin":
+        return None if a.adql else str(Path(a.outdir) / f"{tiles.tile(*a.tile)['id']}_rubin.json")
     if c == "classify":
         return a.output or f"{_obs(a.obs, a.trk)[0]}_classes.json"
     if c == "libration":
@@ -1458,6 +1566,9 @@ def build_parser():
     region(p)
     link_opts(p)
     p.add_argument("--source", help="detections from a source plugin instead of NSC DR2 (see 'plugins')")
+    p.add_argument("--rows", help="detections from a local table of standard rows instead of NSC DR2: a file, or a folder of "
+                   "<tile>.csv.gz (as 'rubin' writes; give the images' site with --site)")
+    p.add_argument("--exposures", help="the exposure table of --rows (CSV), for --mode dense")
     p.add_argument("-o", "--output", help="output JSON (default <tile>_links.json)")
     p.set_defaults(fn=lambda a, cfg: cmd_link(a, cfg)["summary"])
     p = add("vet", help="apply the vetoes (missing nights, cosmic rays, trails, static, Kepler) to links")
@@ -1652,6 +1763,22 @@ def build_parser():
     p.add_argument("-o", "--output", help="output JSON (default recover_<designation>_<real|shiftN>.json)")
     p.set_defaults(fn=cmd_recover)
 
+    p = add("rubin", help="Rubin Observatory detections as standard tables: public alerts from a broker, or saved RSP tables")
+    p.add_argument("--tile", nargs=2, type=float, required=True, metavar=("RA", "DEC"), help="the 1x1 deg tile containing RA, DEC")
+    p.add_argument("--start", help="first UTC date (YYYY-MM-DD) of the diaObjects' first detection")
+    p.add_argument("--end", help="last UTC date")
+    p.add_argument("--broker", default="fink", help="alert broker (default fink: public REST service, no account)")
+    p.add_argument("--adql", action="store_true", help="only print the two ADQL queries for the Rubin Science Platform (you run "
+                   "them with your own data rights; nothing is sent)")
+    p.add_argument("--release", default="dp2", choices=("dp1", "dp2"), help="RSP release of --adql (default dp2)")
+    p.add_argument("--diasource", metavar="CSV", help="convert a saved RSP DiaSource table instead of asking a broker (schema "
+                   "level: not tested on real RSP data)")
+    p.add_argument("--detectors", metavar="CSV", help="with --diasource: the saved CcdVisit (DP1) / VisitDetector (DP2) table; "
+                   "without it the exposure table is rebuilt from the detections")
+    p.add_argument("--known", action="store_true", help="keep detections Rubin tied to a known object (ssObjectId)")
+    p.add_argument("--min-reliability", type=float, default=0.0, help="drop detections below this real/bogus score (default 0: no cut)")
+    p.add_argument("-o", "--outdir", default="rubin", help="output folder (default ./rubin): <tile>.csv.gz, exposures.csv")
+    p.set_defaults(fn=cmd_rubin)
     p = add("extract", help="single-epoch source catalogue of a DECam Community Pipeline exposure (image + data-quality mask)")
     p.add_argument("image", help="CP image (*_ooi_*.fits.fz), all CCDs or some")
     p.add_argument("mask", help="its data-quality file (*_ood_*.fits.fz, same CCDs)")
@@ -1680,6 +1807,7 @@ def build_parser():
     p.add_argument("--validate", action="store_true", help="check the file with the MPC validator (nothing is submitted)")
     p.add_argument("--email", help="e-mail address the MPC validator requires (default from config)")
     p.add_argument("--obj-type", default="TNO", help="object type for the validator (default TNO)")
+    p.add_argument("--astcat", help="links of a local table (link --rows): the astCat of their positions (default Gaia3)")
     p.add_argument("--allow-ids", action="store_true", help="links: ask NSC DR2 for the measurements of the link's object ids "
                    "(the ids name the detections): DESIGNATED objects only")
     p.set_defaults(fn=cmd_export)

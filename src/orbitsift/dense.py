@@ -153,10 +153,10 @@ def sigma(fwhm, magerr, cap=PAR["sigcap"]):
     return np.where(np.isfinite(s), np.minimum(s, cap), cap)
 
 
-def prep(d, ex, ra0, dec0, site="W84"):
+def prep(d, ex, ra0, dec0, site="W84", rmiss=PAR["rmiss"]):
     """Rows and exposures -> the core's arrays (rows sorted by night, flags).
     d: ra, dec, mjd, V, night, ndet, sig ["], expi (index into ex); ex: mid (MJD), ra, dec, depth (V limit; -99 for an
-    exposure that covers nothing). Rows need a finite V."""
+    exposure that covers nothing). Rows need a finite V. rmiss: exposure footprint radius ["] for the ``U`` flag."""
     from scipy.spatial import cKDTree
     keep = np.isfinite(d["V"]) & np.isfinite(d["ra"])
     src = np.flatnonzero(keep)
@@ -189,7 +189,7 @@ def prep(d, ex, ra0, dec0, site="W84"):
     for e in np.flatnonzero(P["enight"] >= 0):
         s = slice(cut[P["enight"][e]], cut[P["enight"][e] + 1])
         cov[s] |= ((P["exp"][s] != e) & (np.abs(P["et"][e] - P["t"][s]) > PAR["dtint"]) & (P["edep"][e] >= P["V"][s] + 0.3)
-                   & (np.hypot(P["ecx"][e] - P["x"][s], P["ecy"][e] - P["y"][s]) <= PAR["rmiss"] * AS))
+                   & (np.hypot(P["ecx"][e] - P["x"][s], P["ecy"][e] - P["y"][s]) <= rmiss * AS))
     fl[~cov] |= F_U
     P["fl"] = fl
     return P
@@ -735,12 +735,18 @@ def link_tile(d, ex, ra0, dec0, site="W84", dist_min=25.0, dist_max=80.0, expmax
     and the DECam exposures ex (``catalog.exposures``) -> (links in ``link.link_detections`` format plus the evidence
     counters, info). As in the survey's production: rows with flags > 1 or a band magnitude brighter than 20 are dropped,
     rows are given an exposure (``exposure_of``; rows of no DECam exposure are dropped), then ``expcap`` and ``clump``.
+    Rows that name their exposure (d["exp"], names of ex["name"]: tables with several detectors exposed at one time, as
+    ``rubin`` makes) keep it; give such a table its footprint radius as rmiss and rcov [arcsec].
     info: rows at each step, exposures dropped, masked area, ``too_dense`` (more than max_rows left: nothing linked),
     the core's counters."""
     max_rows = MAX_ROWS if max_rows is None else max_rows
     n0 = len(d["ra"])
     start = np.asarray(ex["mjd"], float)
-    expi = exposure_of(d["mjd"], d["ndet"], start, ex["exptime"]) if n0 else np.zeros(0, int)
+    if "exp" in d:
+        pos = {str(n): i for i, n in enumerate(ex["name"])}
+        expi = np.array([pos.get(str(n), -1) for n in d["exp"]], int)
+    else:
+        expi = exposure_of(d["mjd"], d["ndet"], start, ex["exptime"]) if n0 else np.zeros(0, int)
     used = np.zeros(len(start), bool)
     used[expi[expi >= 0]] = True                       # exposures of any row: their coverage counts
     cut = (np.nan_to_num(np.asarray(d["flags"], float)) <= 1) & ~(np.asarray(d["bmag"], float) < 20)
@@ -768,7 +774,7 @@ def link_tile(d, ex, ra0, dec0, site="W84", dist_min=25.0, dist_max=80.0, expmax
                 ndet=d["ndet"][sel], sig=sigma(d["fwhm"][sel], magerr), expi=lut[expi[sel]])
     exs = dict(mid=start[e] + np.asarray(ex["exptime"], float)[e] / 2 / 86400, ra=np.asarray(ex["ra"])[e],
                dec=np.asarray(ex["dec"])[e], depth=dep[e])
-    P = prep(rows, exs, ra0, dec0, site)
+    P = prep(rows, exs, ra0, dec0, site, par.get("rmiss", PAR["rmiss"]))
     raw, stats = link(P, native=native, **dict(par, gmin=1 / dist_max, gmax=1 / dist_min))
     info["stats"] = stats
     out = []

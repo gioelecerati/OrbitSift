@@ -222,14 +222,16 @@ def clean(rows, fwhm_range=(0.7, 3.0), max_flags=4):
     return [r for r in rows if fwhm_range[0] <= f(r, "fwhm") <= fwhm_range[1] and f(r, "flags") < max_flags]
 
 
-def detections(rows, veto=True):
+def detections(rows, veto=True, fwhm_range=(0.7, 3.0)):
     """Orphan rows -> dict of arrays ra, dec, mjd, V (brightest band converted to V), night, id (and ndet, fwhm, flags,
     bmag = the brightest band magnitude, for ``dense``), after
     ``clean`` and (veto=True) dropping objects with a Gaia or Legacy Survey counterpart (static sources).
     veto="lsnd": a Legacy Survey counterpart counts only for objects measured once (ndet = 1): at a multi-exposure
-    single-night object it is often the mover itself in the LS coadd (6 of 19 NSC detections of C/2014 UN271)."""
+    single-night object it is often the mover itself in the LS coadd (6 of 19 NSC detections of C/2014 UN271).
+    fwhm_range: the shape cut of ``clean`` (the default is DECam's; rows of another instrument, cleaned by whoever made
+    them: (0, 99)). Rows with an ``exposure`` column keep it as ``exp`` (several detectors exposed at one time)."""
     static = (lambda r: r["gaia"] or (r["ls"] and float(r["ndet"] or 0) <= 1)) if veto == "lsnd" else (lambda r: r["gaia"] or r["ls"])
-    keep = [r for r in clean(rows) if not veto or not static(r)]
+    keep = [r for r in clean(rows, fwhm_range) if not veto or not static(r)]
     cols = list(MAG_COLUMNS.values())
     m = np.array([[float(r[k]) if r[k] and float(r[k]) < 50 else np.nan for k in cols] for r in keep]).reshape(-1, len(cols))
     off = np.array([VCOL[b] for b in MAG_COLUMNS])
@@ -240,7 +242,8 @@ def detections(rows, veto=True):
     g = lambda k: np.array([float(r[k]) for r in keep])
     opt = lambda k: np.array([float(r[k]) if r.get(k) else np.nan for r in keep])
     return dict(ra=g("ra"), dec=g("dec"), mjd=g("mjd"), V=V, night=night(g("mjd")), id=np.array([r["id"] for r in keep]),
-                ndet=opt("ndet"), fwhm=opt("fwhm"), flags=opt("flags"), bmag=bmag)
+                ndet=opt("ndet"), fwhm=opt("fwhm"), flags=opt("flags"), bmag=bmag,
+                **({"exp": np.array([r["exposure"] for r in keep])} if keep and "exposure" in keep[0] else {}))
 
 
 def measurements(object_ids, allow=False):

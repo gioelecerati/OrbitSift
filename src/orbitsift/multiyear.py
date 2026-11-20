@@ -102,6 +102,8 @@ def read_exposures(path):
     ex = dict(name=np.array([r["exposure"] for r in rows]), mjd=g("mjd"), exptime=g("exptime"), ra=g("ra"), dec=g("dec"),
               depth=g("depth95"), filt=np.array([r["filter"] for r in rows]))
     ex["mid"] = ex["mjd"] + ex["exptime"] / 2 / 86400
+    if rows and "radius" in rows[0]:                     # deg: tables of single detectors (``rubin.write``)
+        ex["radius"] = g("radius")
     return ex
 
 
