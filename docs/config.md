@@ -35,7 +35,6 @@ exposures = []          # exposure tables; empty: <cache>/exposures/*.csv.gz
 registry = []           # ADES PSV files or folders of your registered objects and candidates (duplicate check)
 ccd_cache = ""          # CCD cache <md5>_<hdu+1>.fits (the survey's format); empty: $ORBITSIFT_CCDCACHE, else <cache>/ccdcache; never pruned
 streams = 1             # concurrent requests per host (at most [net] max_concurrent)
-knowns = 0              # matched known objects measured with each target (off by default)
 twins = 4               # shifted twins per target
 bulk_ccds = 500         # more CCD downloads than this from one plan: exit 2 (write to the archive first, then --bulk-ok)
 backend = "internal"    # joint fit: internal two-body or findorb
