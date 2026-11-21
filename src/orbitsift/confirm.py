@@ -363,7 +363,7 @@ def frames(x, ra, dec, tmp, log=print):
     if a is None or x.get("public", "1") not in ("1", "True", "true", ""):
         return [], "not_fetched"
     e = dict(archive=a, id=x["exposure"][:17] if x["inst"] == "DECam" else x["exposure"], mjd=x["mid"] - x["exptime"] / 172800,
-             exptime=x["exptime"], inst=x["inst"], site=x["site"], filt=x["band"], by_id=True)
+             exptime=x["exptime"], inst=x["inst"], site=x["site"], filt=x["band"], by_id=True, **({"pad": x["pad"]} if "pad" in x else {}))
     ra, dec = np.atleast_1d(ra), np.atleast_1d(dec)
     try:
         paths = archives.connectors([a])[a].fetch(e, lambda m, s: (ra, dec), Path(tmp))
@@ -566,13 +566,14 @@ def _fit(rows, rule, backend, weights=None, start=None):
     rr = np.hypot(*o.residuals.T)
     used = rr <= np.maximum(4 * sig, rule["other_res_max"])       # the internal fitter's rejection: > max(4 sigma, 1")
     a, asig = _a_sig(o)
-    return o, rr, used, dict(rms=float(np.sqrt(np.mean(rr[used] ** 2))) if used.any() else None, a=a, a_sig=asig, backend="internal")
+    rms = float(np.sqrt(np.mean(rr[used] ** 2) / 2)) if used.any() else None      # per coordinate, as Find_Orb's rms
+    return o, rr, used, dict(rms=rms, a=a, a_sig=asig, backend="internal")
 
 
 def joint(rows, rule=RULE, backend="internal"):
     """Joint fit of the kept rows; rows the fitter rejects are removed once and the fit redone, never iterated
-    (judge.py). rms = sqrt(mean(dRA^2 + dDec^2)) over the rows used (Find_Orb: its own rms). A fit with rms exactly 0
-    fails. -> dict(orbit, used, count, rms, max, dropped, a, a_sig, bound)."""
+    (judge.py). rms = sqrt(mean(dRA^2 + dDec^2) / 2) over the rows used, per coordinate as Find_Orb's (with Find_Orb:
+    its own). A fit with rms exactly 0 fails. -> dict(orbit, used, count, rms, max, dropped, a, a_sig, bound)."""
     if len(rows) < 3:
         return dict(ok=False, why="fewer than 3 rows", count=len(rows))
     o, rr, used, info = _fit(rows, rule, backend)
@@ -728,9 +729,10 @@ def rates(p, modified, twins_run, nulls_run):
 
 
 def run(det, T, name="trk", rule_over=None, twins=4, backend="internal", registry=None, mpc=None, dry_run=False,
-        bulk_ok=False, bulk_ccds=500, log=print):
+        bulk_ok=False, bulk_ccds=500, check_rows=True, log=print):
     """`orbitsift confirm` on one track: det = [[ra, dec, UTC mjd, V or None], ...], T = expindex table. Strict
-    outbound mode for the whole process; refuses without a contact (ValueError). -> report dict."""
+    outbound mode for the whole process; refuses without a contact (ValueError). check_rows=False stops after the stack
+    stage (no row checks, fit or identity: the stack-only validation arm). -> report dict."""
     net.settings["strict"] = True
     if not net.contact():
         raise ValueError("no contact for the User-Agent: set [net] contact (or ORBITSIFT_CONTACT): archives ask who runs this")
@@ -768,6 +770,14 @@ def run(det, T, name="trk", rule_over=None, twins=4, backend="internal", registr
            for a, d, m in zip(st["arc"].ra, st["arc"].dec, st["used_mjd"])]
     new = [dict(ra=q["ra"], dec=q["dec"], mid=q["mjd_mid"], kind="new", s68=max(q["sig"], rule["sig_floor"]) / 2, sig=q["sig"],
                 site=q["site"]) for q in positions(Rs[0], rule)] if S[0]["passed"] else []
+    if not check_rows:
+        tw = [s["passed"] for f, s in zip(F[1:], S[1:]) if f["nights"] >= rule["testable_nights"]]
+        return dict(rep, verdict="stack_confirmed" if S[0]["passed"] else "not_confirmed" if pl["testable"] else "not_testable",
+                    tier=None, complete=complete, stack=dict(features={k: v_ for k, v_ in F[0].items() if k != "null"}, rule=S[0]),
+                    twins=[dict(offset=sh, passed=s["passed"], testable=f["nights"] >= rule["testable_nights"])
+                           for sh, f, s in zip(shifts[1:], F[1:], S[1:])],
+                    rates=rates(p, modified, [sum(tw), len(tw)], [S[0]["null_pass"], S[0]["null_tracks"]]),
+                    requests=dict(net.COUNTS), halvings=list(net.EVENTS))
     ci, cn = row_check(inp, T, rule, log), row_check(new, T, rule, log)
     complete &= not any(r.get("status") == "fetch_fail" for r in ci + cn)
     kept = [dict(ra=r["ra"], dec=r["dec"], mid=r["mid"], sig=r["sig"], site=r["site"]) for r in ci + cn if r.get("ok")] + \
