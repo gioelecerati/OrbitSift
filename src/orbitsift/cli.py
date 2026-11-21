@@ -10,6 +10,7 @@ import hashlib
 import http.client
 import json
 import math
+import os
 import sys
 import time
 import traceback
@@ -1460,6 +1461,138 @@ DRY = {"fetch": dry_fetch, "link": dry_link, "vet": dry_vet, "run": dry_run, "fi
        "seeds": dry_seeds, "rubin": dry_rubin}
 
 
+# ---- confirm: an independent image test of a candidate (confirm.py); exposures: local exposure tables (expindex.py) ----
+def _confirm_tracks(a):
+    """-> {track: det} from an ADES PSV (V = mag - colour(band)) or a link file (--links K,...)."""
+    from . import confirm as cf
+    if a.links:
+        doc = json.loads(Path(a.obs).read_text())
+        L = {str(x.get("name", k)): x for k, x in enumerate(doc.get("links", doc) if isinstance(doc, dict) else doc)}
+        want = a.links.split(",")
+        miss = [k for k in want if k not in L]
+        if miss:
+            raise BadInput(f"{a.obs}: no link {', '.join(miss)}")
+        return {k: L[k]["det"] for k in want}
+    obs = ades.read(a.obs)
+    if not a.all:
+        trk, rows = _obs(a.obs, a.trk)
+        obs = {trk: rows}
+    col = cf.RULE["colour"]
+    return {t: [[r["ra"], r["dec"], r["mjd"], (float(r["mag"]) - col.get(r.get("band") or "", 0.0)) if r.get("mag") not in (None, "") else None]
+                for r in rows] for t, rows in obs.items()}
+
+
+def cmd_confirm(a, cfg, dry=False):
+    from . import confirm as cf, expindex, images, known
+    c = cfg["confirm"]
+    if not net.contact():
+        raise BadInput("confirm sends exposure ids to the archives: set [net] contact (or ORBITSIFT_CONTACT) first")
+    paths = a.exposures or c["exposures"] or sorted(str(p) for p in (config.cache_dir() / "exposures").glob("*.csv.gz"))
+    if not paths:
+        raise BadInput("no exposure table: pass --exposures PATH or build one with 'orbitsift exposures build'")
+    T = expindex.load(paths)
+    keep = {"decam": "DECam", "cfht": "MegaCam", "hsc": "HSC"}
+    want = [keep[x] for x in (a.archives or "decam,cfht,hsc").split(",")]
+    T = {k: v[np.isin(T["inst"], want)] for k, v in T.items()}
+    images.CCD_CACHE = c["ccd_cache"] or os.environ.get("ORBITSIFT_CCDCACHE") or str(config.cache_dir() / "ccdcache")
+    net.settings["max_concurrent"] = max(1, min(int(a.streams or c["streams"]), int(cfg["net"]["max_concurrent"])))
+    rule_over = dict(c["rule"])
+    if a.max_exposures:
+        rule_over["max_exposures"] = a.max_exposures
+    mpc = None if dry else [known.mpc_file("Distant.txt", a.refresh)] + ([known.mpc_file("MPCORB.DAT.gz", a.refresh)] if a.mpcorb else [])
+    out, rep = {}, None
+    for trk, det in _confirm_tracks(a).items():
+        try:
+            rep = cf.run(det, T, trk, rule_over, a.twins if a.twins is not None else c["twins"], a.backend or c["backend"],
+                         None, mpc, dry_run=dry, bulk_ok=a.bulk_ok, bulk_ccds=c["bulk_ccds"])
+        except ValueError as e:
+            raise BadInput(str(e)) from None
+        out[trk] = rep
+        if dry:
+            n = rep.get("plan", {})
+            per = {}
+            for x in n.get("exposures", []):
+                per[x["inst"]] = per.get(x["inst"], 0) + 1
+            print(f"{trk}: {len(n.get('exposures', []))} exposures planned ({', '.join(f'{k} {v}' for k, v in sorted(per.items())) or 'none'}; "
+                  f"{n.get('n_eligible_exp', 0)} eligible on {n.get('n_eligible_nights', 0)} nights), {n.get('search', 0)} for "
+                  f"search mode, {n.get('listed', 0)} listed for extend; at most {rep.get('ccds_at_most', 0)} CCDs to fetch "
+                  f"(HSC: SMOKA request files only); testable {n.get('testable')}")
+            continue
+        stem = a.output if a.output and not a.all else f"{trk}_confirm.json"
+        _dump(rep, stem)
+        new = [r for r in rep.get("rows_new", []) if r.get("ok")]
+        if new:
+            rows = [ades.row(trk[:8], r["mid"], r["ra"], r["dec"], r["sig"], r["sig"], None, None, r.get("band"), stn=r["site"],
+                             ast_cat="Gaia3") for r in new]
+            ades.write(str(Path(stem).with_suffix(".psv")), [(["# version=2017"], rows)])
+        R = rep.get("rates", {})
+        tw, kn = R.get("twins", {}), R.get("knowns", {})
+        print(f"{trk}: {rep['verdict']} (tier {rep['tier']}" + (f"; failing: {', '.join(rep['failed'])}" if rep.get("failed") else "")
+              + f"). {tw.get('this_run', [0, 0])[0]} of {tw.get('this_run', [0, 0])[1]} testable twins pass"
+              + (f"; in validation {tw['preset'][0]} of {tw['preset'][1]} testable twins pass (95 % limit {100 * tw['upper95']:.1f} %) "
+                 f"and {kn['preset'][0]} of {kn['preset'][1]} testable known objects pass ({100 * kn['preset'][0] / kn['preset'][1]:.0f} %)"
+                 if "preset" in tw and isinstance(kn.get("preset"), list) else ""))
+    if dry:
+        n = sum(r.get("ccds_at_most", 0) for r in out.values())
+        return dict(verdict="dry_run", tracks=out, fetch=[], queries=n, download_mb=32 * n, est_seconds=(2 * n, 30 * n),
+                    compute=f"{len(out)} track(s), at most {n} CCDs (about 32 MB and 2-30 s each)")
+    if a.all:
+        _dump(dict(tracks={k: dict(verdict=v["verdict"], tier=v["tier"]) for k, v in out.items()}), a.output or "confirm_batch.json")
+        return dict(verdict="done", tracks={k: v["verdict"] for k, v in out.items()})
+    return rep
+
+
+def cmd_exposures(a, cfg):
+    from . import expindex
+    if a.action == "status":
+        paths = a.paths or sorted(str(p) for p in (config.cache_dir() / "exposures").glob("*.csv.gz"))
+        for p in paths:
+            T = expindex.read(p)
+            m = T["mjd_mid"][np.isfinite(T["mjd_mid"])]
+            print(f"{p}: {len(T['exposure'])} exposures, {', '.join(sorted(set(T['inst'].tolist())))}, MJD "
+                  f"{m.min():.0f}-{m.max():.0f}, measured depth {np.mean(T['depth_src'] == 'table'):.0%}" if len(m) else f"{p}: empty")
+        return dict(verdict="done", tables=len(paths))
+    if not hasattr(expindex, "build"):
+        raise BadInput("exposures build: the table builders are not in this version")
+    return dict(verdict="done", **expindex.build(a.archive, a.start, a.end, a.output))
+
+
+def _confirm_parser(add, fitter):
+    p = add("confirm", help="an independent image test of a candidate on exposures it was never found on, with controls",
+            description="Orbit and 400 clones from the rows alone; the exposures of the local tables that hold it (decided "
+            "here); forced photometry and a shift-and-stack on the unused ones with 8 local and 24 null tracks and shifted "
+            "twins; the rows checked on their own images; joint refit, leave-one-opposition-out, the known-object check; a "
+            "tiered verdict with the frozen thresholds of presets/confirm_v1.json. Only exposure and file ids leave the "
+            "machine (strict outbound mode).")
+    p.add_argument("obs", help="ADES PSV (rows at mid-exposure; NSC DR2 start times are moved to mid) or a link file with --links")
+    p.add_argument("--trk", help="track id if the file holds several")
+    p.add_argument("--all", action="store_true", help="every track of the PSV -> confirm_batch.json")
+    p.add_argument("--links", help="link names of a link file (comma separated)")
+    p.add_argument("--exposures", action="append", help="exposure table (repeatable; default [confirm] exposures, else "
+                   "<cache>/exposures/*.csv.gz)")
+    p.add_argument("--archives", help="decam,cfht,hsc (default all three; HSC: SMOKA request files only)")
+    p.add_argument("--twins", type=int, help="shifted twins per target (default 4)")
+    p.add_argument("--max-exposures", type=int, help="unused exposures measured at most (default 12: the frozen rule)")
+    p.add_argument("--streams", type=int, help="concurrent requests per host (default 1, at most [net] max_concurrent)")
+    p.add_argument("--mpcorb", action="store_true", help="the known-object check also with MPCORB.DAT.gz (~80 MB)")
+    p.add_argument("--refresh", action="store_true", help="download the MPC files again")
+    p.add_argument("--bulk-ok", action="store_true", help="allow a plan above [confirm] bulk_ccds downloads (write to the archive first)")
+    fitter(p)
+    p.add_argument("-o", "--output", help="output JSON (default <trk>_confirm.json)")
+    p.set_defaults(fn=cmd_confirm)
+    p = add("exposures", help="build or inspect the local exposure tables of confirm (date-range queries only)")
+    p.add_argument("action", choices=("build", "status"))
+    p.add_argument("paths", nargs="*", help="tables (status)")
+    p.add_argument("--archive", choices=("decam-nsc", "decam", "cfht", "hsc"), help="the archive whose table to build")
+    p.add_argument("--start", help="first date (YYYY-MM-DD)")
+    p.add_argument("--end", help="last date (YYYY-MM-DD)")
+    p.add_argument("-o", "--output", help="table path (default <cache>/exposures/<archive>.csv.gz)")
+    p.set_defaults(fn=cmd_exposures)
+
+
+DRY["confirm"] = lambda a, cfg: cmd_confirm(a, cfg, dry=True)
+
+
 # ---- inputs key: an output whose stored key matches is up to date and is not recomputed ----
 
 _NOKEY = {"json", "force", "dry_run", "config", "cache_dir", "output", "outdir", "download_dir", "obs", "links", "out", "key", "fn"}
@@ -1735,6 +1868,8 @@ def build_parser():
     fitter(p)                                            # the joint fit of the decisive test; the screen is internal
     p.add_argument("-o", "--output", help="output JSON (default <trk>_knowncheck.json)")
     p.set_defaults(fn=cmd_known_check)
+
+    _confirm_parser(add, fitter)
 
     p = add("lov", help="NSC DR2 detections of a short-arc object in other seasons, along its line of variations, with controls",
             description="Archive search along the line of variations: the LOV of the fit (dchi2 <= 16), its width from draws of "
