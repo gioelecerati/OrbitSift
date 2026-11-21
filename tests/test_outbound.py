@@ -527,3 +527,86 @@ def test_cadc_by_id_sends_file_names_only_and_caches(monkeypatch, tmp_path):
     assert sent == []                         # headers and the extension come from the caches
     with pytest.raises(net.OutboundBlocked):                 # the server-side cut needs --allow-cutouts
         cadc.fetch(dict(exp, by_id=False), pos, tmp_path / "cut2")
+
+
+def test_confirm_end_to_end_sends_ids_only(monkeypatch, tmp_path):
+    """confirm.run on a synthetic object (rows on 3 nights over 30 d, 4 unused exposures on the 2 next nights) against fake NOIRLab
+    and Data Lab services that draw the images: strict mode holds for every request, none carries a coordinate of the
+    target, the stack finds the object, and a second run is served from the caches with no request at all."""
+    from astropy.io import fits
+    from astropy.wcs import WCS
+    from orbitsift import confirm as cf, expindex
+    t_rows = np.array([57000.10, 57000.15, 57010.10, 57010.14, 57030.10, 57030.13])
+    u = orbit.unit(RA + 0.05, DEC - 0.05)
+    x0 = orbit.observer(np.array([57000.0]), "W84")[1][0] + 39.0 * np.ravel(u)       # 39 au away along the line of sight
+    v0 = 0.0026 * np.cross(np.ravel(u), [0, 0, 1]) / np.linalg.norm(np.cross(np.ravel(u), [0, 0, 1]))
+    truth = lambda m: [v[0] for v in orbit.radec(x0[None], v0[None], 2457000.5, *orbit.observer(np.atleast_1d(m), "W84"))]
+    R, D = truth(t_rows)
+    assert sep(R[0], D[0], RA, DEC) < 1.0                              # the synthetic object sits in the STARS field
+    mids = np.r_[t_rows, 57031.10, 57031.12, 57032.10, 57032.12]
+    names = [f"c4d_1501{k:02d}_0{k}0000" for k in range(len(mids))]
+    cx, cy = expindex.GEOM[20]                                              # the target on CCD 20 of each pointing
+    T = expindex._arrays([expindex._row(n + "_ooi_r", "DECam", m, 90.0, "r", r - cx / np.cos(np.radians(d)), d - cy, 24.5)
+                          for n, m, r, d in zip(names, mids, *truth(mids))])
+    n_px, ps = 900, 0.263
+
+    def ccd(k):
+        a, d = (float(v[0]) for v in truth(mids[k]))
+        h = {"CRVAL1": a + 0.004, "CRVAL2": d - 0.003, "CRPIX1": n_px / 2 + 0.5, "CRPIX2": n_px / 2 + 0.5, "CTYPE1": "RA---TAN",
+             "CTYPE2": "DEC--TAN", "CD1_1": -ps / 3600, "CD1_2": 0.0, "CD2_1": 0.0, "CD2_2": ps / 3600, "NAXIS1": n_px, "NAXIS2": n_px}
+        return h
+
+    def image(k):
+        h = ccd(k)
+        w = WCS(fits.Header(h))
+        rng = np.random.default_rng(k)
+        yy, xx = np.mgrid[:n_px, :n_px]
+        img = 200 + rng.normal(0, 8, (n_px, n_px))
+        x, y = w.all_world2pix(STARS[:, 0], STARS[:, 1], 0)
+        a, d = truth(mids[k])
+        sx, sy = w.all_world2pix(a, d, 0)
+        s = 1.7
+        for px, py, g in list(zip(x, y, STARS[:, 2])) + [(sx[0], sy[0], 21.0)]:
+            if -10 < px < n_px + 10 and -10 < py < n_px + 10 and g > 15.5:
+                r = slice(max(0, int(py) - 10), int(py) + 11), slice(max(0, int(px) - 10), int(px) + 11)
+                img[r] += 10 ** (-0.4 * (g - 30)) / (2 * np.pi * s * s) * np.exp(-((xx[r] - px) ** 2 + (yy[r] - py) ** 2) / (2 * s * s))
+        p0 = fits.PrimaryHDU(header=fits.Header({"MJD-OBS": mids[k] - 45 / 86400, "EXPTIME": 90.0, "FILTER": "r DECam SDSS c0002"}))
+        e = fits.ImageHDU(img.astype(np.float32), header=fits.Header({q: v for q, v in h.items() if not q.startswith("NAXIS")}))
+        e.header["SATURATE"] = 60000.0
+        b = io.BytesIO()
+        fits.HDUList([p0, e]).writeto(b)
+        return b.getvalue()
+    inner = fake([])
+    sent = []
+
+    def fetch(url, data=None, *a, **k):
+        net._check(url, data)
+        sent.append(url + " " + (data.decode() if data else ""))
+        if "/api/adv_search/find/" in url:
+            q = json.loads(data)["search"][-1][1]
+            k = next(i for i, n in enumerate(names) if q.startswith(n))
+            return json.dumps([{}, {"md5sum": f"{k:032x}", "archive_filename": f"/a/{names[k]}_ooi_r_ls10.fits.fz",
+                                    "release_date": "2016-01-01", "dateobs_min": ""}]).encode()
+        if "/api/header/" in url:
+            return json.dumps([{}, ccd(int(url.split("/api/header/")[1][:32], 16))]).encode()
+        if "/api/retrieve/" in url:
+            return image(int(url.split("/api/retrieve/")[1][:32], 16))
+        return inner(url, data)
+    monkeypatch.setattr(net, "fetch", fetch)
+    monkeypatch.setattr(net, "settings", dict(net.settings, contact="Test; test@example.org", strict=False, log="off"))
+    monkeypatch.setattr(images, "CCD_CACHE", str(tmp_path / "ccd"))
+    monkeypatch.setattr(extend, "LS10", False)
+    det = [[float(r), float(d), float(m), 22.0] for r, d, m in zip(R, D, t_rows)]
+    rep = cf.run(det, T, "SYN1", twins=2)
+    assert net.settings["strict"] and sent and not leaks(sent, tol=0.02)
+    assert not any("cutout" in s or "sia" in s or "_center" in s for s in sent)
+    assert rep["outbound"] == "ids_only" and rep["stack"]["rule"]["passed"], (rep["plan"], {k: v.get("status") for k, v in rep["measurements"].items()}, [r.get("status") for r in rep["rows_input"]])
+    assert rep["verdict"] == "stack_confirmed" and "6_identity" in rep["failed"]       # no known-object check, no registry
+    assert sum(r["ok"] for r in rep["rows_input"]) >= 5 and all(r["time_check_ms"] == 0 for r in rep["rows_input"] if r["ok"])
+    n = len(sent)
+    rep2 = cf.run(det, T, "SYN1", twins=2)
+    assert len(sent) == n and rep2["verdict"] == rep["verdict"]                         # every answer from the caches
+    monkeypatch.setitem(net.settings, "contact", "")
+    monkeypatch.setattr(net, "contact", lambda: "")
+    with pytest.raises(ValueError, match="contact"):
+        cf.run(det, T, "SYN1")
