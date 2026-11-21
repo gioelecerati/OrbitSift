@@ -705,8 +705,9 @@ def identify(rows, rule=RULE, backend="internal", mpc=None, log=print):
     arc = orbit.Arc([r["mid"] for r in rows], [r["ra"] for r in rows], [r["dec"] for r in rows],
                     [max(r["sig"], rule["sig_floor"]) for r in rows], [r["site"] for r in rows])
     our = [dict(mjd=r["mid"], ra=r["ra"], dec=r["dec"], rmsRA=r["sig"], rmsDec=r["sig"], stn=r["site"], astCat="Gaia3") for r in rows]
-    C = known.mpc_orbits([str(p) for p in mpc])
-    K = known.check(arc, C, backend=backend, our_obs=our, r_min=rule["r_min"], r_max=rule["r_max"], log=log)
+    C = known.mpc_orbits([str(p) for p in mpc], Q_min=rule["Q_min"])
+    K = known.check(arc, C, backend=backend, our_obs=our, rules=dict(known.CHECK, **{k: rule[k] for k in rule if k in known.CHECK}),
+                    r_min=rule["r_min"], r_max=rule["r_max"], log=log)
     pairs = [dict(desig=p["desig"], match=p["match"], rule=p.get("joint", {}).get("rule", "strict" if p["match"] else None),
                   link_rms=p["link"]["rms"], joint_rms=p.get("joint", {}).get("rms")) for p in K.get("pairs", [])]
     if K.get("matches"):
@@ -790,7 +791,11 @@ def run(det, T, name="trk", rule_over=None, twins=4, backend="internal", registr
     J = joint(kept, rule, backend)
     L = loso(J["rows"], rule, backend, J["orbit"], J.get("seed")) if J.get("ok") and len(set(oppositions([r["mid"] for r in J["rows"]], rule["season_gap"]).tolist())) >= rule["loso_from_opp"] else []
     ident = identify(J["rows"] if J.get("ok") else kept, rule, backend, mpc, log) if kept else dict(status="not_run")
-    reg = dict(status="not_run") if not registry else registry(J, kept)
+    reg = dict(status="not_run")
+    if registry:
+        from . import known
+        reg = known.registry_check(J["rows"] if J.get("ok") else kept, J.get("orbit"), registry,
+                                   {k: rule[k] for k in rule if k in known.CHECK}, log)
     B = bar(ci, cn, J, L, ident, reg, complete, rule)
     t, fails = tier(B, S[0], pl["testable"])
     v = verdict(t, ident, reg, complete, J)

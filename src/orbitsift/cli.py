@@ -1504,7 +1504,7 @@ def cmd_confirm(a, cfg, dry=False):
     for trk, det in _confirm_tracks(a).items():
         try:
             rep = cf.run(det, T, trk, rule_over, a.twins if a.twins is not None else c["twins"], a.backend or c["backend"],
-                         None, mpc, dry_run=dry, bulk_ok=a.bulk_ok, bulk_ccds=c["bulk_ccds"])
+                         a.registry or c["registry"] or None, mpc, dry_run=dry, bulk_ok=a.bulk_ok, bulk_ccds=c["bulk_ccds"])
         except ValueError as e:
             raise BadInput(str(e)) from None
         out[trk] = rep
@@ -1567,9 +1567,9 @@ def cmd_exposures(a, cfg):
             print(f"{p}: {len(T['exposure'])} exposures, {', '.join(sorted(set(T['inst'].tolist())))}, MJD "
                   f"{m.min():.0f}-{m.max():.0f}, measured depth {np.mean(T['depth_src'] == 'table'):.0%}" if len(m) else f"{p}: empty")
         return dict(verdict="done", tables=len(paths))
-    if not hasattr(expindex, "build"):
-        raise BadInput("exposures build: the table builders are not in this version")
-    return dict(verdict="done", **expindex.build(a.archive, a.start, a.end, a.output))
+    if not a.archive:
+        raise BadInput("exposures build needs --archive")
+    return dict(verdict="done", table=str(expindex.build(a.archive, a.start, a.end, a.output)))
 
 
 def _confirm_parser(add, fitter):
@@ -1586,6 +1586,8 @@ def _confirm_parser(add, fitter):
     p.add_argument("--exposures", action="append", help="exposure table (repeatable; default [confirm] exposures, else "
                    "<cache>/exposures/*.csv.gz)")
     p.add_argument("--archives", help="decam,cfht,hsc (default all three; HSC: SMOKA request files only)")
+    p.add_argument("--registry", action="append", help="ADES PSV file or folder of your registered objects and candidates "
+                   "(repeatable; the duplicate check; without it full_bar cannot be reached)")
     p.add_argument("--twins", type=int, help="shifted twins per target (default 4)")
     p.add_argument("--max-exposures", type=int, help="unused exposures measured at most (default 12: the frozen rule)")
     p.add_argument("--streams", type=int, help="concurrent requests per host (default 1, at most [net] max_concurrent)")
