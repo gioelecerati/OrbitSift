@@ -24,7 +24,7 @@ from .. import config, net
 from . import PAD, box, cache, cached_json, stale, write_cut
 
 INSTRUMENTS = ("Subaru/HSC", "Subaru/SuprimeCam")
-SITE = "568"
+SITE = "T09"                 # Subaru Telescope (568 is the generic Maunakea code)
 PIX = 0.168
 SMOKA = "https://smoka.nao.ac.jp/"
 GEOM = json.loads(Path(__file__).with_name("hsc_geom.json").read_text())

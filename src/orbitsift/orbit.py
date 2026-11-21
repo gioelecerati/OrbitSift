@@ -38,6 +38,7 @@ SITES = {"W84": (289.19358, 0.865572, -0.499793),   # Cerro Tololo, DECam
          "695": (248.40533, 0.849504, 0.526425),    # Kitt Peak (Mayall, Mosaic3)
          "V00": (248.39981, 0.849456, 0.526492),    # Kitt Peak-Bok (90Prime)
          "568": (204.5278, 0.94171, 0.33725),       # Maunakea (CFHT MegaCam)
+         "T09": (204.52396, 0.941711, 0.337239),    # Subaru Telescope, Maunakea (HSC)
          "309": (289.59569, 0.909943, -0.414336),   # Cerro Paranal (VST OmegaCAM)
          "F51": (203.74409, 0.936241, 0.351543),    # Pan-STARRS 1, Haleakala
          "I41": (243.14022, 0.836322, 0.546875),    # Palomar (ZTF)

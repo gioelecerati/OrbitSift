@@ -75,9 +75,11 @@ def fetch(exp, pos, outdir):
         hw = h.copy()
         hw["NAXIS"], hw["NAXIS1"], hw["NAXIS2"] = 2, nx, ny
         pad = exp.get("pad", PAD)
+        if by_id:                                       # by id: only a CCD that holds a position is fetched
+            x, y = WCS(hw).all_world2pix(np.atleast_1d(ra), np.atleast_1d(dec), 0, quiet=True)
+            if not ((x >= 0) & (x < nx) & (y >= 0) & (y < ny)).any():
+                continue
         b = box(WCS(hw), nx, ny, ra, dec, pad / PIX)
-        if b is None:
-            continue
         path = outdir / f"cfht_{exp['id']}_{n:02d}.fits.fz"
         if stale(path, ra, dec, pad / PIX):
             if by_id:
