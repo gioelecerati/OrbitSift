@@ -16,6 +16,8 @@ page is for coding agents and scripts. Humans: start with the [README](README.md
    - a **known-object check** that comes back empty: `vet --ident` on the survivor, `known-check` on the full arc
      (designated objects compared at their own observed dates), and a wide search (JPL sb_ident or the MPC). A `known:<name>` verdict means a known object is
      predicted within 120"; any object in the `known` list deserves a look.
+   `confirm` checks all of this on images in one run: its `full_bar` tier is the survey's registration bar (still a
+   candidate, nothing is submitted); `stack_confirmed` and `probable` are weaker and must be called so.
    The JSON verdict `consistent` covers the first two; `checks.known_checked` is always false, so the
    third is your job. Look at the images too (`forced --plot`).
 3. **A `survives` link is a candidate, not an object.** Four-night links are mostly chance alignments
@@ -89,6 +91,11 @@ orbitsift extend cand.psv --json
 
 # 5c. extend leaves each new night out once (on by default): is it predicted by an orbit fitted without it?
 orbitsift extend cand.psv --json
+
+# 5d. An independent image test on exposures the rows never used (local exposure tables; only ids are sent; frozen
+#     rule; control rates printed beside the verdict). Dry run first: it says how many CCDs (~32 MB each) it needs.
+orbitsift confirm cand.psv --exposures decam.csv.gz --dry-run --json
+orbitsift confirm cand.psv --exposures decam.csv.gz --json      # verdict full_bar / stack_confirmed / probable / not_confirmed ...
 
 # 6. Neptune-Trojan candidates (a near 30.1 AU): libration of the orbit clones.
 orbitsift libration cand.psv --json

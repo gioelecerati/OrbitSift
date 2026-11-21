@@ -29,6 +29,18 @@ allow = []              # extra regular expressions for strict mode, matched on 
 [catalog]
 tap_url = "https://datalab.noirlab.edu/tap/sync"
 
+[confirm]
+preset = "confirm_v1"   # frozen thresholds (presets/confirm_v1.json, sha256-checked)
+exposures = []          # exposure tables; empty: <cache>/exposures/*.csv.gz
+registry = []           # ADES PSV files or folders of your registered objects and candidates (duplicate check)
+ccd_cache = ""          # CCD cache <md5>_<hdu+1>.fits (the survey's format); empty: $ORBITSIFT_CCDCACHE, else <cache>/ccdcache; never pruned
+streams = 1             # concurrent requests per host (at most [net] max_concurrent)
+knowns = 0              # matched known objects measured with each target (off by default)
+twins = 4               # shifted twins per target
+bulk_ccds = 500         # more CCD downloads than this from one plan: exit 2 (write to the archive first, then --bulk-ok)
+backend = "internal"    # joint fit: internal two-body or findorb
+rule = {}               # single thresholds overridden, e.g. {rms_max = 0.13}; the report then says modified
+
 [link]
 dist_min = 30.0         # AU
 dist_max = 150.0        # AU
@@ -104,6 +116,8 @@ IDs, CCD centres); **D** = nothing about the target.
 | `rubin` (broker) | Fink: a cone of 0.95 deg at the centre of the tile's 1 deg cell with the dates; then the public diaObject ids of that cell's single-night objects with several sources | C | - |
 | `rubin --adql`, `rubin --diasource`, `link --rows`, `export-ades` from its links | nothing (the Rubin Science Platform queries are run by the user) | D | - |
 | `recover` | MPC get-obs: the designation only (none with `--astrometry`); MPC ObsCodes once | D | - |
+| `confirm` | NOIRLab files by exposure name, headers and CCDs by md5; CADC MegaCam headers and whole extensions by file name; Gaia per cell; MPC Distant / MPCORB and get-obs by designation. Strict mode for the whole run; refuses without a contact. The ids fetched place the target inside one CCD per date | C (by ID) | - |
+| `exposures build` | NOIRLab, CADC TAP, SMOKA, Data Lab: date ranges or whole tables only | D | - |
 | `export-ades` from a vet file | Data Lab: `nsc_dr2.meas` by the links' NSC object ids, exposure times by name | A (by ID) | `--allow-ids` |
 | `export-ades` from a forced file | nothing | D | - |
 | `export-ades --validate` | MPC test validator: the whole PSV and the e-mail | A | `--validate` |

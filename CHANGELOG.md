@@ -23,6 +23,26 @@
   forward model (positions at every archival exposure, chip geometry, the calibrated two-level detection model, each pipeline's
   frozen rule per unit, measured link probabilities), reading a data directory of public exposure metadata and models
   (docs/guide-simulator.md).
+- `orbitsift confirm` and `orbitsift.confirm`: an independent image test of a candidate (guide-confirm.md). Orbit and
+  400 clones from the rows alone; the exposures that hold it decided from local exposure tables (`orbitsift.expindex`:
+  one format for DECam, CFHT MegaCam and Subaru HSC, readers for the survey's five table formats, chip footprints,
+  header mid-exposure times); forced photometry and a stack on the unused exposures with 8 local and 24 null tracks
+  and 4 shifted twins; the rows checked on their own images with a static check on other epochs; joint fit,
+  leave-one-opposition-out, the known-object check; tiers `full_bar`, `stack_confirmed`, `probable`, `not_confirmed`,
+  `not_testable`. Frozen thresholds in `presets/confirm_v1.json`; the report prints the control and known-object rates.
+  Strict outbound mode for the whole run: only exposure and file ids are sent, a contact is required. Reproduces the
+  survey's hand runs (benchmarks/confirm_replay.py): the round-2 verdicts of 381 ids, the rule design halves and the
+  round-1 table identical; the CFHT detections of the other-archive test to the hand values.
+- `orbitsift exposures status|build`: the local exposure tables of `confirm`.
+- `images.retrieve`: an optional persistent CCD cache (`ORBITSIFT_CCDCACHE`, `[confirm] ccd_cache`) in the survey's
+  format `<md5>_<hdu+1>.fits`; a hit sends nothing.
+- CADC by id (`exp["by_id"]`): MegaCam headers and whole CCD extensions by file name, cut here; only a CCD that holds a
+  position is fetched. Strict allowlist pattern for the whole-extension request.
+- `net`: every HTTP 429, 5xx or timeout from a host halves its concurrent requests for the rest of the process
+  (`net.EVENTS`); per-host request counts (`net.COUNTS`).
+- `external.findorb_fit`: `seed` (Find_Orb's start from an earlier fit) and `ORBITSIFT_FINDORB_ENV` (a settings file, fo -D).
+- Built-in site T09 (Subaru Telescope).
+
 - Identifier-only NOIRLab image path (`noirlab.by_name`, `files_by_name`) for `extend --exposures T` and `unused`: the
   exposure's instcal files are found by its name, its HDU headers by md5, and the CCD holding the positions is chosen
   locally from the header WCS; no position search is sent (strict-mode allowlist holds). A 2013-14 NSC name that is not an
@@ -53,6 +73,9 @@
 
 ### Changed
 
+- CFHT MegaCam mid-exposure times come from the shutter keywords (`SHUTOPEN`/`SHUTCLOS`); `MJD-OBS + EXPTIME / 2` only
+  without them. `MJD-OBS` is the start of the observation: `extend`'s CFHT rows move by about 2.2-2.7 s.
+- Subaru rows (`smoka`) carry station T09 instead of 568.
 - `link --mode dense`: the compiled core (`native/src/dense.rs`) is the survey's faster seed core: the same links in the
   same order, 4.3x less CPU on the survey's crowded d25 tiles. The old core sorted its whole link list after every
   anchor once it held 200,000 links; the list is now de-duplicated when it has grown by a quarter.

@@ -140,6 +140,7 @@ flowchart LR
 | Precovery | `precover` | Exposures the orbit cloud crosses, weighted by detection probability; catalogue objects inside the cloud are refit with the arc and grown with companions. |
 | Images | `forced` | Public archive CCDs that contain the prediction, one CCD at a time; Gaia-tied forced PSF photometry; static check on other nights; stamp montage. |
 | Recover | `recover` | A known object with a short or old arc: its published astrometry seeds the multi-year growth stage, searched along its corridor over 2012-2019 (frozen rule of the survey, shift controls; native kernels). |
+| Confirm | `confirm` | An independent image test of a candidate: local exposure tables (DECam, CFHT MegaCam, Subaru HSC) give the exposures its rows never used; forced photometry and a stack with local, null and twin control tracks; the rows checked on their own images; joint fit, leave-one-opposition-out, known-object check; a tiered verdict with frozen thresholds and the control rates beside it. Only exposure and file ids are sent. |
 | Extend | `extend` | A short arc grown with other archives: CADC SSOIS lists the CFHT, DECam, VST, Pan-STARRS1, Subaru and Gemini exposures of the orbit clones; cutouts are stacked along the clones against 96 control tracks; PSF fits and a refit, repeated while the cloud shrinks. |
 | Dynamics | `libration`, `classify` | Sun + 4 giants N-body of the orbit clones for 100 kyr: L4 / L5 librator, escaped, or other. `classify`: 10-Myr REBOUND run of the covariance clones and the Gladman/OSSOS classes (resonant p:q, Centaur, scattering, detached, classical). |
 | Catalogue | `extract` | For DECam data the NSC DR2 does not cover: a single-epoch source catalogue from a Community Pipeline image and its data-quality mask. |
@@ -167,6 +168,7 @@ matter of running tiles in parallel on several machines ([docs/guide-machines.md
 - [Vetting and controls](docs/guide-vetting.md)
 - [Building a single-epoch catalogue from images](docs/guide-catalogue.md)
 - [Seeded recovery of a known object](docs/guide-recover.md)
+- [Confirming a candidate on images it was never found on](docs/guide-confirm.md)
 - [Running on several machines](docs/guide-machines.md)
 - [Rubin Observatory data: alerts, Science Platform tables, images (plan and first part)](docs/RUBIN.md)
 
