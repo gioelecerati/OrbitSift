@@ -51,6 +51,7 @@ STRICT_ALLOW = [
     r"fov-dec-center=-?\d\d-30-00\.0&",                                                          # tile centre
     re.escape("https://ssp.imcce.fr/webservices/skybot/api/conesearch.php?") + r"-ep=[\d.]+&-ra=\d+\.5000000&-dec=-?\d+\.5000000&",
     re.escape("https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/data/pub/CFHT/") + r"\w+\.fits\.fz\?fhead=true$",
+    re.escape("https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/data/pub/CFHT/") + r"\w+\.fits\.fz\?cutout=%5B\d+%5D$",   # one whole extension
     re.escape("https://dataportal.eso.org/dataportal_new/file/") + r"[\w.:-]+$",
     re.escape("https://data.sdss.org/sas/dr17/") + r"[\w/.-]+$",
     r"https://minorplanetcenter\.net/iau/(MPCORB/(Distant\.txt|MPCORB\.DAT\.gz)|lists/ObsCodes\.html)$",
@@ -148,14 +149,37 @@ def snap(ra, dec):
 
 _lock = threading.Lock()
 _last = {}
-_slots = {}
+_slots = {}         # host -> [semaphore, current limit, permits still to withdraw]
+COUNTS = {}         # host -> requests sent in this process
+EVENTS = []         # halvings: dict(host, why, limit)
 
 
 def _slot(host):
     with _lock:
         if host not in _slots:
-            _slots[host] = threading.BoundedSemaphore(min(int(settings["max_concurrent"]), host_concurrent.get(host, 1 << 30)))
+            n = min(int(settings["max_concurrent"]), host_concurrent.get(host, 1 << 30))
+            _slots[host] = [threading.BoundedSemaphore(n), n, 0]
         return _slots[host]
+
+
+def _release(host):
+    s = _slot(host)
+    with _lock:
+        keep = s[2] > 0
+        s[2] -= keep
+    if not keep:
+        s[0].release()
+
+
+def halve(host, why):
+    """Halve the number of concurrent requests to ``host`` for the rest of the process (at least 1): done at every HTTP
+    429, 5xx or timeout from it (the survey's halving rule); logged in EVENTS."""
+    s = _slot(host)
+    with _lock:
+        new = max(1, s[1] // 2)
+        s[2] += s[1] - new
+        s[1] = new
+        EVENTS.append(dict(host=host, why=why, limit=new, t=time.strftime("%Y-%m-%dT%H:%M:%S")))
 
 
 def _wait_turn(host):
@@ -203,11 +227,14 @@ def fetch(url, data=None, headers=None, timeout=None, retries=None, deadline=Non
     end = t0 + float(deadline or settings["deadline_s"])
     err, k = None, 0
     for k in range(int(retries) + 1):
-        with _slot(host):
+        _slot(host)[0].acquire()
+        try:
             _wait_turn(host)
             left = end - time.monotonic()
             if left <= 0:
                 break
+            with _lock:
+                COUNTS[host] = COUNTS.get(host, 0) + 1
             try:
                 req = urllib.request.Request(url, data, {"User-Agent": user_agent(), **(headers or {})}, method=method)
                 t = min(float(timeout), left)
@@ -217,11 +244,16 @@ def fetch(url, data=None, headers=None, timeout=None, retries=None, deadline=Non
                 if e.code != 429 and e.code < 500:
                     raise
                 err = e
+                halve(host, f"HTTP {e.code}")
             except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, http.client.HTTPException) as e:
                 if isinstance(getattr(e, "reason", e), ssl.SSLCertVerificationError):
                     raise ServiceError(f"{host}: {e.reason}: this Python has no usable certificate bundle (README, "
                                        "Troubleshooting: certificate errors)") from None
                 err = e
+                if isinstance(e, TimeoutError) or "timed out" in repr(e):
+                    halve(host, "timeout")
+        finally:
+            _release(host)
         wait = min(10 * 2 ** k, 300)
         if k == retries or time.monotonic() + wait >= end:
             break

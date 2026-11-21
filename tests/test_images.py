@@ -156,3 +156,15 @@ def test_gaia_falls_back_to_data_lab_grid(monkeypatch):
     assert len(esa) == 1 and len(lab) == 4 and sorted(S["ra"]) == sorted(ref[:, 0]) and len(ref) > 50
     images.gaia_stars(30.014, -19.99)                    # a neighbouring CCD: the same four boxes, from the cache
     assert len(esa) == 2 and len(lab) == 4
+
+
+def test_retrieve_uses_the_persistent_ccd_cache(monkeypatch, tmp_path):
+    """With CCD_CACHE set, a CCD is <cache>/<md5>_<hdu_idx + 1>.fits (the survey's format): a hit sends nothing."""
+    sent = []
+    fits_bytes = b"SIMPLE  =                    T" + b" " * (2880 - 30)
+    monkeypatch.setattr(images.net, "fetch", lambda url, **k: sent.append(url) or fits_bytes)
+    monkeypatch.setattr(images, "CCD_CACHE", str(tmp_path))
+    rec = dict(md5sum="0" * 32, hdu_idx=27, archive_filename="x/c4d_140301_030651_ooi_r_v1.fits.fz")
+    p = images.retrieve(rec, tmp_path / "tmp")
+    assert p == tmp_path / ("0" * 32 + "_28.fits") and len(sent) == 1 and sent[0].endswith("?hdus=0,28")
+    assert images.retrieve(rec, tmp_path / "other") == p and len(sent) == 1

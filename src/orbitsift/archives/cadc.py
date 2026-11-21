@@ -1,10 +1,11 @@
-"""CADC: CFHT MegaCam images (Elixir-processed 'p' files, public), cut on the server per CCD."""
+"""CADC: CFHT MegaCam images (Elixir-processed 'p' files, public): cut on the server per CCD, or (by id) whole CCD
+extensions by file name, cut here."""
 import io
 import urllib.parse
 
 import numpy as np
 
-from .. import net
+from .. import expindex, net
 from . import PAD, box, cache, stale, write_cut
 
 INSTRUMENTS = ("CFHT/MegaCam",)
@@ -40,13 +41,31 @@ def headers(oid):
     return out
 
 
+def ccd_by_id(oid, n):
+    """One whole extension of a MegaCam file, asked for by file name and extension number only (no pixel range, so
+    nothing about a position); kept in <ccd_cache>/cfht (images.CCD_CACHE, else <cache>/extend/cfht/ccd)."""
+    from pathlib import Path
+    from .. import images
+    p = (Path(images.CCD_CACHE) / "cfht" if images.CCD_CACHE else cache("cfht", "ccd", "x").parent) / f"{oid}_{n:02d}.fits.fz"
+    if not p.exists():
+        p.parent.mkdir(parents=True, exist_ok=True)
+        net.save(p, net.fetch(f"{BASE}{oid}.fits.fz?cutout=%5B{n}%5D", timeout=900))
+    return p
+
+
 def fetch(exp, pos, outdir):
-    net.require("cutouts")                  # the cutout box gives the target's position to ~2'
+    """The CCDs of a MegaCam exposure that hold the positions, cut around them. ``exp['by_id']``: the whole extension is
+    fetched by file name (``ccd_by_id``) and cut here; otherwise the cut is made by the server, which receives the box
+    (``net.require('cutouts')``)."""
+    by_id = exp.get("by_id")
+    if not by_id:
+        net.require("cutouts")              # the cutout box gives the target's position to ~2'
     from astropy.io import fits
     from astropy.wcs import WCS
     H = headers(exp["id"])
-    h0 = H[0] if "MJD-OBS" in H[0] else H[1]
-    mid = float(h0["MJD-OBS"]) + float(h0["EXPTIME"]) / 2 / 86400
+    hh = dict(H[1]) if len(H) > 1 else {}
+    hh.update({k: v for k, v in H[0].items() if k})
+    mid = expindex.mid_time(hh, "MegaCam")[0]       # shutter mid-time (MJD-OBS is the start of the observation)
     ra, dec = pos(mid, SITE)
     paths = []
     for n, h in enumerate(H[1:], 1):
@@ -55,16 +74,22 @@ def fetch(exp, pos, outdir):
         nx, ny = int(h.get("ZNAXIS1", h.get("NAXIS1"))), int(h.get("ZNAXIS2", h.get("NAXIS2")))
         hw = h.copy()
         hw["NAXIS"], hw["NAXIS1"], hw["NAXIS2"] = 2, nx, ny
-        b = box(WCS(hw), nx, ny, ra, dec, PAD / PIX)
+        pad = exp.get("pad", PAD)
+        b = box(WCS(hw), nx, ny, ra, dec, pad / PIX)
         if b is None:
             continue
         path = outdir / f"cfht_{exp['id']}_{n:02d}.fits.fz"
-        if stale(path, ra, dec, PAD / PIX):
-            cut = urllib.parse.quote(f"[{n}][{b[0] + 1}:{b[2]},{b[1] + 1}:{b[3]}]")
-            with fits.open(io.BytesIO(net.fetch(f"{BASE}{exp['id']}.fits.fz?cutout={cut}", timeout=600))) as f:
-                e = next(x for x in f if x.data is not None)          # the server shifts CRPIX to the cut
-                write_cut(path, e.data.astype(np.float32), e.header, mid, h0["EXPTIME"], exp["filt"], SITE, "MegaCam",
-                          f"{exp['id']}[{n}]", saturate=float(h.get("SATURATE", 65000)))
+        if stale(path, ra, dec, pad / PIX):
+            if by_id:
+                with fits.open(ccd_by_id(exp["id"], n)) as f:
+                    e = next(x for x in f if x.data is not None)
+                    write_cut(path, e.data[b[1]:b[3], b[0]:b[2]].astype(np.float32), e.header, mid, hh["EXPTIME"], exp["filt"],
+                              SITE, "MegaCam", f"{exp['id']}[{n}]", b[0], b[1], saturate=float(h.get("SATURATE", 65000)))
+            else:
+                cut = urllib.parse.quote(f"[{n}][{b[0] + 1}:{b[2]},{b[1] + 1}:{b[3]}]")
+                with fits.open(io.BytesIO(net.fetch(f"{BASE}{exp['id']}.fits.fz?cutout={cut}", timeout=600))) as f:
+                    e = next(x for x in f if x.data is not None)          # the server shifts CRPIX to the cut
+                    write_cut(path, e.data.astype(np.float32), e.header, mid, hh["EXPTIME"], exp["filt"], SITE, "MegaCam",
+                              f"{exp['id']}[{n}]", saturate=float(h.get("SATURATE", 65000)))
         paths.append(path)
     return paths
-

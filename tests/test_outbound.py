@@ -482,3 +482,48 @@ def test_recover_sends_nothing_with_local_astrometry(monkeypatch, tmp_path):
     assert cli.main(["recover", "--astrometry", str(fx / "2016_SS57_getobs.json"), "--catalogue", str(tmp_path / "c.npz"),
                      "--kernel", str(tmp_path / "k.bsp"), "-o", str(tmp_path / "r.json"), "--json"]) in (0, 1)
     assert not (tmp_path / "requests.log").exists()
+
+
+def _megacam(ra, dec):
+    """A fake MegaCam file: its header text (?fhead=true) and one whole extension (?cutout=[1]) as FITS bytes."""
+    from astropy.io import fits
+    p = fits.Header({"MJD-OBS": 59231.6456598, "EXPTIME": 60.118, "SHUTOPEN": "2021-01-17T15:29:47.405",
+                     "SHUTCLOS": "2021-01-17T15:30:47.497", "FILTER": "r.MP9602"})
+    e = fits.Header({"XTENSION": "BINTABLE", "ZNAXIS1": 400, "ZNAXIS2": 400, "CTYPE1": "RA---TAN", "CTYPE2": "DEC--TAN",
+                     "CRVAL1": ra, "CRVAL2": dec, "CRPIX1": 200.0, "CRPIX2": 200.0, "CD1_1": -0.187 / 3600, "CD1_2": 0.0,
+                     "CD2_1": 0.0, "CD2_2": 0.187 / 3600, "SHUTOPEN": 0.0})
+    hdr = (p.tostring(sep="\n") + "\n" + e.tostring(sep="\n") + "\n").encode()
+    w = {k: e[k] for k in ("CTYPE1", "CTYPE2", "CRVAL1", "CRVAL2", "CRPIX1", "CRPIX2", "CD1_1", "CD1_2", "CD2_1", "CD2_2")}
+    buf = io.BytesIO()
+    fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(np.zeros((400, 400), np.float32), header=fits.Header(w))]).writeto(buf)
+    return hdr, buf.getvalue()
+
+
+def test_cadc_by_id_sends_file_names_only_and_caches(monkeypatch, tmp_path):
+    """confirm's MegaCam path: headers by file name, then the whole extension by number; the cut is made here. Every
+    request is on the strict allowlist, none has a pixel range or a coordinate, and a second run sends nothing."""
+    from orbitsift.archives import cadc
+    hdr, ext = _megacam(RA + 0.01, DEC)
+    sent = []
+
+    def fetch(url, data=None, *a, **k):
+        net._check(url, data)
+        sent.append(url)
+        return hdr if url.endswith("fhead=true") else ext
+    monkeypatch.setattr(net, "fetch", fetch)
+    monkeypatch.setitem(net.settings, "strict", True)
+    monkeypatch.setattr(images, "CCD_CACHE", str(tmp_path / "ccd"))
+    exp = dict(archive="cadc", id="2576158p", mjd=59231.6456598, exptime=60.118, filt="r", inst="MegaCam", site="568", by_id=True)
+    pos = lambda mid, site: (np.array([RA]), np.array([DEC]))
+    paths = cadc.fetch(exp, pos, tmp_path / "cut")
+    assert len(paths) == 1 and sent == [cadc.BASE + "2576158p.fits.fz?fhead=true", cadc.BASE + "2576158p.fits.fz?cutout=%5B1%5D"]
+    assert not leaks(sent) and (tmp_path / "ccd" / "cfht" / "2576158p_01.fits.fz").exists()
+    from astropy.io import fits
+    mid = fits.getheader(paths[0], 0)["MJD-MID"]
+    assert 2.0 < (mid - (59231.6456598 + 60.118 / 172800)) * 86400 < 3.0            # the shutter mid-time
+    sent.clear()
+    paths[0].unlink()
+    cadc.fetch(exp, pos, tmp_path / "cut")
+    assert sent == []                         # headers and the extension come from the caches
+    with pytest.raises(net.OutboundBlocked):                 # the server-side cut needs --allow-cutouts
+        cadc.fetch(dict(exp, by_id=False), pos, tmp_path / "cut2")

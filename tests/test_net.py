@@ -83,3 +83,15 @@ def test_save_is_atomic(tmp_path):
     net.save(p, "ra,dec\n")
     net.save(p, b"ra,dec\n1,2\n")
     assert p.read_text() == "ra,dec\n1,2\n" and [x.name for x in tmp_path.iterdir()] == ["a.csv"]
+
+
+def test_503_halves_the_host_limit(server, monkeypatch):
+    """The survey's halving rule: every 429 / 5xx / timeout from a host halves its concurrent requests (at least 1)."""
+    monkeypatch.setitem(net.settings, "max_concurrent", 4)
+    monkeypatch.setattr(net, "_slots", {})
+    monkeypatch.setattr(net, "EVENTS", [])
+    host = server.split("//")[1]
+    with pytest.raises(net.ServiceError):
+        net.fetch(server + "/down", retries=1)
+    assert net._slot(host)[1] == 1 and [e["limit"] for e in net.EVENTS] == [2, 1]
+    assert net.fetch(server + "/") == b"ok"                       # still served, one at a time

@@ -10,6 +10,7 @@ import inspect
 import io
 import json
 import math
+import os
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -92,11 +93,19 @@ def ccd_path(rec, outdir):
     return Path(outdir) / f"{name}_{rec['hdu_idx']}.fits"
 
 
+CCD_CACHE = os.environ.get("ORBITSIFT_CCDCACHE", "")   # persistent CCD cache (confirm: [confirm] ccd_cache); "" = none
+
+
 def retrieve(rec, outdir):
     """Download one CCD (primary header + that HDU) of an archive record; returns the local path.
     Gotcha: the archive's hdu_idx counts extensions from 0, the retrieve endpoint counts the primary
-    HDU as 0, so the CCD is hdus=0,hdu_idx+1."""
-    path = ccd_path(rec, outdir)
+    HDU as 0, so the CCD is hdus=0,hdu_idx+1.
+    With CCD_CACHE set, the file is <CCD_CACHE>/<md5sum>_<hdu_idx + 1>.fits (the survey's cache format): a hit makes no
+    request and returns the cached path; a miss downloads there. The package never deletes from it."""
+    if CCD_CACHE:
+        path = Path(CCD_CACHE) / f"{rec['md5sum']}_{int(rec['hdu_idx']) + 1}.fits"
+    else:
+        path = ccd_path(rec, outdir)
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         b = net.fetch(f"{ARCHIVE}/api/retrieve/{rec['md5sum']}/?hdus=0,{rec['hdu_idx'] + 1}", timeout=600)
