@@ -339,3 +339,76 @@ def meas_key(x, st, rule, shifts):
     keys = {k: rule[k] for k in ("local_offsets", "controls", "fit_radius", "stamp")}
     s = json.dumps([x["exposure"], [round(v, 9) for v in st["state"]], round(st["t0"], 9), shifts, keys], sort_keys=True)
     return hashlib.sha1(s.encode()).hexdigest()[:20]
+
+
+# ---------------------------------------------------------------- fetch by exposure id, the measurement cache
+CONNECTOR = {"DECam": "noirlab", "MegaCam": "cadc"}       # HSC: request files only (smoka.request); frames measured when local
+TIME_SRC = {"DECam": "MJD-OBS+EXPTIME/2", "MegaCam": "SHUTOPEN/SHUTCLOS", "HSC": "MJD-STR/MJD-END"}
+
+
+def _cache(*parts):
+    from .config import cache_dir
+    p = cache_dir().joinpath("confirm", *parts)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def frames(x, ra, dec, tmp, log=print):
+    """Calibrated frames of exposure x (a plan entry) whose CCD holds one of the positions, fetched by exposure id only;
+    the cuts go to the folder tmp -> (frames, status). Status: ok | no_ccd | fetch_fail | frame_fail | not_fetched (HSC,
+    or not public)."""
+    from pathlib import Path
+    from . import archives
+    a = CONNECTOR.get(x["inst"])
+    if a is None or x.get("public", "1") not in ("1", "True", "true", ""):
+        return [], "not_fetched"
+    e = dict(archive=a, id=x["exposure"][:17] if x["inst"] == "DECam" else x["exposure"], mjd=x["mid"] - x["exptime"] / 172800,
+             exptime=x["exptime"], inst=x["inst"], site=x["site"], filt=x["band"], by_id=True)
+    ra, dec = np.atleast_1d(ra), np.atleast_1d(dec)
+    try:
+        paths = archives.connectors([a])[a].fetch(e, lambda m, s: (ra, dec), Path(tmp))
+    except extend.SKIP as ex:
+        log(f"  {x['exposure']}: fetch failed ({type(ex).__name__}: {str(ex)[:120]})")
+        return [], "fetch_fail"
+    out, err = [], None
+    for p in paths:
+        try:
+            fr = extend.Frame(str(p), float(ra[0]), float(dec[0]))
+        except extend.SKIP as ex:
+            err = repr(ex)[:150]
+            continue
+        fr.time_src = TIME_SRC[x["inst"]]
+        out.append(fr)
+    return out, "ok" if out else "frame_fail" if err else "no_ccd"
+
+
+def measure(x, st, rule=RULE, shifts=((0.0, 0.0),), log=print):
+    """Forced photometry on one planned exposure for the target and its twins, cached under <cache>/confirm/meas
+    (exposure, orbit state, shifts, the measurement keys of the rule) -> [(record, stamp or None)] per shift."""
+    import tempfile
+    shifts = [tuple(float(v) for v in s) for s in shifts]
+    k = meas_key(x, st, rule, shifts)
+    pj, pz = _cache("meas", k + ".json"), _cache("meas", k + ".npz")
+    if pj.exists():
+        R = json.loads(pj.read_text())
+        Z = dict(np.load(pz)) if pz.exists() else {}
+        return [(r, Z.get(str(i))) for i, r in enumerate(R)]
+    ra0, de0 = predict(st, x["mid"], x["site"])
+    pts = [p for sh in shifts for p in tracks(*shifted(ra0, de0, sh), x["pa"], rule)[:9]]
+    out = None
+    with tempfile.TemporaryDirectory(dir=_cache("cut", "x").parent) as tmp:
+        fs, status = frames(x, [p[0] for p in pts], [p[1] for p in pts], tmp, log)
+        for fr in fs:
+            got = measure_frame(fr, x, st, rule, shifts)
+            if got[0][0]["status"] == "measured":
+                out = got
+                break
+    out = out or [(dict(status=status if status != "ok" else "off_ccd"), None)] * len(shifts)
+    plan = dict(x, exp=x["exposure"])
+    out = [(dict(r, plan=plan, site=x["site"]), s) for r, s in out]
+    if status != "fetch_fail":                                  # a failed fetch is retried on the next run
+        net.save(pj, json.dumps([r for r, _ in out], default=float))
+        Z = {str(i): s for i, (_, s) in enumerate(out) if s is not None}
+        if Z:
+            np.savez_compressed(pz, **Z)
+    return out
