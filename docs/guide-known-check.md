@@ -11,7 +11,8 @@ good: at the dates it was observed.
 
 1. **Our orbit** (the internal fit of the whole arc) and 40 clones from its uncertainty (`orbit.sample`).
 2. **Every MPC orbit**, from the MPC's bulk files: `Distant.txt` (about 9,400 orbits of distant objects, downloaded once a
-   day into the cache) and, with `--mpcorb`, `MPCORB.DAT.gz` objects with a > 5.5 AU not in it. Each orbit is placed
+   day into the cache) and, with `--mpcorb`, `MPCORB.DAT.gz`; every orbit with aphelion Q >= 5 AU is kept, and for each
+   object only those with q <= 2 r and Q >= r / 2 at our distance r (no cut by rate of motion). Each orbit is placed
    where its own elements put it, at the first, middle and last date of its own observed arc (from the file's arc and
    last-date columns), and propagated locally (two-body, barycentric).
 3. **The screen** (`known.screen_epochs`, one vectorised pass over all orbits):
@@ -21,31 +22,34 @@ good: at the dates it was observed.
    - C, the plane: orbit poles within 1 deg and an A separation under 5 deg.
 4. **Local linkage** (`known.link`, nothing downloaded): our rows plus 5 positions of their orbit inside their arc, one
    free two-body fit from our orbit, 20 clones and their orbit; linkable if rms < 2" and every row < 5".
-5. **The decision** (`known.joint`), only for linkable pairs: their published astrometry from MPC get-obs (by
-   designation), the residuals of their rows from our orbit alone, and one joint fit of both sets.
+5. **The decision** (`known.joint`), for every pair with screen A or B, whatever the linkage says (a two-body link
+   fails on long arcs that a perturbed fit joins), and for C-only pairs that link: their published astrometry from MPC
+   get-obs (by designation), the residuals of their rows from our orbit alone, and one joint fit of both sets.
 
 ## The rule
 
 | Check | Rule |
 |---|---|
-| match | the joint fit uses >= 90% of the rows, rms < 0.4", every row of both sets < 1.5" |
-| possible | linkable, but the joint fit fails the rule: look at it (verdict `possible:<designation>`) |
+| match, strict | the joint fit uses >= 90% of the rows, 0 < rms < 0.4", every row of both sets < 1.5" |
+| match, loose | the same fit, every one of our rows < 1.5" and >= 80% of their rows < 1.5" (old discordant published rows) |
+| possible | internal backend only: a pair got the joint fit and fails both rules: look at it (verdict `possible:<designation>`); with `--backend findorb` such a pair is simply no match |
+
+A fit with rms 0 is degenerate (too few rows used) and counts as a failure. The pair's `joint.rule` says which rule
+matched.
 
 Positions only decide; magnitudes, sky motion or a similar plane are never enough. At the time of writing (15 Nov 2026),
 the cone checks of the survey it comes from had missed 15 designated objects: 14 found by this check in an audit of
 15 Nov 2026 and one caught the same day when a candidate was registered. The check also confirmed the 5 identifications
 already known and found no others.
 
-One rule differs from the survey's own runs. The extra objects taken from `MPCORB.DAT.gz` (`--mpcorb`) are those with
-a > 5.5 AU (`known.CHECK["a_min_mpcorb"]`), the same limit JPL's second pass uses; the survey kept those moving slower
-than 10" per hour instead. The two sets need not be identical; the survey's published results were obtained with
-the older rule.
+The catalogue cut, the forced joint fit and the loose rule follow the survey's audit of 21 Nov 2026; earlier versions
+took MPCORB objects with a > 5.5 AU only and decided linkable pairs only, with the strict rule.
 
 ## Privacy
 
 Nothing about your objects is sent anywhere. The only requests are the bulk catalogue downloads (`Distant.txt`,
 `MPCORB.DAT.gz`, the MPC site list for unknown station codes) and MPC get-obs queries that carry the designation of an
-already designated object, and only for the pairs that link locally. The result lists what was sent (`get_obs_sent`).
+already designated object, one per screened pair. The result lists what was sent (`get_obs_sent`).
 
 ## Find_Orb
 
@@ -72,7 +76,7 @@ orbitsift known-check syn.psv --dry-run
 
 ```
   fetch   mpc              Distant.txt (bulk orbits, once a day)
-  fetch   mpc_get_obs      published astrometry by designation, for linkable pairs only (usually 0-2) (count known after linking)
+  fetch   mpc_get_obs      published astrometry by designation, one per screened pair (count known after linking)
 would make 1 queries, download ~2 MB, take ~6-120 s; compute: orbit fit of OS0001, screen of every MPC orbit at its own dates, local linkage: seconds; nothing about the object is sent
 ```
 

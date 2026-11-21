@@ -132,7 +132,7 @@ behind them.
 | JPL sb_ident | `vet --ident` | seconds to minutes per field, one request at a time; two passes by default (`[vet] ident_two_pass`; `ident_backend = "skybot"` is faster but first-pass quality) |
 | JPL DE440s kernel | `libration`, `classify` | 32 MB once (astropy cache) |
 | CADC SSOIS, CADC data, ESO archive, MAST PS1 | `extend` | 20-120 s per SSOIS search (one per clone, 24 per iteration); cutouts of 0.2-2 MB, VST raw frames ~250 MB (deleted once cut) |
-| MPC bulk orbit files, MPC get-obs | `known-check` | Distant.txt 2 MB once a day (MPCORB.DAT.gz ~80 MB with `--mpcorb`); one get-obs query per linkable pair (usually 0-2), by designation |
+| MPC bulk orbit files, MPC get-obs | `known-check` | Distant.txt 2 MB once a day (MPCORB.DAT.gz ~80 MB with `--mpcorb`); one get-obs query per screened pair, by designation |
 | MPC validator | `export-ades --validate` | only when the user asks |
 | Fink broker (Rubin alerts) | `rubin` | 2 requests per tile and date range (~1 MB, seconds), cached; a shared service with no stated limits ("Do not abuse!"): tiles one after the other, and ask the user before a region of hundreds |
 

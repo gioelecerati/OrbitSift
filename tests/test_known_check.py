@@ -68,13 +68,13 @@ def test_get_obs_sends_only_the_designation(monkeypatch):
     assert known.get_obs("2018 GT15") == rows and len(sent) == 1           # cached
 
 
-def test_mpc_orbits_dedupes_and_filters_later_files(tmp_path):
+def test_mpc_orbits_dedupes_and_cuts_by_aphelion(tmp_path):
     import gzip
     p1, p2 = tmp_path / "Distant.txt", tmp_path / "MPCORB.DAT.gz"
     p1.write_text(FIX["distant"][0] + "\n")
     with gzip.open(p2, "wt") as f:                          # GT15 again (kept once), Eris (a 67.9) and Quaoar (a 43.2)
         f.write("\n".join(FIX["distant"]) + "\n")
-    C = known.mpc_orbits([p1, p2], a_min=60.0)
+    C = known.mpc_orbits([p1, p2], Q_min=60.0)                # aphelia 62.6, 97.7, 44.7 AU
     assert C["desig"].tolist() == ["2018 GT15", "136199"] and C["src"].tolist() == ["Distant.txt", "MPCORB.DAT.gz"]
     assert C["arc"][0] == "32 days" and C["ts"][0, 2] - C["ts"][0, 0] == 32
 
@@ -93,20 +93,103 @@ def test_cli_json(setup, tmp_path, monkeypatch, capsys):
     assert code == 0 and r["verdict"] == "known:2018 GT15" and r["get_obs_sent"] == ["2018 GT15"] and r["n_orbits"] == 3
 
 
+def _fake_findorb(monkeypatch, o, bad=(), value=0.05):
+    """external.findorb_fit faked: every residual ``value`` ["], the rows ``bad`` (index: offset ["]) rejected."""
+    from orbitsift import external
+
+    def fake(obs, sigma, site, epoch):
+        res = np.full((len(obs), 2), value)
+        for k, x in dict(bad).items():
+            res[k] = (x, 0.0)
+        return orbit.Orbit(o.x0, o.v0, o.t0, o.cov, 1.0, len(obs), 0.1, 2000.0, res), \
+            dict(findorb=dict(n_used=len(obs) - len(bad), n_rejected=len(bad), rejected=list(dict(bad))))
+    monkeypatch.setattr(external, "findorb_fit", fake)
+
+
+def _ours(arc):
+    return [dict(mjd=m, ra=r, dec=d, rmsRA=0.1, rmsDec=0.1, stn="W84", astCat="Gaia3") for m, r, d in zip(arc.mjd, arc.ra, arc.dec)]
+
+
 def test_findorb_backend_counts_rejected_rows(setup, monkeypatch):
     """--backend findorb: the decisive fit is Find_Orb's (faked here); a row it drops counts against 'used' (its default
-    20-year arc limit drops rows silently; external.findorb_fit refuses an answer with rows missing)."""
-    from orbitsift import external
+    20-year arc limit drops rows silently; external.findorb_fit refuses an answer with rows missing). One of their rows
+    at 3": the strict rule fails, the loose one (>= 80% of theirs < 1.5") matches, as 1997 CU29 in the survey's audit."""
     arc, C = setup
     o = orbit.fit(arc, 15.0, 200.0)
     rows = FIX["getobs"]["2018 GT15"]
+    _fake_findorb(monkeypatch, o, {0: 3.0})                # the earliest row (one of theirs), rejected
+    j = known.joint(arc, o, rows, backend="findorb", our_obs=_ours(arc))
+    assert j["used"] == 21 and j["count"] == 22 and j["theirs_max"] == 3.0
+    assert j["match"] and j["rule"] == "loose" and j["theirs_frac"] == 0.9
 
-    def fake(obs, sigma, site, epoch):
-        res = np.full((len(obs), 2), 0.05)
-        res[0] = (3.0, 0.0)                                # the earliest row (one of theirs), rejected
-        return orbit.Orbit(o.x0, o.v0, o.t0, o.cov, 1.0, len(obs), 0.1, 2000.0, res), \
-            dict(findorb=dict(n_used=len(obs) - 1, n_rejected=1, rejected=[0]))
-    monkeypatch.setattr(external, "findorb_fit", fake)
-    ours = [dict(mjd=m, ra=r, dec=d, rmsRA=0.1, rmsDec=0.1, stn="W84", astCat="Gaia3") for m, r, d in zip(arc.mjd, arc.ra, arc.dec)]
-    j = known.joint(arc, o, rows, backend="findorb", our_obs=ours)
-    assert j["used"] == 21 and j["count"] == 22 and j["theirs_max"] == 3.0 and not j["match"]     # a row at 3" fails the rule
+
+def test_loose_rule_needs_all_our_rows(setup, monkeypatch):
+    """The loose rule forgives THEIR old rows only: one of OUR rows at 3" fails both rules."""
+    arc, C = setup
+    o = orbit.fit(arc, 15.0, 200.0)
+    obs = sorted([dict(q, mine=True) for q in _ours(arc)] + [dict(t, mine=False) for t in known.their_rows(FIX["getobs"]["2018 GT15"])],
+                 key=lambda q: q["mjd"])
+    _fake_findorb(monkeypatch, o, {[q["mine"] for q in obs].index(True): 3.0})
+    j = known.joint(arc, o, FIX["getobs"]["2018 GT15"], backend="findorb", our_obs=_ours(arc))
+    assert j["ours_max"] == 3.0 and not j["match"] and j["rule"] is None
+
+
+def test_zero_rms_fit_is_a_failure(setup, monkeypatch):
+    arc, C = setup
+    o = orbit.fit(arc, 15.0, 200.0)
+    _fake_findorb(monkeypatch, o, value=0.0)
+    j = known.joint(arc, o, FIX["getobs"]["2018 GT15"], backend="findorb", our_obs=_ours(arc))
+    assert j["rms"] == 0 and not j["match"] and "zero rms" in j["why"]
+
+
+def test_failed_two_body_link_still_gets_the_joint_fit(setup, monkeypatch):
+    """The survey's 2026 AP33 / 2016 SZ57 cases: screen A or B true, the local two-body link fails (rms 15"), the
+    decisive fit with the published rows is made anyway and decides."""
+    arc, C = setup
+    monkeypatch.setattr(known, "link", lambda *a, **k: dict(rms=15.0, max=40.0, linkable=False))
+    asked = []
+    R = known.check(arc, C, obs_of=lambda d: asked.append(d) or FIX["getobs"][d], log=lambda *a: None)
+    p = R["pairs"][0]
+    assert asked == ["2018 GT15"] and not p["link"]["linkable"] and p["A"]
+    assert R["matches"] == ["2018 GT15"] and p["joint"]["rule"] == "strict"
+
+
+def _line(base, packed, name, a, e):
+    """An MPCORB line of the fixture with another packed designation, name, a and e."""
+    ln = base.ljust(202)
+    ln = packed.ljust(7) + ln[7:]
+    ln = ln[:70] + f"{e:9.7f}" + ln[79:]
+    ln = ln[:92] + f"{a:11.7f}" + ln[103:]
+    return ln[:166] + name.ljust(28) + ln[194:]
+
+
+def test_aphelion_cut_keeps_what_the_old_a_cut_dropped(tmp_path, setup):
+    """Q >= 5 AU from every file: an object with a 5.2 AU, e 0.1 (Q 5.7; the old a > 5.5 cut of MPCORB dropped it) is
+    kept, one with Q 4.4 is not. Per object the gate q <= 2 r and Q >= r / 2 at our distance r leaves both out."""
+    import gzip
+    arc, _ = setup
+    p1, p2 = tmp_path / "Distant.txt", tmp_path / "MPCORB.DAT.gz"
+    p1.write_text(FIX["distant"][0] + "\n")
+    with gzip.open(p2, "wt") as f:
+        f.write(_line(FIX["distant"][0], "K99X01A", "1999 XA", 5.2, 0.1) + "\n" + _line(FIX["distant"][0], "K99X01B", "1999 XB", 4.0, 0.1) + "\n")
+    C = known.mpc_orbits([p1, p2])
+    assert C["desig"].tolist() == ["2018 GT15", "1999 XA"] and abs(C["a"][1] - 5.2) < 1e-6
+    R = known.check(arc, C, obs_of=lambda d: FIX["getobs"][d], log=lambda *a: None)
+    assert R["gated"] == 1 and R["matches"] == ["2018 GT15"]          # 1999 XA: q 4.7 AU, far inside half our distance
+
+
+def test_identify_internal_backend_says_possible(setup, tmp_path, monkeypatch):
+    """confirm.identify: with the internal (two-body) backend a screened pair whose joint fit fails is possible:, never
+    none_found. Their published rows moved by 60" here, so nothing matches."""
+    from orbitsift import confirm
+    arc, C = setup
+    monkeypatch.setenv("ORBITSIFT_CACHE", str(tmp_path / "cache"))
+    g = tmp_path / "cache" / "known" / "getobs"
+    g.mkdir(parents=True)
+    moved = [dict(r, dec=str(float(r["dec"]) + 60 / 3600)) for r in FIX["getobs"]["2018 GT15"]]
+    (g / "2018_GT15.json").write_text(json.dumps(moved))
+    p = tmp_path / "Distant.txt"
+    p.write_text("\n".join(FIX["distant"]) + "\n")
+    rows = [dict(mid=m, ra=r, dec=d, sig=0.1, site=s) for m, r, d, s in zip(arc.mjd, arc.ra, arc.dec, arc.site)]
+    out = confirm.identify(rows, mpc=[p], log=lambda *a: None)
+    assert out["status"] == "possible:2018 GT15" and out["pairs"][0]["match"] is False

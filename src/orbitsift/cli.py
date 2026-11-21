@@ -887,7 +887,7 @@ def cmd_known_check(a, cfg):
     R = known.check(arc, C, o, obs_of=lambda d: sent.append(d) or known.get_obs(d, a.refresh), backend=a.backend, our_obs=obs,
                     rules=dict(known.CHECK, clones=a.clones))
     pairs = [{k: v for k, v in p.items() if k != "k"} for p in R["pairs"]]
-    possible = [p["desig"] for p in pairs if p["link"]["linkable"] and not p["match"]]
+    possible = [p["desig"] for p in pairs if "joint" in p and not p["match"]] if a.backend != "findorb" else []   # two-body cannot decide
     verdict = f"known:{R['matches'][0]}" if R["matches"] else f"possible:{possible[0]}" if possible else "none_found"
     print(f"{trk}: {R['n_orbits']} MPC orbits, {R['screened']} screened at their own dates, "
           f"{sum(p['link']['linkable'] for p in pairs)} linkable, matches: {', '.join(R['matches']) or 'none'}")
@@ -1413,7 +1413,7 @@ def dry_known_check(a, cfg):
     items = [dict(service="mpc", what="Distant.txt (bulk orbits, once a day)", cached=fresh("Distant.txt"), mb=2, s=(2, 30))]
     if a.mpcorb:
         items.append(dict(service="mpc", what="MPCORB.DAT.gz (bulk orbits, once a day)", cached=fresh("MPCORB.DAT.gz"), mb=80, s=(30, 600)))
-    items.append(dict(service="mpc_get_obs", what="published astrometry by designation, for linkable pairs only (usually 0-2)",
+    items.append(dict(service="mpc_get_obs", what="published astrometry by designation, one per screened pair",
                       cached=False, n=None, s=(2, 60)))
     return _plan(items, f"orbit fit of {trk}, screen of every MPC orbit at its own dates, local linkage: seconds; nothing about "
                  "the object is sent", (2, 30), trk=trk)
