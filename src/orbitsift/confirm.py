@@ -537,13 +537,13 @@ def _a_sig(o):
     return float(a), float(np.sqrt(max(J @ o.cov @ J, 0.0)))
 
 
-def _fit(rows, rule, backend, weights=None, start=None):
+def _fit(rows, rule, backend, weights=None, start=None, seed=None):
     """One fit of rows (dict ra, dec, mid, sig, site) -> (orbit, residual per row ["], used mask, info)."""
     sig = np.array([max(r["sig"], rule["sig_floor"]) for r in rows]) if weights is None else np.asarray(weights, float)
     if backend == "findorb":
         from .external import findorb_fit
         obs = [dict(mjd=r["mid"], ra=r["ra"], dec=r["dec"], rmsRA=s, rmsDec=s, stn=r["site"], astCat="Gaia3") for r, s in zip(rows, sig)]
-        res = findorb_fit(obs, rule["sigma"])
+        res = findorb_fit(obs, rule["sigma"], seed=seed)
         if res is None:
             return None, None, None, {}
         o, info = res
@@ -554,7 +554,8 @@ def _fit(rows, rule, backend, weights=None, start=None):
         used[order[info["findorb"]["rejected"]]] = False
         f = info["findorb"]
         a, asig = f["elements_helio"].get("a"), f["elements_helio"]["sigma"].get("a")
-        return o, rr, used, dict(rms=f.get("rms_used_arcsec"), a=a, a_sig=asig, backend="findorb", ephemeris=f.get("ephemeris"))
+        return o, rr, used, dict(rms=f.get("rms_used_arcsec"), a=a, a_sig=asig, backend="findorb", ephemeris=f.get("ephemeris"),
+                                 seed=f.get("seed"))
     arc = orbit.Arc([r["mid"] for r in rows], [r["ra"] for r in rows], [r["dec"] for r in rows], sig, [r["site"] for r in rows])
     o = None
     if start is not None:
@@ -587,22 +588,22 @@ def joint(rows, rule=RULE, backend="internal"):
     rms = info["rms"]
     a, asig = info.get("a"), info.get("a_sig")
     bound = bool(o.bound and a is not None and a > 0)
-    return dict(ok=True, orbit=o, rows=rows, used=int(used.sum()), count=len(rows), rms=rms, max=float(rr[used].max()),
+    return dict(ok=True, orbit=o, rows=rows, used=int(used.sum()), count=len(rows), rms=rms, max=float(rr[used].max()), seed=info.get("seed"),
                 residuals=[round(float(v), 3) for v in rr], dropped=dropped, a=a, a_sig=asig, bound=bound,
                 backend=info["backend"], rms_zero=bool(rms is not None and rms == 0))
 
 
-def loso(rows, rule=RULE, backend="internal", full=None):
+def loso(rows, rule=RULE, backend="internal", full=None, seed=None):
     """Leave-one-opposition-out: each opposition (gap > season_gap) left out in turn, the others predict its rows
-    (internal: a local fit from the full orbit; findorb: its rows weighted 999"). -> [dict(opp, first, n, pred_max,
-    rms_rest, passed)]."""
+    (internal: a local fit from the full orbit; findorb: its rows weighted 999", started from the full fit's ``seed``
+    as loso.py). -> [dict(opp, first, n, pred_max, rms_rest, passed)]."""
     lab = oppositions([r["mid"] for r in rows], rule["season_gap"])
     out = []
     for y in sorted(set(lab.tolist())):
         m = lab == y
         if backend == "findorb":
             w = [999.0 if k else max(r["sig"], rule["sig_floor"]) for r, k in zip(rows, m)]
-            o, rr, used, info = _fit(rows, rule, backend, weights=w)
+            o, rr, used, info = _fit(rows, rule, backend, weights=w, seed=seed)
             p = rr[m] if o is not None else None
             rest = info.get("rms")
         else:
@@ -783,7 +784,7 @@ def run(det, T, name="trk", rule_over=None, twins=4, backend="internal", registr
     kept = [dict(ra=r["ra"], dec=r["dec"], mid=r["mid"], sig=r["sig"], site=r["site"]) for r in ci + cn if r.get("ok")] + \
         [dict(ra=r["ra"], dec=r["dec"], mid=r["mid"], sig=r["sig"], site=r["site"]) for r in ci if r["status"] == "no_exposure"]
     J = joint(kept, rule, backend)
-    L = loso(J["rows"], rule, backend, J["orbit"]) if J.get("ok") and len(set(oppositions([r["mid"] for r in J["rows"]], rule["season_gap"]).tolist())) >= rule["loso_from_opp"] else []
+    L = loso(J["rows"], rule, backend, J["orbit"], J.get("seed")) if J.get("ok") and len(set(oppositions([r["mid"] for r in J["rows"]], rule["season_gap"]).tolist())) >= rule["loso_from_opp"] else []
     ident = identify(J["rows"] if J.get("ok") else kept, rule, backend, mpc, log) if kept else dict(status="not_run")
     reg = dict(status="not_run") if not registry else registry(J, kept)
     B = bar(ci, cn, J, L, ident, reg, complete, rule)

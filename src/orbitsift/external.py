@@ -30,7 +30,7 @@ def findorb_exe():
     return p
 
 
-def findorb_fit(obs, sigma=0.15, site="W84", epoch=None, timeout=600):
+def findorb_fit(obs, sigma=0.15, site="W84", epoch=None, timeout=600, seed=None):
     """Fit observations (dicts as ``ades.read``: mjd, ra, dec, rmsRA, rmsDec, stn, astCat) with Find_Orb.
 
     Weights: each row's rmsRA/rmsDec, else ``sigma`` ["]. Everything else is Find_Orb's own settings (its
@@ -38,7 +38,8 @@ def findorb_fit(obs, sigma=0.15, site="W84", epoch=None, timeout=600):
     refused. (Settings are not passed on fo's command line: fo writes them back into environ.dat.)
     ``epoch`` (JD) is where its own elements are shown. -> (orbit.Orbit at Find_Orb's fit epoch, with the
     residuals of every row, rejected ones included, as the internal fit; info dict), or None if fo finds no
-    orbit."""
+    orbit. ``seed``: Find_Orb's own start (info["findorb"]["seed"] of an earlier fit: epoch and its covar.json state
+    vector), passed as fo -v."""
     fo = findorb_exe()
     obs = sorted(obs, key=lambda o: o["mjd"])
     with tempfile.TemporaryDirectory(prefix="orbitsift-fo-") as d:
@@ -46,7 +47,8 @@ def findorb_fit(obs, sigma=0.15, site="W84", epoch=None, timeout=600):
                          None, stn=o.get("stn") or site, ast_cat=o.get("astCat") or "UNK") for o in obs]
         Path(d, "obs.psv").write_text("# version=2017\n" + ades.column_line() + "\n" + "\n".join(rows) + "\n")
         env = os.environ.get("ORBITSIFT_FINDORB_ENV")         # a Find_Orb settings file for this run (fo -D)
-        p = subprocess.run([fo, "obs.psv", "-O", d] + ([f"-tE{epoch:.6f}"] if epoch else []) + (["-D", env] if env else []), cwd=d, stdin=subprocess.DEVNULL,
+        p = subprocess.run([fo, "obs.psv", "-O", d] + ([f"-tE{epoch:.6f}"] if epoch else []) + (["-D", env] if env else [])
+                           + ([f"-v{seed[0]:.6f}," + ",".join(f"{q:.12f}" for q in seed[1:])] if seed else []), cwd=d, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=timeout)
         if p.returncode:
             raise RuntimeError(f"fo exited with {p.returncode}: {(p.stdout + p.stderr)[-500:]}")
@@ -74,7 +76,7 @@ def findorb_fit(obs, sigma=0.15, site="W84", epoch=None, timeout=600):
                     float(np.sqrt(np.mean(res ** 2))), float(np.ptp([q["mjd"] for q in obs])), res)
     info = dict(backend="findorb", findorb=dict(
         version=tot["Find_Orb_version_iso"][:10], ephemeris=pert[2].strip(), perturbers=pert[1], n_used=int(used.sum()),
-        n_rejected=int((~used).sum()), rejected=np.flatnonzero(~used).tolist(), rms_used_arcsec=el.get("rms_residual"),
+        n_rejected=int((~used).sum()), rejected=np.flatnonzero(~used).tolist(), seed=[float(cv["epoch"])] + list(cv["state_vect"]), rms_used_arcsec=el.get("rms_residual"),
         weighted_rms=el.get("weighted_rms_residual"), elements_helio=dict(
             epoch_jd_tt=el["epoch"], **{k: el.get(f) for k, f in NAMES.items()}, sigma={k: el.get(f + " sigma") for k, f in NAMES.items()})))
     return o, info
