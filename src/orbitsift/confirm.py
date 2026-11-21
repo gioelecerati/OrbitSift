@@ -730,7 +730,7 @@ def rates(p, modified, twins_run, nulls_run):
 
 
 def run(det, T, name="trk", rule_over=None, twins=4, backend="internal", registry=None, mpc=None, dry_run=False,
-        bulk_ok=False, bulk_ccds=500, check_rows=True, log=print):
+        bulk_ok=False, bulk_ccds=500, check_rows=True, search_mode=True, log=print):
     """`orbitsift confirm` on one track: det = [[ra, dec, UTC mjd, V or None], ...], T = expindex table. Strict
     outbound mode for the whole process; refuses without a contact (ValueError). check_rows=False stops after the stack
     stage (no row checks, fit or identity: the stack-only validation arm). -> report dict."""
@@ -779,6 +779,10 @@ def run(det, T, name="trk", rule_over=None, twins=4, backend="internal", registr
                            for sh, f, s in zip(shifts[1:], F[1:], S[1:])],
                     rates=rates(p, modified, [sum(tw), len(tw)], [S[0]["null_pass"], S[0]["null_tracks"]]),
                     requests=dict(net.COUNTS), halvings=list(net.EVENTS))
+    sx = [search(x, st, st["S"], rule, log) for x in pl["search"] if x["inst"] in CONNECTOR] if search_mode else []
+    complete &= not any(r["status"] == "fetch_fail" for r in sx)
+    acc, _ = accept_search([dict(q, sig=rule["sigma"]) for q in inp], search_rows(sx, st, rule), rule, backend)
+    new += [dict(r, kind="new", s68=max(r["sig"], rule["sig_floor"]) / 2) for r in acc]
     ci, cn = row_check(inp, T, rule, log), row_check(new, T, rule, log)
     complete &= not any(r.get("status") == "fetch_fail" for r in ci + cn)
     kept = [dict(ra=r["ra"], dec=r["dec"], mid=r["mid"], sig=r["sig"], site=r["site"]) for r in ci + cn if r.get("ok")] + \
@@ -793,9 +797,90 @@ def run(det, T, name="trk", rule_over=None, twins=4, backend="internal", registr
     tw = [s["passed"] for f, s in zip(F[1:], S[1:]) if f["nights"] >= rule["testable_nights"]]
     rep.update(verdict=v, tier=t, failed=fails, bar=B, complete=complete, stack=dict(features={k: v_ for k, v_ in F[0].items() if k != "null"},
                rule=S[0]), twins=[dict(offset=sh, passed=s["passed"], testable=f["nights"] >= rule["testable_nights"]) for sh, f, s in zip(shifts[1:], F[1:], S[1:])],
-               measurements=Rs[0], rows_input=ci, rows_new=cn, identity=ident, registry=reg, catalogue_search="not_run",
+               measurements=Rs[0], search=[{k: v for k, v in r.items() if k != "hits"} | dict(n_hits=len(r.get("hits", []))) for r in sx],
+               rows_input=ci, rows_new=cn, identity=ident, registry=reg, catalogue_search="not_run",
                joint={k: v_ for k, v_ in J.items() if k not in ("orbit", "rows")}, loso=L,
                foreign_rows=foreign_rows(ci, J["orbit"], rule) if J.get("ok") else [],
                rates=rates(p, modified, [sum(tw), len(tw)], [S[0]["null_pass"], S[0]["null_tracks"]]),
                requests=dict(net.COUNTS), halvings=list(net.EVENTS), look="pending" if t == "stack_confirmed" else None)
     return rep
+
+
+# ---------------------------------------------------------------- search mode for clouds of 1-60" (PREREG_OTHERARCH)
+def _merge(P, r):
+    """Points (n, 2) [deg] with duplicates within r ["] merged (cfm.pts)."""
+    keep = []
+    for a, d in P:
+        if all(3600 * math.hypot((a - k[0]) * math.cos(math.radians(d)), d - k[1]) > r for k in keep):
+            keep.append((a, d))
+    return np.array(keep).reshape(-1, 2)
+
+
+def _hits(fr, P, rule, R=None):
+    """Distinct point sources (> s_merge apart) with S/N >= row_snr and shape in the window from PSF fits at P."""
+    found = []
+    for a, d in P:
+        try:
+            m = extend.point(fr, a, d, rule["fit_radius"])
+        except (ValueError, IndexError, np.linalg.LinAlgError):
+            m = None
+        if ok_point(m, rule["fit_radius"], rule) and all(
+                3600 * math.hypot((m["ra"] - f["ra"]) * math.cos(math.radians(d)), m["dec"] - f["dec"]) > rule["s_merge"] for f in found):
+            found.append(m)
+    return found
+
+
+def search(x, st, S, rule=RULE, log=print):
+    """One exposure in search mode: PSF fits at every clone position (merged within s_merge), hits = sources within
+    max(1", q99 + s_offset_pad) of the nominal place; the same cloud rotated by 180 deg about the nominal place and
+    shifted by (+-90", 0), (0, +-90") as control arms (clean = mean hits <= s_ctl_mean). -> dict."""
+    import tempfile
+    Rc, Dc = orbit.predict(S, st["t0"], np.array([x["mid"]]), x["site"])
+    Rc, Dc = Rc[:, 0], Dc[:, 0]
+    P = _merge(np.c_[Rc, Dc], rule["s_merge"])
+    c = math.cos(math.radians(Dc[0]))
+    lim = max(1.0, x["q99"] + rule["s_offset_pad"])
+    out = dict(exposure=x["exposure"], q99=x["q99"], n_points=len(P), status="off_ccd")
+    with tempfile.TemporaryDirectory(dir=_cache("cut", "x").parent) as tmp:
+        fs, status = frames(dict(x, pad=max(160.0, 3 * x["q99"] + 150.0)), Rc[:1], Dc[:1], tmp, log)
+        out["status"] = status if status != "ok" else "off_ccd"
+        for fr in fs:
+            H = [h for h in _hits(fr, P, rule) if images._sep(h["ra"], h["dec"], Rc[0], Dc[0]) * 3600 <= lim]
+            ctl = [len(_hits(fr, np.c_[2 * Rc[0] - P[:, 0] + ox / 3600 / c, 2 * Dc[0] - P[:, 1] + oy / 3600], rule))
+                   for ox, oy in ((90, 0), (-90, 0), (0, 90), (0, -90))]
+            out.update(status="measured", hits=[dict(h, mid=fr.mid, site=fr.site, time_src=fr.time_src) for h in H], ctl_hits=ctl,
+                       clean=bool(np.mean(ctl) <= rule["s_ctl_mean"]))
+            break
+    return out
+
+
+def search_rows(results, st, rule=RULE):
+    """Rows from search mode: a hit counts only on a clean exposure and with a hit on another exposure of the same night
+    within s_same_night after the predicted motion is removed. -> list of rows (ra, dec, mid, sig, site)."""
+    good = [(r, h) for r in results if r.get("clean") for h in r.get("hits", [])]
+    out = []
+    for r, h in good:
+        n = expindex.night(h["mid"], h["site"])
+        ra0, de0 = predict(st, h["mid"], h["site"])
+        for r2, h2 in good:
+            if r2 is r or expindex.night(h2["mid"], h2["site"]) != n:
+                continue
+            ra1, de1 = predict(st, h2["mid"], h2["site"])
+            d = images._sep(h2["ra"] - (ra1 - ra0), h2["dec"] - (de1 - de0), h["ra"], h["dec"]) * 3600
+            if d <= rule["s_same_night"]:
+                out.append(dict(ra=h["ra"], dec=h["dec"], mid=h["mid"], sig=max(h["sig"], rule["sig_floor"]), site=h["site"], snr=h["snr"]))
+                break
+    return out
+
+
+def accept_search(base, new, rule=RULE, backend="internal"):
+    """Search-mode rows accepted by a joint fit with the existing rows: every new row's residual <= other_res_max, rms
+    <= other_rms_max, no existing row rejected (PREREG_OTHERARCH 6)."""
+    if not new:
+        return [], None
+    J = joint(base + new, rule, backend)
+    if not J.get("ok") or J["dropped"] or J["rms"] is None:
+        return [], J
+    res = J["residuals"][len(base):]
+    ok = J["rms"] <= rule["other_rms_max"] and all(v <= rule["other_res_max"] for v in res)
+    return (new if ok else []), J
