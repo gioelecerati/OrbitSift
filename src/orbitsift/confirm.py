@@ -516,3 +516,115 @@ def row_check(rows, T, rule=RULE, log=print):
                      mag=m.get("mag"), time_check_ms=0.0)
         out.append(r)
     return out
+
+
+# ---------------------------------------------------------------- joint refit, leave-one-opposition-out (fitv, judge, loso)
+def oppositions(mjd, gap):
+    """Opposition labels 0, 1, ... of UTC MJDs: a new one after a gap > gap days (not calendar years)."""
+    mjd = np.asarray(mjd, float)
+    o = np.argsort(mjd)
+    lab = np.empty(len(mjd), int)
+    lab[o] = np.cumsum(np.r_[True, np.diff(mjd[o]) > gap]) - 1
+    return lab
+
+
+def _a_sig(o):
+    """Barycentric a and its 1-sigma from the fit covariance (numerical Jacobian)."""
+    f = lambda s: orbit.elements(s[:3], s[3:])["a"]
+    s0 = o.state
+    a = f(s0)
+    J = np.array([(f(s0 + h) - f(s0 - h)) / (2 * h[k]) for k, h in enumerate(np.diag(np.maximum(np.abs(s0) * 1e-7, 1e-12)))])
+    return float(a), float(np.sqrt(max(J @ o.cov @ J, 0.0)))
+
+
+def _fit(rows, rule, backend, weights=None, start=None):
+    """One fit of rows (dict ra, dec, mid, sig, site) -> (orbit, residual per row ["], used mask, info)."""
+    sig = np.array([max(r["sig"], rule["sig_floor"]) for r in rows]) if weights is None else np.asarray(weights, float)
+    if backend == "findorb":
+        from .external import findorb_fit
+        obs = [dict(mjd=r["mid"], ra=r["ra"], dec=r["dec"], rmsRA=s, rmsDec=s, stn=r["site"], astCat="Gaia3") for r, s in zip(rows, sig)]
+        res = findorb_fit(obs, rule["sigma"])
+        if res is None:
+            return None, None, None, {}
+        o, info = res
+        order = np.argsort([r["mid"] for r in rows], kind="stable")
+        rr = np.empty(len(rows))
+        rr[order] = np.hypot(*o.residuals.T)
+        used = np.ones(len(rows), bool)
+        used[order[info["findorb"]["rejected"]]] = False
+        f = info["findorb"]
+        a, asig = f["elements_helio"].get("a"), f["elements_helio"]["sigma"].get("a")
+        return o, rr, used, dict(rms=f.get("rms_used_arcsec"), a=a, a_sig=asig, backend="findorb", ephemeris=f.get("ephemeris"))
+    arc = orbit.Arc([r["mid"] for r in rows], [r["ra"] for r in rows], [r["dec"] for r in rows], sig, [r["site"] for r in rows])
+    o = None
+    if start is not None:
+        from .lov import _local
+        o = _local(arc, start.x0, start.v0)
+    o = o or orbit.fit(arc, rule["r_min"], rule["r_max"])
+    if o is None:
+        return None, None, None, {}
+    rr = np.hypot(*o.residuals.T)
+    used = rr <= np.maximum(4 * sig, rule["other_res_max"])       # the internal fitter's rejection: > max(4 sigma, 1")
+    a, asig = _a_sig(o)
+    return o, rr, used, dict(rms=float(np.sqrt(np.mean(rr[used] ** 2))) if used.any() else None, a=a, a_sig=asig, backend="internal")
+
+
+def joint(rows, rule=RULE, backend="internal"):
+    """Joint fit of the kept rows; rows the fitter rejects are removed once and the fit redone, never iterated
+    (judge.py). rms = sqrt(mean(dRA^2 + dDec^2)) over the rows used (Find_Orb: its own rms). A fit with rms exactly 0
+    fails. -> dict(orbit, used, count, rms, max, dropped, a, a_sig, bound)."""
+    if len(rows) < 3:
+        return dict(ok=False, why="fewer than 3 rows", count=len(rows))
+    o, rr, used, info = _fit(rows, rule, backend)
+    dropped = []
+    if o is not None and not used.all():
+        dropped = [rows[k]["mid"] for k in np.flatnonzero(~used)]
+        rows = [r for r, u in zip(rows, used) if u]
+        o, rr, used, info = _fit(rows, rule, backend)
+    if o is None:
+        return dict(ok=False, why="no orbit", count=len(rows), dropped=dropped)
+    rms = info["rms"]
+    a, asig = info.get("a"), info.get("a_sig")
+    bound = bool(o.bound and a is not None and a > 0)
+    return dict(ok=True, orbit=o, rows=rows, used=int(used.sum()), count=len(rows), rms=rms, max=float(rr[used].max()),
+                residuals=[round(float(v), 3) for v in rr], dropped=dropped, a=a, a_sig=asig, bound=bound,
+                backend=info["backend"], rms_zero=bool(rms is not None and rms == 0))
+
+
+def loso(rows, rule=RULE, backend="internal", full=None):
+    """Leave-one-opposition-out: each opposition (gap > season_gap) left out in turn, the others predict its rows
+    (internal: a local fit from the full orbit; findorb: its rows weighted 999"). -> [dict(opp, first, n, pred_max,
+    rms_rest, passed)]."""
+    lab = oppositions([r["mid"] for r in rows], rule["season_gap"])
+    out = []
+    for y in sorted(set(lab.tolist())):
+        m = lab == y
+        if backend == "findorb":
+            w = [999.0 if k else max(r["sig"], rule["sig_floor"]) for r, k in zip(rows, m)]
+            o, rr, used, info = _fit(rows, rule, backend, weights=w)
+            p = rr[m] if o is not None else None
+            rest = info.get("rms")
+        else:
+            keep = [r for r, k in zip(rows, m) if not k]
+            o, rr, used, info = _fit(keep, rule, backend, start=full) if len(keep) >= 3 else (None, None, None, {})
+            p = None
+            if o is not None:
+                R, D = zip(*[predict(dict(state=o.state, t0=o.t0), r["mid"], r["site"]) for r, k in zip(rows, m) if k])
+                q = [r for r, k in zip(rows, m) if k]
+                p = images._sep(np.array(R), np.array(D), np.array([r["ra"] for r in q]), np.array([r["dec"] for r in q])) * 3600
+            rest = info.get("rms")
+        out.append(dict(opp=int(y), first=float(min(r["mid"] for r, k in zip(rows, m) if k)), n=int(m.sum()),
+                        pred_max=None if p is None else round(float(np.max(p)), 3), rms_rest=rest,
+                        passed=bool(p is not None and np.max(p) <= rule["loso_max"])))
+    return out
+
+
+def foreign_rows(checked, o, rule=RULE):
+    """Failed input rows compared with the final orbit (resid.py): one farther than foreign_row ["] may not belong."""
+    out = []
+    for r in checked:
+        if r.get("ok") is False and r["kind"] == "input":
+            ra, de = predict(dict(state=o.state, t0=o.t0), r["mid_in"], r.get("site", "W84"))
+            d = float(images._sep(ra, de, r["ra_in"], r["dec_in"]) * 3600)
+            out.append(dict(i=r["i"], sep=round(d, 3), possible_foreign=d > rule["foreign_row"]))
+    return out
