@@ -412,3 +412,107 @@ def measure(x, st, rule=RULE, shifts=((0.0, 0.0),), log=print):
         if Z:
             np.savez_compressed(pz, **Z)
     return out
+
+
+# ---------------------------------------------------------------- the row image check (vrow_a3, vg.meas_one, fitv)
+def ok_point(m, R, rule=RULE):
+    """vg.ok_pt: a point source with S/N >= row_snr, shape in the window, within R ["] of the place."""
+    lo, hi = rule["shape"]
+    return m is not None and m["snr"] >= rule["row_snr"] and lo <= m["shape"] <= hi and not m.get("masked") and m["offset"] <= R
+
+
+def point_check(x, ra, dec, R, rule=RULE, controls=True, log=print):
+    """PSF fit within R of (ra, dec) on exposure x, and the same fit at the control places of the CCD (cached) ->
+    dict(status, m, ctl_pass, ctl_n, mid, time_src, ccd)."""
+    import tempfile
+    k = hashlib.sha1(json.dumps([x["exposure"], round(ra, 8), round(dec, 8), R, controls, rule["controls"],
+                                 rule["row_snr"], rule["shape"]]).encode()).hexdigest()[:20]
+    pj = _cache("point", k + ".json")
+    if pj.exists():
+        return json.loads(pj.read_text())
+    out = dict(status="off_ccd")
+    with tempfile.TemporaryDirectory(dir=_cache("cut", "x").parent) as tmp:
+        fs, status = frames(x, [ra], [dec], tmp, log)
+        out["status"] = status if status != "ok" else "off_ccd"
+        for fr in fs:
+            px, py = fr.sky2pix(ra, dec)
+            if not (np.isfinite(px[0]) and 20 < px[0] < fr.r.shape[1] - 20 and 20 < py[0] < fr.r.shape[0] - 20):
+                continue
+            m = extend.point(fr, ra, dec, R)
+            C = []
+            if controls:
+                c = math.cos(math.radians(dec))
+                for dx, dy in extend.CONTROLS[:rule["controls"]]:
+                    try:
+                        C.append(ok_point(extend.point(fr, ra + dx / 3600 / c, dec + dy / 3600, R), R, rule))
+                    except (ValueError, IndexError, np.linalg.LinAlgError):
+                        pass
+            out = dict(status="measured", m=m, ctl_pass=int(sum(C)), ctl_n=len(C), mid=fr.mid, time_src=fr.time_src,
+                       ccd=fr.origin, wcs_rms=fr.wcs_rms)
+            break
+    if out["status"] != "fetch_fail":
+        net.save(pj, json.dumps(out, default=float))
+    return out
+
+
+def own_exposure(T, mid, rule=RULE):
+    """Index of the table exposure whose mid time is within row_time_match of mid, or None."""
+    d = np.abs(T["mjd_mid"] - mid) * 86400
+    j = int(np.argmin(d)) if len(d) else -1
+    return j if j >= 0 and d[j] <= rule["row_time_match"] else None
+
+
+def _x(T, j):
+    return {c: (float(T[c][j]) if c in expindex.FLOATS else str(T[c][j])) for c in expindex.COLUMNS} | \
+        dict(mid=float(T["mjd_mid"][j]), night=expindex.night(float(T["mjd_mid"][j]), str(T["site"][j])))
+
+
+def static_exposures(T, ra, dec, mid, band, rule=RULE):
+    """Other-epoch exposures holding a sky position (|dt| > static_dt, exptime >= static_min_exptime): same band first,
+    then longest, then nearest in time; at most static_n."""
+    m = (np.abs(T["mjd_mid"] - mid) > rule["static_dt"]) & (T["exptime"] >= rule["static_min_exptime"]) & np.isin(T["inst"], list(CONNECTOR))
+    ix = np.nonzero(m)[0]
+    if not len(ix):
+        return []
+    on = expindex.on_chip(T["inst"][ix], np.full(len(ix), ra), np.full(len(ix), dec), T["ra"][ix], T["dec"][ix],
+                          T["mjd_mid"][ix], 0.0) >= 0
+    ix = ix[on]
+    ix = sorted(ix, key=lambda j: (T["band"][j] != band, -float(T["exptime"][j]), abs(float(T["mjd_mid"][j]) - mid)))
+    return [_x(T, j) for j in ix[:rule["static_n"]]]
+
+
+def row_check(rows, T, rule=RULE, log=print):
+    """Every row on its own exposure (the table exposure within row_time_match of its time; none -> not_checkable,
+    kept as given): a point source within R = clip(3 s68, row_r) of the row and within row_cat_sep of it; for new
+    (unused) rows also at most ctl_max of the control places; and no point source at the same sky position on
+    static_n exposures of other epochs (a static positive fails the row). rows: dict(ra, dec, mid, kind 'input' |
+    'new', s68, band). The final row is the PSF position at the frame's header mid time. -> list of dict."""
+    out = []
+    for i, q in enumerate(rows):
+        R = float(np.clip(3 * q.get("s68", rule["row_s68"]), *rule["row_r"]))
+        r = dict(i=i, kind=q.get("kind", "input"), R=R, ra_in=q["ra"], dec_in=q["dec"], mid_in=q["mid"])
+        j = own_exposure(T, q["mid"], rule)
+        if j is None:
+            out.append(dict(r, status="no_exposure", checkable=False, ok=None, ra=q["ra"], dec=q["dec"], mid=q["mid"],
+                            sig=q.get("sig", rule["sigma"]), site=q.get("site", "W84"), time_src="as given"))
+            continue
+        x = _x(T, j)
+        c = point_check(x, q["ra"], q["dec"], R, rule, controls=True, log=log)
+        m = c.get("m")
+        sep = float(images._sep(m["ra"], m["dec"], q["ra"], q["dec"]) * 3600) if m else None
+        img_ok = c["status"] == "measured" and ok_point(m, R, rule) and sep <= rule["row_cat_sep"]
+        st = []
+        if img_ok:
+            for y in static_exposures(T, m["ra"], m["dec"], c["mid"], x["band"], rule):
+                s = point_check(y, m["ra"], m["dec"], R, rule, controls=False, log=log)
+                st.append(dict(exposure=y["exposure"], status=s["status"], positive=s["status"] == "measured" and ok_point(s.get("m"), R, rule)))
+        ctl_ok = r["kind"] != "new" or c.get("ctl_pass", 0) <= rule["ctl_max"]
+        ok = bool(img_ok and ctl_ok and not any(s["positive"] for s in st))
+        r.update(status=c["status"], checkable=True, own_frame=x["exposure"], snr=m and m["snr"], shape=m and m["shape"], cat_sep=sep,
+                 ctl_pass=c.get("ctl_pass"), ctl_n=c.get("ctl_n"), static=st, static_measured=sum(s["status"] == "measured" for s in st),
+                 static_positive=sum(s["positive"] for s in st), img_ok=bool(img_ok), ok=ok, band=x["band"], site=x["site"])
+        if ok:
+            r.update(ra=m["ra"], dec=m["dec"], mid=c["mid"], time_src=c["time_src"], sig=max(m["sig"], rule["sig_floor"]),
+                     mag=m.get("mag"), time_check_ms=0.0)
+        out.append(r)
+    return out
