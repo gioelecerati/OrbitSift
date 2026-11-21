@@ -45,7 +45,8 @@ def findorb_fit(obs, sigma=0.15, site="W84", epoch=None, timeout=600):
         rows = [ades.row("fit", o["mjd"], o["ra"], o["dec"], o.get("rmsRA") or sigma, o.get("rmsDec") or sigma, None, None,
                          None, stn=o.get("stn") or site, ast_cat=o.get("astCat") or "UNK") for o in obs]
         Path(d, "obs.psv").write_text("# version=2017\n" + ades.column_line() + "\n" + "\n".join(rows) + "\n")
-        p = subprocess.run([fo, "obs.psv", "-O", d] + ([f"-tE{epoch:.6f}"] if epoch else []), cwd=d, stdin=subprocess.DEVNULL,
+        env = os.environ.get("ORBITSIFT_FINDORB_ENV")         # a Find_Orb settings file for this run (fo -D)
+        p = subprocess.run([fo, "obs.psv", "-O", d] + ([f"-tE{epoch:.6f}"] if epoch else []) + (["-D", env] if env else []), cwd=d, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=timeout)
         if p.returncode:
             raise RuntimeError(f"fo exited with {p.returncode}: {(p.stdout + p.stderr)[-500:]}")
