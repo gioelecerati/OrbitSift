@@ -40,6 +40,7 @@ CONTROLS = np.r_[CONTROLS, np.c_[_rad * np.cos(_ang), _rad * np.sin(_ang)]]     
 RULES = dict(snr=5.0, dmag_point=1.0, static_snr=4.0, radius=2.0, radius2=1.0, wmin_frac=0.5, clip=4.0)
 ARCHIVES = archives.NAMES
 CUTOUTS = {"cadc", "ps1"}           # archives whose cutout requests carry a box around the target
+LS10 = True         # point(): mask Legacy Survey DR10 sources (confirm turns it off: it checks the static sky on other epochs)
 SKIP = (OSError, ValueError, IndexError, KeyError, TimeoutError, http.client.HTTPException, net.ServiceError)   # logged, not fatal
 
 
@@ -307,7 +308,7 @@ def point(fr, ra, dec, radius):
     sfit = float(np.hypot(e[1], e[2]) / np.sqrt(2) * ps)
     mag = float(fr.zp - 2.5 * np.log10(p[0])) if p[0] > 0 else None
     return dict(ra=a, dec=dd, sig=float(np.hypot(sfit, fr.wcs_rms)), sig_fit=sfit, snr=float(p[0] / e[0]) if e[0] > 0 else 0.0,
-                mag=mag, shape=float(abs(pf[3]) / s), offset=float(images._sep(a, dd, ra, dec) * 3600), masked=_ls_masked(fr, a, dd, mag))
+                mag=mag, shape=float(abs(pf[3]) / s), offset=float(images._sep(a, dd, ra, dec) * 3600), masked=LS10 and _ls_masked(fr, a, dd, mag))
 
 
 def _stamp(fr, x, y, h, r_in, r_core):

@@ -116,3 +116,226 @@ def _pick(by, have, rule):
             elif l:
                 l.pop(0)
     return sorted(take, key=lambda x: x["mid"])
+
+
+# ---------------------------------------------------------------- measurement
+def tracks(ra, dec, pa, rule=RULE):
+    """Track positions (forced.offsets): 0 the prediction, 1-8 the local offsets along / across the motion, then the
+    first ``controls`` of extend.CONTROLS (60-120")."""
+    c = math.cos(math.radians(dec))
+    p = math.radians(pa)
+    al, ac = (math.sin(p), math.cos(p)), (math.cos(p), -math.sin(p))          # unit (E, N)
+    P = [(0.0, 0.0)] + [(a * al[0] + b * ac[0], a * al[1] + b * ac[1]) for a, b in rule["local_offsets"]] + \
+        [tuple(v) for v in extend.CONTROLS[:rule["controls"]]]
+    return [(ra + e / 3600 / c, dec + n / 3600) for e, n in P]
+
+
+def shifted(ra, dec, shift):
+    """A sky offset (east, north ["]) applied to a position (forced2.pred)."""
+    d = dec + shift[1] / 3600
+    return ra + shift[0] / 3600 / math.cos(math.radians(d)), d
+
+
+def _flux(fr, ra, dec, h):
+    """Forced PSF flux and error in units of a G = 23 source, and the stamp (forced.flux)."""
+    x, y = fr.sky2pix(ra, dec)
+    if not (np.isfinite(x[0]) and np.isfinite(y[0])):
+        return None, None
+    im, o, sg = extend._stamp(fr, x[0], y[0], h, 12, 3 * fr.psf_s)
+    if im is None:
+        return None, None
+    f, e = images.psf_flux(im, x[0] - o[0], y[0] - o[1], fr.psf_s, sg)
+    u = 10 ** (0.4 * (fr.zp - 23.0))
+    return (f / u, e / u), (im / u, float(x[0] - o[0]), float(y[0] - o[1]))
+
+
+def predict(st, mjd, site):
+    R, D = orbit.predict(np.array([st["state"]]), st["t0"], np.array([mjd]), site)
+    return float(R[0, 0]), float(D[0, 0])
+
+
+def measure_frame(fr, x, st, rule=RULE, shifts=((0.0, 0.0),)):
+    """One calibrated frame, at its own header mid time, for the target and every shift (twins) -> list of
+    (record, stamp or None). Record = the survey's forced.py record: f [[flux, err] or None] per track, fit, ..."""
+    out = []
+    ra0, de0 = predict(st, fr.mid, fr.site)
+    for sh in shifts:
+        ra, de = shifted(ra0, de0, sh)
+        f0, s0 = _flux(fr, ra, de, rule["stamp"] // 2)
+        if f0 is None:
+            out.append((dict(status="off_ccd"), None))
+            continue
+        F = [f0] + [_flux(fr, a, d, rule["stamp"] // 2)[0] for a, d in tracks(ra, de, x["pa"], rule)[1:]]
+        try:
+            m = extend.point(fr, ra, de, rule["fit_radius"])
+        except (ValueError, IndexError, np.linalg.LinAlgError):
+            m = None
+        r = dict(status="measured", ccd=fr.path.split("/")[-1], frame_mid=fr.mid, time_src=getattr(fr, "time_src", ""),
+                 dt_s=round((fr.mid - x["mid"]) * 86400, 2), filt=fr.filt, exptime=fr.exptime, pixscale=fr.ps,
+                 fwhm=round(2.355 * fr.psf_s * fr.ps, 3), zp=round(fr.zp, 3), nstar=fr.nstar, wcs_rms=round(fr.wcs_rms, 3),
+                 ra=ra, dec=de, f=[None if v is None else [float(v[0]), float(v[1])] for v in F], fit=m,
+                 stamp_xy=[s0[1], s0[2]])
+        out.append((r, s0[0].astype(np.float32)))
+    return out
+
+
+# ---------------------------------------------------------------- features and the stack rule (feat.py)
+def _comb(fe):
+    fe = [v for v in fe if v is not None and v[1] > 0 and np.isfinite(v[0])]
+    if not fe:
+        return None
+    w = np.array([1 / v[1] ** 2 for v in fe])
+    f = np.array([v[0] for v in fe])
+    return float((w * f).sum() / w.sum() * math.sqrt(w.sum()))
+
+
+def _wmed(f, w):
+    o = np.argsort(f)
+    c = np.cumsum(w[o])
+    return float(f[o][np.searchsorted(c, 0.5 * c[-1])])
+
+
+def keep(M, j, rule=RULE):
+    """Outlier clip of track j: drop exposures whose flux is off the inverse-variance weighted median by more than
+    clip_err x err + clip_frac x |median| (a star or an artefact under the track on one exposure)."""
+    V = [(r, r["f"][j]) for r in M if r["f"][j] is not None and r["f"][j][1] > 0 and np.isfinite(r["f"][j][0])]
+    if len(V) < 2:
+        return [r for r, _ in V]
+    f = np.array([v[0] for _, v in V])
+    e = np.array([v[1] for _, v in V])
+    m = _wmed(f, 1 / e ** 2)
+    return [r for (r, v) in V if abs(v[0] - m) <= rule["clip_err"] * v[1] + rule["clip_frac"] * abs(m)]
+
+
+def flux_feats(M, j, rule=RULE):
+    """S/N_tot, jackknife (min over nights of S/N_tot with that night left out), nights and per-night S/N of track j."""
+    M = keep(M, j, rule)
+    by = {}
+    for r in M:
+        by.setdefault(r["plan"]["night"], []).append(r["f"][j])
+    tot = _comb([v for l in by.values() for v in l])
+    jk = min([_comb([v for n2, l in by.items() if n2 != n for v in l]) or -99 for n in by]) if len(by) >= 2 else None
+    sn = {n: _comb(l) for n, l in by.items()}
+    return tot, jk, sum((s or -99) >= 3 for s in sn.values()), sn
+
+
+def stack(M, Z, size=51):
+    """Inverse-variance weighted mean of the stamps, each shifted so its prediction is at the centre; weighted PSF
+    sigma [px]."""
+    c = size // 2
+    acc, wt, sg = np.zeros((size, size)), 0.0, []
+    for r in M:
+        e = r["plan"]["exp"]
+        if e not in Z or not r["f"][0] or r["f"][0][1] <= 0:
+            continue
+        sx, sy = r["stamp_xy"]
+        w = 1 / r["f"][0][1] ** 2
+        acc += w * ndimage.shift(Z[e].astype(float), (c - sy, c - sx), order=1)
+        wt += w
+        sg.append((w, r["fwhm"] / 2.355 / r.get("pixscale", images.PIX)))
+    if not wt:
+        return None, None
+    return acc / wt, sum(a * b for a, b in sg) / sum(a for a, _ in sg)
+
+
+def centroid(im, s, hw, ps):
+    """Gaussian (fixed sigma s px) + background fit in a (2 hw + 1)^2 box at the centre of the stack -> offset from the
+    centre ["] and amplitude S/N (noise from the outer ring)."""
+    c = im.shape[0] // 2
+    a, b = c - hw, c + 1 + hw
+    box = im[a:b, a:b]
+    yy, xx = np.mgrid[a:b, a:b]
+    ring = np.ones_like(im, bool)
+    ring[c - 15:c + 16, c - 15:c + 16] = False
+    noise = 1.4826 * np.median(np.abs(im[ring] - np.median(im[ring])))
+
+    def res(p):
+        return (p[0] * np.exp(-((xx - p[1]) ** 2 + (yy - p[2]) ** 2) / (2 * s * s)) + p[3] - box).ravel() / noise
+    try:
+        r = optimize.least_squares(res, [max(im[c - 2:c + 3, c - 2:c + 3].max(), 1e-3 * noise), float(c), float(c), float(np.median(box))],
+                                   bounds=([-np.inf, a, a, -np.inf], [np.inf, b - 1, b - 1, np.inf]))
+        J = r.jac
+        snr = r.x[0] / math.sqrt(np.linalg.inv(J.T @ J)[0, 0])
+    except (ValueError, np.linalg.LinAlgError):
+        return None, None
+    return float(math.hypot(r.x[1] - c, r.x[2] - c) * ps), float(snr)
+
+
+def features(R, Z, rule=RULE):
+    """Features of one target (feat.feats): R {exposure: record}, Z {exposure: stamp}."""
+    M = [r for r in R.values() if r.get("status") == "measured" and r.get("f") and r["f"][0]]
+    nights = sorted({r["plan"]["night"] for r in M})
+    seas = []
+    for t in sorted(r["plan"]["mid"] for r in M):
+        if not seas or t - seas[-1] > rule["season_gap"]:
+            seas.append(t)
+        else:
+            seas[-1] = t
+    nt = 1 + len(rule["local_offsets"]) + rule["controls"]
+    tr = [flux_feats(M, j, rule) for j in range(nt)] if M else [(None, None, 0, {})] * nt
+    im, s = stack(keep(M, 0, rule), Z, rule["stamp"]) if M else (None, None)
+    ps = float(np.median([r.get("pixscale", images.PIX) for r in M])) if M else images.PIX
+    off, csnr = centroid(im, s, rule["centroid_box"], ps) if im is not None else (None, None)
+    return dict(n_meas=len(M), nights=len(nights), seasons=len(seas), snr_tot=tr[0][0], jk=tr[0][1], n3=tr[0][2], off=off,
+                csnr=csnr, night_snr={str(k): v for k, v in tr[0][3].items()}, null=[(t[0], t[1], t[2]) for t in tr[1:]])
+
+
+def stack_rule(f, rule=RULE):
+    """The frozen stack rule (feat.rule): >= testable_nights nights, S/N_tot >= snr_tot, jackknife >= jk, stacked
+    centroid within ``centroid`` of the prediction, S/N_tot above every local track, at most null_max of the null
+    tracks meeting the flux part -> dict(passed, failed [names], null_pass)."""
+    T, J = rule["snr_tot"], rule["jk"]
+    fp = lambda tot, jk: tot is not None and jk is not None and tot >= T and jk >= J
+    nloc = len(rule["local_offsets"])
+    npass = sum(fp(t[0], t[1]) for t in f["null"])
+    failed = [k for k, bad in (
+        ("nights", f["nights"] < rule["testable_nights"]),
+        ("snr_tot", not (f["snr_tot"] is not None and f["snr_tot"] >= T)),
+        ("jk", not (f["jk"] is not None and f["jk"] >= J)),
+        ("centroid", f["off"] is None or f["off"] > rule["centroid"]),
+        ("local", f["snr_tot"] is None or any(t[0] is not None and t[0] >= f["snr_tot"] for t in f["null"][:nloc])),
+        ("nulls", npass > rule["null_max"])) if bad]
+    return dict(passed=not failed, failed=failed, null_pass=npass, null_tracks=sum(t[0] is not None for t in f["null"]))
+
+
+def null_pass(f, rule=RULE):
+    """Null tracks meeting the flux part of the rule (no centroid test), and null tracks measured."""
+    T, J = rule["snr_tot"], rule["jk"]
+    return (sum(t[0] is not None and t[1] is not None and t[0] >= T and t[1] >= J for t in f["null"]),
+            sum(t[0] is not None for t in f["null"]))
+
+
+def positions(R, rule=RULE):
+    """Per-exposure PSF rows of a passing stack (verdict2.positions): own exposure, fit S/N >= pos_snr, offset <=
+    pos_offset, shape in the window, kept by the clip."""
+    M = [r for r in R.values() if r.get("status") == "measured" and r.get("f") and r["f"][0]]
+    K = {id(r) for r in keep(M, 0, rule)}
+    lo, hi = rule["shape"]
+    out = []
+    for r in M:
+        m = r.get("fit")
+        if m and id(r) in K and m["snr"] >= rule["pos_snr"] and m["offset"] <= rule["pos_offset"] and lo <= m["shape"] <= hi \
+                and not m.get("masked"):
+            out.append(dict(exp=r["plan"]["exp"], ccd=r.get("ccd"), mjd_mid=r["frame_mid"], night=r["plan"]["night"],
+                            band=r.get("filt"), ra=m["ra"], dec=m["dec"], snr=round(m["snr"], 2),
+                            sig=round(max(m.get("sig", float("nan")), rule["sig_floor"]), 3), mag_G23=round(m["mag"], 2),
+                            offset=round(m["offset"], 3), forced_snr=round(r["f"][0][0] / r["f"][0][1], 2),
+                            time_src=r.get("time_src", ""), site=r.get("site", "W84")))
+    return sorted(out, key=lambda z: z["mjd_mid"])
+
+
+def twin_offsets(n, rule=RULE, seed=None):
+    """n fixed sky offsets (east, north ["]) of 20-50" in random directions (sel2: random.Random(twin_seed))."""
+    rs = random.Random(rule["twin_seed"] if seed is None else seed)
+    out = []
+    for _ in range(n):
+        a, r = rs.uniform(0, 2 * math.pi), rs.uniform(*rule["twin_r"])
+        out.append((r * math.sin(a), r * math.cos(a)))
+    return out
+
+
+def meas_key(x, st, rule, shifts):
+    """Measurement cache key: exposure, orbit state, shifts and the measurement keys of the rule."""
+    keys = {k: rule[k] for k in ("local_offsets", "controls", "fit_radius", "stamp")}
+    s = json.dumps([x["exposure"], [round(v, 9) for v in st["state"]], round(st["t0"], 9), shifts, keys], sort_keys=True)
+    return hashlib.sha1(s.encode()).hexdigest()[:20]
