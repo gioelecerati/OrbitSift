@@ -628,3 +628,66 @@ def foreign_rows(checked, o, rule=RULE):
             d = float(images._sep(ra, de, r["ra_in"], r["dec_in"]) * 3600)
             out.append(dict(i=r["i"], sep=round(d, 3), possible_foreign=d > rule["foreign_row"]))
     return out
+
+
+# ---------------------------------------------------------------- the tiers
+def bar(inp, new, J, L, identity, registry, complete, rule=RULE):
+    """The registration bar (INDEP_REG), item by item -> dict(item: dict(ok, value, need)). inp / new: row_check
+    results of the input rows and of the new rows; J: joint; L: loso of the kept rows."""
+    g = rule["season_gap"]
+    ok_in = [r for r in inp if r.get("ok")]
+    ok_new = [r for r in new if r.get("ok")]
+    opp_in = len(set(oppositions([r["mid"] for r in ok_in], g).tolist())) if ok_in else 0
+    in_nights = {expindex.night(r["mid"], r["site"]) for r in ok_in}
+    un_nights = sorted({expindex.night(r["mid"], r["site"]) for r in ok_new} - in_nights)
+    kept = ok_in + ok_new
+    opp_all = len(set(oppositions([r["mid"] for r in kept], g).tolist())) if kept else 0
+    fit_ok = bool(J.get("ok") and J["rms"] is not None and not J["rms_zero"] and J["rms"] <= rule["rms_max"] and J["bound"]
+                  and J["a_sig"] is not None and J["a_sig"] < rule["asig_frac"] * J["a"])
+    if opp_all >= rule["loso_from_opp"]:
+        worst = max([x["pred_max"] for x in L if x["pred_max"] is not None], default=None)
+        i4 = dict(ok=bool(L and all(x["passed"] for x in L)), value=worst, need=f"<= {rule['loso_max']}\" (leave-one-opposition-out)")
+    else:
+        i4 = dict(ok=len(un_nights) >= rule["unused_nights_2opp"], value=len(un_nights),
+                  need=f">= {rule['unused_nights_2opp']} unused nights (2 oppositions)")
+    ident = identity.get("status") == "none_found" and registry.get("status") == "checked" and not registry.get("duplicates")
+    return {"1_images": dict(ok=opp_in >= rule["opp_min"], value=opp_in, need=f">= {rule['opp_min']} oppositions of input rows on their images"),
+            "2_unused": dict(ok=len(un_nights) >= rule["unused_nights_min"], value=len(un_nights), need=f">= {rule['unused_nights_min']} confirmed unused night"),
+            "3_fit": dict(ok=fit_ok, value=dict(rms=J.get("rms"), bound=J.get("bound"), a=J.get("a"), a_sig=J.get("a_sig")),
+                          need=f"rms <= {rule['rms_max']}\", sigma_a < {rule['asig_frac']} a, rms > 0"),
+            "4_arc": i4,
+            "5_static": dict(ok=not any(r.get("static_positive") for r in kept), value=sum(bool(r.get("static_positive")) for r in kept), need="0"),
+            "6_identity": dict(ok=ident, value=dict(identity=identity.get("status"), registry=registry.get("status")), need="none_found, registry checked"),
+            "7_complete": dict(ok=bool(complete), value=bool(complete), need="no failed fetch")}
+
+
+def tier(B, S, testable):
+    """The image tier: full_bar | stack_confirmed | probable | not_confirmed | not_testable. B: bar(); S: stack_rule()
+    or None. probable (narrow): items 1, 3 and 5 hold, the identity is not a match, only the unused-night items (2, 4
+    on two oppositions) fail; a failed leave-one-opposition-out is evidence against."""
+    fails = [k for k, v in B.items() if not v["ok"]]
+    if not fails:
+        return "full_bar", []
+    if S and S["passed"]:
+        return "stack_confirmed", fails
+    loso_failed = "4_arc" in fails and "leave-one" in B["4_arc"]["need"]
+    if set(fails) <= {"2_unused", "4_arc", "6_identity", "7_complete"} and not loso_failed and \
+            not str(B["6_identity"]["value"]["identity"]).startswith("known:") and {"2_unused", "4_arc"} & set(fails):
+        return "probable", fails
+    if not testable and not B["1_images"]["value"]:
+        return "not_testable", fails
+    return "not_confirmed", fails
+
+
+def verdict(t, identity, registry, complete, J):
+    """Verdict string from the tier and the overrides (identity, duplicates, incomplete, no bound orbit)."""
+    s = identity.get("status", "")
+    if s.startswith(("known:", "possible:")):
+        return s
+    if registry.get("duplicates"):
+        return f"duplicate:{registry['duplicates'][0]}"
+    if J.get("ok") and not J.get("bound") and t in ("not_confirmed", "not_testable"):
+        return "no_bound_orbit"
+    if not complete and t in ("not_confirmed", "not_testable", "probable"):
+        return "incomplete"
+    return t
