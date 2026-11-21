@@ -198,7 +198,7 @@ MPC_URLS = {"Distant.txt": "https://minorplanetcenter.net/iau/MPCORB/Distant.txt
 GET_OBS = "https://data.minorplanetcenter.net/api/get-obs"
 CHECK = dict(clones=40, chi=5.0, sig_floor_deg=0.01, near_deg=5.0, b_deg=0.3, pole_deg=1.0, link_starts=20, link_rms=2.0,
              link_max=5.0, match_used=0.9, match_rms=0.4, match_max=1.5, loose_their_frac=0.8, their_sigma=0.3, Q_min=5.0,
-             gate_q=2.0, gate_Q=0.5)
+             gate_q=2.0, gate_Q=0.5, dup_dt=120.0, dup_sep=2.0, orbit_gate=600.0)
 _UNP = {c: k for k, c in enumerate("0123456789ABCDEFGHIJKLMNOPQRSTUV")}
 
 
@@ -540,3 +540,83 @@ def check(arc, C, o=None, obs_of=get_obs, backend="internal", our_obs=None, rule
     P.sort(key=lambda p: (not p["match"], p["link"]["rms"] if p["link"]["rms"] is not None else 1e9))
     return dict(status="checked", n_orbits=int(len(C["epoch"])), gated=int(len(g)), screened=len(P), matches=[p["desig"] for p in P if p["match"]], pairs=P)
 
+
+# ---------------------------------------------------------------- registry / duplicate check (local only)
+def registry_tracks(paths):
+    """ADES PSV files or folders (every *.psv below) -> {track: rows} (``ades.read``: trkSub, else provID, else permID;
+    a track in several files is merged)."""
+    from pathlib import Path
+
+    from . import ades
+    out = {}
+    for p in map(Path, paths):
+        for f in sorted(p.rglob("*.psv")) if p.is_dir() else [p]:
+            for t, rows in ades.read(f).items():
+                out.setdefault(t, []).extend(rows)
+    return {t: sorted(v, key=lambda r: r["mjd"]) for t, v in out.items()}
+
+
+def _rarc(rows, rules):
+    """orbit.Arc of rows as confirm keeps them (mid, sig, site) or as ades.read gives them (mjd, rmsRA/rmsDec, stn)."""
+    from . import orbit
+    rows = sorted(rows, key=lambda r: r.get("mid", r.get("mjd")))
+    sig = [r.get("sig") or max(r.get("rmsRA") or 0, r.get("rmsDec") or 0) or rules["their_sigma"] for r in rows]
+    return orbit.Arc([r.get("mid", r.get("mjd")) for r in rows], [r["ra"] for r in rows], [r["dec"] for r in rows], sig,
+                     [r.get("site") or r.get("stn") or "W84" for r in rows])
+
+
+def _offsets(o, a, idx=None):
+    """Offsets ["] of orbit o (two-body) from the rows ``idx`` of arc a (all rows if None)."""
+    from . import orbit
+    if idx is not None:
+        a = orbit.Arc(a.mjd[idx], a.ra[idx], a.dec[idx], a.sigma[idx], a.site[idx])
+    s = _at(np.r_[o.x0, o.v0][None], [o.t0], a.t0)[0]
+    r = a.residuals(s[:3], s[3:]) * np.r_[a.sigma, a.sigma]
+    return np.hypot(r[:len(a)], r[len(a):])
+
+
+def registry_check(rows, orbit_, registry, rule=None, log=print):
+    """Is this object already in the registry (the user's registered objects and other candidates)? All local.
+    rows: our rows (dicts mid|mjd, ra, dec, sig|rmsRA, site|stn); orbit_: our orbit.Orbit (None: fitted here);
+    registry: {track: rows} or ADES PSV paths (``registry_tracks``). (a) row duplicates: a registry row within ``dup_dt``
+    s and ``dup_sep``"; (b) each track's own orbit (fitted from its rows) at our first, middle and last row; (c) our orbit
+    at the first, middle and last row of each track (covers tracks with no or a bad fit). A track closer than
+    ``orbit_gate``" at all three rows in (b) or (c) gets a two-body joint fit of both row sets with the match rule of
+    ``joint`` (strict or loose). -> dict(status "checked", duplicates [track], row_duplicates, pairs)."""
+    from . import orbit
+    R = dict(CHECK, **(rule or {}))
+    if not isinstance(registry, dict):
+        registry = registry_tracks(registry)
+    a = _rarc(rows, R)
+    o = orbit_ or orbit.fit(a, R.get("r_min", 15.0), R.get("r_max", 200.0))
+    three = lambda n: [0, n // 2, n - 1]
+    dups, pairs = [], []
+    for t, rr in registry.items():
+        b = _rarc(rr, R)
+        dt = np.abs(a.mjd[:, None] - b.mjd[None]) * 86400 < R["dup_dt"]
+        i, j = np.nonzero(dt)
+        same = [(int(x), int(y)) for x, y in zip(i, j) if _sep(a.ra[x], a.dec[x], b.ra[y], b.dec[y]) < R["dup_sep"]]
+        if same:
+            dups.append(dict(track=t, rows=[(float(a.mjd[x]), float(b.mjd[y])) for x, y in same]))
+        ob = orbit.fit(b, R.get("r_min", 15.0), R.get("r_max", 200.0)) if len(b) >= 3 else None
+        fwd = float(_offsets(ob, a, three(len(a))).max()) if ob is not None else None
+        rev = float(_offsets(o, b, three(len(b))).max()) if o is not None else None
+        if not (min(x for x in (fwd, rev, np.inf) if x is not None) < R["orbit_gate"]):
+            continue
+        ab = a.extend(b.mjd, b.ra, b.dec, sigma=b.sigma, site=b.site)
+        starts = [(lambda s: (s[:3], s[3:]))(_at(np.r_[q.x0, q.v0][None], [q.t0], ab.t0)[0]) for q in (o, ob) if q is not None]
+        best = _fit_from(ab, starts)
+        p = dict(track=t, fwd_max=None if fwd is None else round(fwd, 1), rev_max=None if rev is None else round(rev, 1))
+        if best is None:
+            p.update(match=False, why="no joint fit")
+        else:
+            _decide(p, len(ab), len(ab), best[0], best[1][:len(a)], best[1][len(a):], R)
+        pairs.append(p)
+        log(f"  registry {t}: (b) {p['fwd_max']}\" (c) {p['rev_max']}\" -> joint {p.get('rms')}\" {'DUPLICATE' if p['match'] else 'no match'}")
+    names = [d["track"] for d in dups] + [p["track"] for p in pairs if p["match"]]
+    return dict(status="checked", n_tracks=len(registry), duplicates=list(dict.fromkeys(names)), row_duplicates=dups, pairs=pairs)
+
+
+def batch_check(tracks, rule=None, log=print):
+    """(d) inside a batch: every track against every other one, both ways ({track: rows} -> {track: registry_check})."""
+    return {t: registry_check(rr, None, {u: v for u, v in tracks.items() if u != t}, rule, log) for t, rr in tracks.items()}
