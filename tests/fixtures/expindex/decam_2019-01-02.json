@@ -1,0 +1,126 @@
+[
+{
+"META": {
+"endpoint": "adv_search/find"
+},
+"PARAMETERS": {
+"limit": 20000,
+"format": "json",
+"default_limit": 1000,
+"default_offset": 0,
+"default_sort": "md5sum",
+"oldest": null,
+"previd": null,
+"last": 20000,
+"json_payload": {
+"outfields": [
+"archive_filename",
+"dateobs_min",
+"exposure",
+"ifilter",
+"ra_center",
+"dec_center",
+"release_date"
+],
+"search": [
+[
+"instrument",
+"decam"
+],
+[
+"proc_type",
+"instcal"
+],
+[
+"prod_type",
+"image"
+],
+[
+"caldat",
+"2019-01-02",
+"2019-01-02"
+]
+]
+}
+},
+"HEADER": {
+"dec_center": "np.float64",
+"archive_filename": "str",
+"dateobs_min": "str",
+"ra_center": "np.float64",
+"exposure": "np.float64",
+"release_date": "datetime64",
+"ifilter": "category",
+"file:dec_center": "np.float64",
+"file:archive_filename": "str",
+"file:dateobs_min": "str",
+"file:ra_center": "np.float64",
+"file:exposure": "np.float64",
+"file:release_date": "datetime64",
+"file:ifilter": "category"
+}
+},
+{
+"dec_center": 24.662,
+"archive_filename": "/net/archive/pipe/20190102/ct4m/2014B-0404/c4d_190103_005936_ooi_z_ls9.fits.fz",
+"dateobs_min": "2019-01-03T00:59:36.408430Z",
+"ra_center": 24.3109958333333,
+"exposure": 150.0,
+"release_date": "2019-01-02",
+"ifilter": "z DECam SDSS c0004 9260.0 1520.0"
+},
+{
+"dec_center": 29.338,
+"archive_filename": "/net/archive/pipe/20190102/ct4m/2014B-0404/c4d_190103_005333_ooi_z_ls9.fits.fz",
+"dateobs_min": "2019-01-03T00:53:33.295888Z",
+"ra_center": 23.4190041666667,
+"exposure": 150.0,
+"release_date": "2019-01-02",
+"ifilter": "z DECam SDSS c0004 9260.0 1520.0"
+},
+{
+"dec_center": 29.4855555555556,
+"archive_filename": "/net/archive/pipe/20190102/ct4m/2014B-0404/c4d_190103_005632_ooi_z_v1.fits.fz",
+"dateobs_min": "2019-01-03T00:56:32.454637Z",
+"ra_center": 25.279875,
+"exposure": 150.0,
+"release_date": "2019-01-02",
+"ifilter": "z DECam SDSS c0004 9260.0 1520.0"
+},
+{
+"dec_center": 29.488,
+"archive_filename": "/net/archive/pipe/20190102/ct4m/2014B-0404/c4d_190103_005632_ooi_z_ls11.fits.fz",
+"dateobs_min": "2019-01-03T00:56:32.454637Z",
+"ra_center": 25.2820041666667,
+"exposure": 150.0,
+"release_date": "2019-01-02",
+"ifilter": "z DECam SDSS c0004 9260.0 1520.0"
+},
+{
+"dec_center": 29.3364722222222,
+"archive_filename": "/net/archive/pipe/20190102/ct4m/2014B-0404/c4d_190103_005333_ooi_z_v1.fits.fz",
+"dateobs_min": "2019-01-03T00:53:33.295888Z",
+"ra_center": 23.4167916666667,
+"exposure": 150.0,
+"release_date": "2019-01-02",
+"ifilter": "z DECam SDSS c0004 9260.0 1520.0"
+},
+{
+"dec_center": 24.6599444444444,
+"archive_filename": "/net/archive/pipe/20190102/ct4m/2014B-0404/c4d_190103_005936_ooi_z_v1.fits.fz",
+"dateobs_min": "2019-01-03T00:59:36.408430Z",
+"ra_center": 24.30875,
+"exposure": 150.0,
+"release_date": "2019-01-02",
+"ifilter": "z DECam SDSS c0004 9260.0 1520.0"
+},
+{
+"dec_center": 29.3364722222222,
+"archive_filename": "/net/archive/pipe/20190102/ct4m/2014B-0404/c4d_190103_005333_ooi_z_lg9.fits.fz",
+"dateobs_min": "2019-01-03T00:53:33.295888Z",
+"ra_center": 23.4167916666667,
+"exposure": 150.0,
+"release_date": "2019-01-02",
+"ifilter": "z DECam SDSS c0004 9260.0 1520.0"
+}
+]

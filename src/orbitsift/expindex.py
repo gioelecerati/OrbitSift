@@ -267,3 +267,190 @@ def _extent(R, D, r0, d0):
     e = max(orbit.extent(R, D))
     off = np.hypot(((R - r0 + 180) % 360 - 180) * math.cos(math.radians(d0)), D - d0) * 3600
     return float(e), float(np.percentile(off, 99))
+
+
+# ---------------------------------------------------------------- table builders: by date range or whole table, never by position
+# One stream, net.fetch limits. Monthly parts in <out>.parts/ make a build resumable (the current month is always fetched
+# again); the table is the union of the parts. The request templates below are also the strict-mode allowlist entries.
+NSC_QUERY = "SELECT exposure, mjd, ra, dec, filter, exptime, depth95 FROM nsc_dr2.exposure WHERE instrument = 'c4d'"
+NOIRLAB_FIND = "https://astroarchive.noirlab.edu/api/adv_search/find/?limit={limit}&format=json"
+DECAM_FIELDS = ["archive_filename", "dateobs_min", "exposure", "ifilter", "ra_center", "dec_center", "release_date"]
+DECAM_SEARCH = [["instrument", "decam"], ["proc_type", "instcal"], ["prod_type", "image"]]
+CADC_TAP = "https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/argus/sync"
+CFHT_QUERY = ("SELECT p.productID, o.type, o.intent, p.energy_bandpassName, p.time_exposure, p.dataRelease, p.time_bounds_lower, "
+              "COORD1(CENTROID(p.position_bounds)) AS ra, COORD2(CENTROID(p.position_bounds)) AS dec FROM caom2.Observation o "
+              "JOIN caom2.Plane p ON o.obsID = p.obsID JOIN caom2.Artifact a ON a.planeID = p.planeID WHERE o.collection = 'CFHT' "
+              "AND o.instrument_name = 'MegaPrime' AND p.calibrationLevel = 2 AND a.productType = 'science' "
+              "AND p.time_bounds_lower >= {0} AND p.time_bounds_lower < {1}")
+SMOKA_SHOTS = ("action=Search&instruments=HSC&obs_cat=Science Observation&data_typ=OBJECT&obs_mod=IMAG&frameorshot=Shot&asciitable=Ascii"
+               "&coordsys=Equatorial&equinox=J2000&RadOrRec=radius&radius=10.0&frameid=&date_obs={0}..{1}&resolver=NONE&calib_typ=ALL"
+               "&fieldofview=off&diff=5000&from=0&orderby=FRAMEID&output_equinox=J2000&bandwidth_type=FILTER&prop_id=&dataset="
+               + "".join(f"&band={b}" for b in ("HSC-g", "HSC-r", "HSC-r2", "HSC-i", "HSC-i2", "HSC-z", "HSC-Y", "EB-gri"))
+               + "".join(f"&dispcol={c}" for c in ("FRAMEID", "DATE_OBS", "FILTER", "RA2000", "DEC2000", "UT_START", "EXPTIME", "LIM_MAG")))
+FIRST = {"decam": "2012-09-01", "cfht": "2003-01-01", "hsc": "2014-03-01"}
+CAP = {"decam": 20000, "hsc": 4991}              # a range with this many rows is split in halves (hsc: the SMOKA list ends at 5000)
+_D = r"\d{4}-\d\d-\d\d"
+
+
+def _allow():
+    """Strict-mode allowlist entries of the builders (date or MJD bounds are the only variable parts)."""
+    import re
+
+    from . import catalog
+    find = json.dumps(dict(outfields=DECAM_FIELDS, search=DECAM_SEARCH + [["caldat", "D0", "D1"]]))
+    return [re.escape(f"{catalog.TAP_URL} REQUEST=doQuery&LANG=ADQL&FORMAT=csv&QUERY={NSC_QUERY}") + "$",
+            re.escape(NOIRLAB_FIND.format(limit=CAP["decam"]) + " " + find).replace("D0", _D).replace("D1", _D) + "$",
+            re.escape(f"{CADC_TAP} LANG=ADQL&FORMAT=csv&QUERY=" + CFHT_QUERY.format("M0", "M1")).replace("M0", r"\d+").replace("M1", r"\d+") + "$",
+            re.escape("https://smoka.nao.ac.jp/HSCsearch " + SMOKA_SHOTS.format("D0", "D1")).replace("D0", _D).replace("D1", _D) + "$"]
+
+
+def _register():
+    from . import net
+    net.STRICT_ALLOW += [p for p in _allow() if p not in net.STRICT_ALLOW]
+
+
+def _mjd(day):
+    return (day - datetime.date(1858, 11, 17)).days
+
+
+def _decam(a, b):
+    from . import net
+    body = json.dumps(dict(outfields=DECAM_FIELDS, search=DECAM_SEARCH + [["caldat", str(a), str(b)]])).encode()
+    R = json.loads(net.fetch(NOIRLAB_FIND.format(limit=CAP["decam"]), body, {"Content-Type": "application/json"}, timeout=900))[1:]
+    best = {}
+    for r in R:                         # one row per exposure c4d_YYMMDD_HHMMSS (the fetch finds its files by that id)
+        n = r["archive_filename"].rsplit("/", 1)[-1].replace(".fits.fz", "")
+        if n.startswith("c4d_") and n > best.get(n[:17], ("",))[0]:
+            best[n[:17]] = (n, r)
+    out = []
+    for n, r in best.values():
+        t, s = _f(r.get("exposure")), str(r.get("dateobs_min") or "")
+        if s and np.isfinite(t):
+            out.append(_row(n, "DECam", _iso_mjd(s[:26].rstrip("Z")) + t / 172800, t, str(r.get("ifilter") or ""), _f(r.get("ra_center")),
+                            _f(r.get("dec_center")), public=str(r.get("release_date") or "")[:10], date=s[:10]))
+    return sorted(out, key=lambda r: r["mjd_mid"]), len(R)
+
+
+def _cfht(a, b):
+    from . import net
+    q = CFHT_QUERY.format(_mjd(a), _mjd(b) + 1)
+    import urllib.parse
+    txt = net.fetch(CADC_TAP, urllib.parse.urlencode(dict(LANG="ADQL", FORMAT="csv", QUERY=q)).encode(), timeout=1800).decode()
+    if txt.lstrip().startswith("<"):
+        raise net.ServiceError("CADC TAP error: " + txt[:600])
+    out, seen = [], set()
+    for r in csv.DictReader(txt.splitlines()):
+        p = r["productID"]
+        if not (p[:-1].isdigit() and p.endswith("p")) or r["type"] != "OBJECT" or r["intent"] != "science" or not r["ra"] or p in seen:
+            continue
+        seen.add(p)
+        t = _f(r["time_exposure"])
+        out.append(_row(p, "MegaCam", _f(r["time_bounds_lower"]) + t / 172800, t, r["energy_bandpassName"].split(".")[0], _f(r["ra"]),
+                        _f(r["dec"]), public=r["dataRelease"][:10]))
+    return out, len(out)
+
+
+def _hms(s, hours):
+    v = [float(x) for x in s.lstrip("+-").split(":")]
+    return (-1 if s.startswith("-") else 1) * (v[0] + v[1] / 60 + v[2] / 3600) * (15 if hours else 1)
+
+
+def _hsc(a, b):
+    import html
+    import re
+
+    from . import net
+    t = net.fetch("https://smoka.nao.ac.jp/HSCsearch", SMOKA_SHOTS.format(a, b).replace(" ", "+").encode(), timeout=900).decode(errors="replace")
+    pre = re.findall(r"<pre>(.*?)</pre>", t, re.S)
+    if not pre and "No matching" not in t:
+        raise net.ServiceError(f"SMOKA {a}..{b}: unexpected answer " + t[:300].replace("\n", " "))
+    out = []
+    for ln in html.unescape(re.sub(r"<[^>]+>", "", pre[-1])).splitlines() if pre else []:
+        v = ln.split()
+        if len(v) != 8 or not v[0].startswith("HSCA"):
+            continue
+        h = [float(x) for x in v[5].split(":")]
+        t0 = _mjd(datetime.date.fromisoformat(v[1])) + (h[0] + h[1] / 60 + h[2] / 3600) / 24
+        out.append(_row(v[0], "HSC", t0 + _f(v[6]) / 172800, _f(v[6]), v[2], _hms(v[3], True), _hms(v[4], False), _f(v[7]), date=v[1]))
+    return out, len(out)
+
+
+def _months(start, end):
+    a = datetime.date.fromisoformat(start)
+    while a <= end:
+        b = min((a.replace(day=28) + datetime.timedelta(days=4)).replace(day=1) - datetime.timedelta(days=1), end)
+        yield a, b
+        a = b + datetime.timedelta(days=1)
+
+
+def _span(get, a, b, cap, log):
+    """Rows of [a, b] (dates), split in halves while a range returns ``cap`` rows or more."""
+    rows, n = get(a, b)
+    if cap and n >= cap:
+        if a == b:
+            log(f"  {a}: {n} rows, the archive's cap: the day may be incomplete")
+            return rows
+        m = a + (b - a) / 2
+        return _span(get, a, m, cap, log) + _span(get, m + datetime.timedelta(days=1), b, cap, log)
+    return rows
+
+
+def build(archive, start=None, end=None, out=None, log=print):
+    """Build or update a local exposure table (``COLUMNS``) of 'decam-nsc' (NSC DR2 exposure table, whole, Data Lab
+    TAP; depth95), 'decam' (NOIRLab adv_search by caldat: instcal images), 'cfht' (CADC TAP: MegaPrime calibrated 'p'
+    science frames by date) or 'hsc' (SMOKA shot list by date). Default output <cache>/exposures/<archive>.csv.gz.
+    Every request is by date range or the whole table, never by position. -> path of the table."""
+    from .config import cache_dir
+    get = dict(decam=_decam, cfht=_cfht, hsc=_hsc).get(archive)
+    if get is None and archive != "decam-nsc":
+        raise ValueError(f"unknown archive {archive!r}: decam-nsc, decam, cfht, hsc")
+    _register()
+    out = Path(out or cache_dir() / "exposures" / f"{archive}.csv.gz")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    today = datetime.date.today()
+    if archive == "decam-nsc":
+        from . import catalog
+        R = [r for r in _parse_nsc(catalog.tap(NSC_QUERY, timeout=1800))
+             if (not start or r["mjd_mid"] >= _mjd(datetime.date.fromisoformat(start))) and
+             (not end or r["mjd_mid"] < _mjd(datetime.date.fromisoformat(end)) + 1)]
+        write(out, _arrays(R))
+        log(f"decam-nsc: {len(R)} exposures -> {out}")
+        return out
+    parts = out.with_name(out.name + ".parts")
+    parts.mkdir(exist_ok=True)
+    end_d = min(datetime.date.fromisoformat(end), today) if end else today
+    for a, b in _months(start or FIRST[archive], end_d):
+        p = parts / f"{a}_{b}.csv.gz"
+        if p.exists() and b < today - datetime.timedelta(days=1):
+            continue
+        rows = _span(get, a, b, CAP.get(archive), log)
+        write(p, _arrays(rows))
+        log(f"{archive} {a}..{b}: {len(rows)} exposures")
+    T = load(sorted(parts.glob("*.csv.gz")))
+    write(out, T)
+    log(f"{archive}: {len(T['exposure'])} exposures -> {out}")
+    return out
+
+
+def _parse_nsc(R):
+    return [_row(r["exposure"], PREFIX.get(r["exposure"][:3], "DECam"), _f(r["mjd"]) + _f(r["exptime"]) / 172800, _f(r["exptime"]),
+                 r["filter"], _f(r["ra"]), _f(r["dec"]), _f(r["depth95"])) for r in R]
+
+
+def status(paths, log=print):
+    """Per table: rows, instruments, date range, share with a measured depth, age of the file -> [dict]."""
+    import time
+    out = []
+    for p in map(Path, paths):
+        T = read(p)
+        m = T["mjd_mid"][np.isfinite(T["mjd_mid"])]
+        day = lambda x: str(datetime.date(1858, 11, 17) + datetime.timedelta(days=int(x)))
+        inst, n = np.unique(T["inst"], return_counts=True)
+        s = dict(path=str(p), rows=int(len(T["exposure"])), instruments={str(i): int(k) for i, k in zip(inst, n)},
+                 first=day(m.min()) if len(m) else None, last=day(m.max()) if len(m) else None,
+                 measured_depth=round(float(np.mean(T["depth_src"] == "table")), 3) if len(m) else 0.0,
+                 age_days=round((time.time() - p.stat().st_mtime) / 86400, 1))
+        log(f"{p.name}: {s['rows']} rows {s['instruments']}, {s['first']} .. {s['last']}, measured depth "
+            f"{100 * s['measured_depth']:.0f} %, {s['age_days']} d old")
+        out.append(s)
+    return out
