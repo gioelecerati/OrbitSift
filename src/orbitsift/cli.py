@@ -1525,6 +1525,21 @@ def cmd_confirm(a, cfg, dry=False):
             rows = [ades.row(trk[:8], r["mid"], r["ra"], r["dec"], r["sig"], r["sig"], None, None, r.get("band"), stn=r["site"],
                              ast_cat="Gaia3") for r in new]
             ades.write(str(Path(stem).with_suffix(".psv")), [(["# version=2017"], rows)])
+        hsc = [x for x in rep.get("plan", {}).get("exposures", []) if x["inst"] == "HSC"]
+        if hsc:                                          # HSC: request files for the user to send (nothing is sent here)
+            from .archives import smoka
+            st = cf.start(det, cf.RULE, T=T)
+            pos = lambda mjd, site: cf.orbit.predict(st["S"][:50], st["t0"], [mjd], smoka.SITE)
+            ex = [dict(id=x["exposure"], mjd=x["mid"] - x["exptime"] / 172800, exptime=x["exptime"], inst="HSC", date=x["date"],
+                       filt=x["band"]) for x in hsc]
+            try:
+                req = smoka.request(ex, lambda m, s_: tuple(v[:, 0] for v in pos(m, s_)))
+                for k, txt in req.items():
+                    if txt:
+                        Path(f"{trk}_smoka_{k}.txt").write_text(txt)
+                print(f"{trk}: {len(hsc)} HSC exposures -> {trk}_smoka_science.txt (send it to SMOKA yourself; nothing was sent)")
+            except (ValueError, net.ServiceError) as e:
+                print(f"{trk}: {len(hsc)} HSC exposures planned; no SMOKA request file ({e})")
         R = rep.get("rates", {})
         tw, kn = R.get("twins", {}), R.get("knowns", {})
         print(f"{trk}: {rep['verdict']} (tier {rep['tier']}" + (f"; failing: {', '.join(rep['failed'])}" if rep.get("failed") else "")
