@@ -691,3 +691,100 @@ def verdict(t, identity, registry, complete, J):
     if not complete and t in ("not_confirmed", "not_testable", "probable"):
         return "incomplete"
     return t
+
+
+# ---------------------------------------------------------------- identity glue, rates, the whole run
+def identify(rows, rule=RULE, backend="internal", mpc=None, log=print):
+    """Known-object check of the kept rows against the MPC orbits of the files ``mpc`` (paths; known.mpc_file) ->
+    dict(status none_found | known:<designation> | possible:<designation> | not_run, rule, pairs)."""
+    if not mpc:
+        return dict(status="not_run")
+    from . import known
+    arc = orbit.Arc([r["mid"] for r in rows], [r["ra"] for r in rows], [r["dec"] for r in rows],
+                    [max(r["sig"], rule["sig_floor"]) for r in rows], [r["site"] for r in rows])
+    our = [dict(mjd=r["mid"], ra=r["ra"], dec=r["dec"], rmsRA=r["sig"], rmsDec=r["sig"], stn=r["site"], astCat="Gaia3") for r in rows]
+    C = known.mpc_orbits([str(p) for p in mpc])
+    K = known.check(arc, C, backend=backend, our_obs=our, r_min=rule["r_min"], r_max=rule["r_max"], log=log)
+    pairs = [dict(desig=p["desig"], match=p["match"], rule=p.get("joint", {}).get("rule", "strict" if p["match"] else None),
+                  link_rms=p["link"]["rms"], joint_rms=p.get("joint", {}).get("rms")) for p in K.get("pairs", [])]
+    if K.get("matches"):
+        return dict(status=f"known:{K['matches'][0]}", pairs=pairs, backend=backend)
+    screened = [p for p in K.get("pairs", []) if "joint" in p]
+    if screened and backend != "findorb":
+        return dict(status=f"possible:{screened[0]['desig']}", pairs=pairs, backend=backend)
+    return dict(status="none_found", pairs=pairs, backend=backend)
+
+
+def rates(p, modified, twins_run, nulls_run):
+    """The control and known-object rates printed beside every verdict: this run, and the preset's measured ones."""
+    if modified:
+        return dict(rule_sha256=None, modified=True, preset="not valid for a modified rule", twins=dict(this_run=twins_run),
+                    nulls=dict(this_run=nulls_run))
+    r = p["rates"]
+    return dict(rule_sha256=p["rule_sha256"], modified=False, source=r["source"],
+                twins=dict(this_run=twins_run, preset=r["twins"]["preset"], upper95=round(1 - 0.05 ** (1 / r["twins"]["preset"][1]), 3)),
+                nulls=dict(this_run=nulls_run, preset_per_track=r["nulls"]["preset_per_track"]),
+                knowns=dict(preset=r["knowns"]["preset"], preset_all=r["knowns"]["preset_all"], bin=r["knowns"]["bin"]))
+
+
+def run(det, T, name="trk", rule_over=None, twins=4, backend="internal", registry=None, mpc=None, dry_run=False,
+        bulk_ok=False, bulk_ccds=500, log=print):
+    """`orbitsift confirm` on one track: det = [[ra, dec, UTC mjd, V or None], ...], T = expindex table. Strict
+    outbound mode for the whole process; refuses without a contact (ValueError). -> report dict."""
+    net.settings["strict"] = True
+    if not net.contact():
+        raise ValueError("no contact for the User-Agent: set [net] contact (or ORBITSIFT_CONTACT): archives ask who runs this")
+    rule, p, modified = load_rule(rule_over)
+    st = start(det, rule, T=T)
+    rep = dict(name=name, rule_sha256=growth.rule_sha(rule), modified=modified, outbound="ids_only", time_check=st["time_check"])
+    if st["orbit"] is None:
+        return dict(rep, verdict="no_bound_orbit", tier="not_testable")
+    pl = plan(st, T, rule)
+    rep.update(H=round(st["H"], 2), H_flag=st["H_flag"], fit_rms=round(st["fit_rms"], 3),
+               plan=dict(exposures=pl["exposures"], search=len(pl["search"]), own=len(pl["own"]), listed=len(pl["listed"]),
+                         n_eligible_exp=pl["n_eligible_exp"], n_eligible_nights=pl["n_eligible_nights"], testable=pl["testable"]),
+               hsc=[x["exposure"] for x in pl["exposures"] if x["inst"] == "HSC"])
+    n_ccd = sum(x["inst"] in CONNECTOR for x in pl["exposures"]) + len(st["used_mjd"]) * (1 + rule["static_n"])
+    if n_ccd > bulk_ccds and not bulk_ok:
+        raise ValueError(f"{n_ccd} CCDs to download: write to the archive first, then pass --bulk-ok")
+    if dry_run:
+        return dict(rep, dry_run=True, ccds_at_most=n_ccd)
+    shifts = [(0.0, 0.0)] + twin_offsets(twins, rule)
+    Rs, Zs = [dict() for _ in shifts], [dict() for _ in shifts]
+    complete = True
+    for x in pl["exposures"]:
+        if x["inst"] not in CONNECTOR:
+            continue
+        for i, (r, z) in enumerate(measure(x, st, rule, shifts, log)):
+            Rs[i][x["exposure"]] = r
+            if z is not None:
+                Zs[i][x["exposure"]] = z
+            complete &= r["status"] != "fetch_fail"
+    F = [features(R, Z, rule) for R, Z in zip(Rs, Zs)]
+    S = [stack_rule(f, rule) for f in F]
+    log(f"{name}: stack S/N {F[0]['snr_tot']}, jk {F[0]['jk']}, centroid {F[0]['off']} on {F[0]['nights']} nights -> "
+        f"{'passes' if S[0]['passed'] else 'fails ' + ','.join(S[0]['failed'])}")
+    inp = [dict(ra=float(a), dec=float(d), mid=float(m), kind="input", s68=rule["row_s68"], sig=rule["sigma"], site="W84")
+           for a, d, m in zip(st["arc"].ra, st["arc"].dec, st["used_mjd"])]
+    new = [dict(ra=q["ra"], dec=q["dec"], mid=q["mjd_mid"], kind="new", s68=max(q["sig"], rule["sig_floor"]) / 2, sig=q["sig"],
+                site=q["site"]) for q in positions(Rs[0], rule)] if S[0]["passed"] else []
+    ci, cn = row_check(inp, T, rule, log), row_check(new, T, rule, log)
+    complete &= not any(r.get("status") == "fetch_fail" for r in ci + cn)
+    kept = [dict(ra=r["ra"], dec=r["dec"], mid=r["mid"], sig=r["sig"], site=r["site"]) for r in ci + cn if r.get("ok")] + \
+        [dict(ra=r["ra"], dec=r["dec"], mid=r["mid"], sig=r["sig"], site=r["site"]) for r in ci if r["status"] == "no_exposure"]
+    J = joint(kept, rule, backend)
+    L = loso(J["rows"], rule, backend, J["orbit"]) if J.get("ok") and len(set(oppositions([r["mid"] for r in J["rows"]], rule["season_gap"]).tolist())) >= rule["loso_from_opp"] else []
+    ident = identify(J["rows"] if J.get("ok") else kept, rule, backend, mpc, log) if kept else dict(status="not_run")
+    reg = dict(status="not_run") if not registry else registry(J, kept)
+    B = bar(ci, cn, J, L, ident, reg, complete, rule)
+    t, fails = tier(B, S[0], pl["testable"])
+    v = verdict(t, ident, reg, complete, J)
+    tw = [s["passed"] for f, s in zip(F[1:], S[1:]) if f["nights"] >= rule["testable_nights"]]
+    rep.update(verdict=v, tier=t, failed=fails, bar=B, complete=complete, stack=dict(features={k: v_ for k, v_ in F[0].items() if k != "null"},
+               rule=S[0]), twins=[dict(offset=sh, passed=s["passed"], testable=f["nights"] >= rule["testable_nights"]) for sh, f, s in zip(shifts[1:], F[1:], S[1:])],
+               measurements=Rs[0], rows_input=ci, rows_new=cn, identity=ident, registry=reg, catalogue_search="not_run",
+               joint={k: v_ for k, v_ in J.items() if k not in ("orbit", "rows")}, loso=L,
+               foreign_rows=foreign_rows(ci, J["orbit"], rule) if J.get("ok") else [],
+               rates=rates(p, modified, [sum(tw), len(tw)], [S[0]["null_pass"], S[0]["null_tracks"]]),
+               requests=dict(net.COUNTS), halvings=list(net.EVENTS), look="pending" if t == "stack_confirmed" else None)
+    return rep
