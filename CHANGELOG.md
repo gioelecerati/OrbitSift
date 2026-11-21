@@ -19,6 +19,10 @@
   writes the rows of such links without any query. Site X05 is built in. Worked example on public alerts: the tile's
   only link is 2025 MQ350 (4 single detections, 26 Jun - 14 Jul 2026), named by `known-check` (joint fit 31/31 rows,
   0.19"). `benchmarks/rubin_scaling.py`: linker cost against detection density on a synthetic Rubin-like tile.
+- `orbitsift survey-sim` and `orbitsift.survey`: the OrbitSift Archival Survey Simulator, the survey's selection function as a
+  forward model (positions at every archival exposure, chip geometry, the calibrated two-level detection model, each pipeline's
+  frozen rule per unit, measured link probabilities), reading a data directory of public exposure metadata and models
+  (docs/guide-simulator.md).
 - Identifier-only NOIRLab image path (`noirlab.by_name`, `files_by_name`) for `extend --exposures T` and `unused`: the
   exposure's instcal files are found by its name, its HDU headers by md5, and the CCD holding the positions is chosen
   locally from the header WCS; no position search is sent (strict-mode allowlist holds). A 2013-14 NSC name that is not an

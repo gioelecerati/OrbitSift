@@ -846,6 +846,35 @@ def _lov_cutouts(p):
     return noirlab.fetch(e, lambda m, site: (A, D), cache("cut", "x").parent)
 
 
+def cmd_survey_sim(a, cfg):
+    """OrbitSift Archival Survey Simulator: a model population through the survey's selection (orbitsift.survey)."""
+    import csv
+    from . import survey
+    rows = list(csv.DictReader(open(a.model)))
+    if not rows:
+        raise BadInput(f"{a.model}: no rows")
+    need = ("a", "e", "inc", "node", "peri", "M", "epoch", "H")
+    miss = [k for k in need if k not in rows[0]]
+    if miss:
+        raise BadInput(f"{a.model}: missing columns {', '.join(miss)} (need {', '.join(need)}; optional frame helio|bary, colour_slope, amp)")
+    pop = {k: np.array([float(r[k]) for r in rows]) for k in need + tuple(k for k in ("colour_slope", "amp") if k in rows[0])}
+    pop["frame"] = rows[0].get("frame", "helio") or "helio"
+    sv = survey.Survey.load(a.data)
+    res = sv.simulate(pop, seed=a.seed)
+    pipes = list(res["p"])
+    with open(a.output, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["index"] + [f"p_{p}" for p in pipes] + [f"found_{p}" for p in pipes] + (["p_any"] if "p_any" in res else []))
+        for i in range(len(rows)):
+            w.writerow([i] + [f"{res['p'][p][i]:.4f}" for p in pipes] + [int(res["found"][p][i]) for p in pipes] + ([f"{res['p_any'][i]:.4f}"] if "p_any" in res else []))
+    exp = {p: float(res["p"][p].sum()) for p in pipes}
+    sd = {p: float(np.sqrt((res["p"][p] * (1 - res["p"][p])).sum())) for p in pipes}
+    for p in pipes:
+        print(f"{p}: expected found {exp[p]:.1f} +- {sd[p]:.1f} of {len(rows)} (drawn {int(res['found'][p].sum())})")
+    return dict(verdict="done", n=len(rows), expected=exp, sd=sd, drawn={p: int(res["found"][p].sum()) for p in pipes},
+                expected_any=float(res["p_any"].sum()) if "p_any" in res else None, data=a.data, version=sv.man.get("version"))
+
+
 def cmd_known_check(a, cfg):
     from . import known
     trk, obs = _obs(a.obs, a.trk)
@@ -1679,6 +1708,17 @@ def build_parser():
     p.add_argument("--refresh", action="store_true", help="download the SBDB list again (recent discoveries)")
     p.add_argument("-o", "--output", help="output JSON (default <trk>_identify.json)")
     p.set_defaults(fn=cmd_identify)
+
+    p = add("survey-sim", help="OrbitSift Archival Survey Simulator: which objects of a model population the survey would have found",
+            description="Forward model of the selection of the OrbitSift Archival Survey (four characterised pipelines: NSC dense, NSC "
+            "multi-year, d25 dense, d25 multi-year): positions at every archival exposure (two-body), chip geometry, the calibrated "
+            "detection model, each pipeline's frozen geometric rule per unit, and the measured link probability. Reads a data directory "
+            "(oass_v1/: exposures, models; no position of any undesignated object). Writes per object p_found and a draw per pipeline.")
+    p.add_argument("model", help="CSV with a, e, inc, node, peri, M (deg), epoch (MJD TDB), H; optional frame (helio|bary), colour_slope, amp")
+    p.add_argument("--data", required=True, help="the simulator data directory (oass_v1)")
+    p.add_argument("--output", default="survey_sim.csv", help="per-object result CSV (default survey_sim.csv)")
+    p.add_argument("--seed", type=int, default=1, help="random seed of the detection and link draws")
+    p.set_defaults(fn=cmd_survey_sim)
 
     p = add("known-check", help="designated objects that are this object: compared at THEIR observed dates, decided with their rows",
             description="Known-object check the right way round: our orbit (and clones) at each MPC object's own first/middle/last "
