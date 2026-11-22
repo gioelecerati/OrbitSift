@@ -571,6 +571,9 @@ def _fit(rows, rule, backend, weights=None, start=None, seed=None):
     return o, rr, used, dict(rms=rms, a=a, a_sig=asig, backend="internal")
 
 
+SEED_USED = 0.8     # a Find_Orb fit keeping fewer of the rows is redone seeded (audit 21 Nov, c6); fitting procedure, not a rule key
+
+
 def joint(rows, rule=RULE, backend="internal"):
     """Joint fit of the kept rows; rows the fitter rejects are removed once and the fit redone, never iterated
     (judge.py). rms = sqrt(mean(dRA^2 + dDec^2) / 2) over the rows used, per coordinate as Find_Orb's (with Find_Orb:
@@ -578,6 +581,14 @@ def joint(rows, rule=RULE, backend="internal"):
     if len(rows) < 3:
         return dict(ok=False, why="fewer than 3 rows", count=len(rows))
     o, rr, used, info = _fit(rows, rule, backend)
+    if backend == "findorb" and o is not None and used.sum() < SEED_USED * len(rows):
+        # an unseeded Find_Orb fit that keeps < 80 % of the rows may sit in a false minimum (the survey's GCT0283/0285):
+        # redo it from the internal two-body orbit; still < 80 % -> no fit (never one removal on a bad orbit)
+        oi = _fit(rows, rule, "internal")[0]
+        seed = None if oi is None else [oi.t0] + list(orbit.convert(oi.state, oi.t0, orbit.ECLIPTIC, orbit.HELIOCENTRIC))
+        o, rr, used, info = _fit(rows, rule, backend, seed=seed) if seed else (None, None, None, {})
+        if o is None or used.sum() < SEED_USED * len(rows):
+            return dict(ok=False, why=f"Find_Orb keeps < {SEED_USED:.0%} of the rows, also seeded", count=len(rows))
     dropped = []
     if o is not None and not used.all():
         dropped = [rows[k]["mid"] for k in np.flatnonzero(~used)]

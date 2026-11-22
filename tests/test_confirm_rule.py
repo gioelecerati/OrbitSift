@@ -111,3 +111,23 @@ def test_rule_hash_and_modified_flag():
     assert mod2 and r2["rms_max"] == 0.13
     with pytest.raises(ValueError, match="unknown"):
         cf.load_rule({"rms_maxx": 1})
+
+
+def test_findorb_fit_keeping_few_rows_is_redone_seeded(monkeypatch):
+    """A Find_Orb fit that keeps < 80 % of the rows is redone from the internal orbit; if it stays below, no fit."""
+    calls = []
+    good = type("O", (), dict(t0=2460000.5, state=np.array([30.0, 1, 1, 0, 0.003, 0]), bound=True))()
+
+    def fake(rows, rule, backend, weights=None, start=None, seed=None):
+        calls.append((backend, seed is not None))
+        n = len(rows)
+        used = np.ones(n, bool)
+        if backend == "findorb" and seed is None:
+            used[: n // 2] = False                            # the false minimum: half the rows rejected
+        return good, np.full(n, 0.05), used, dict(rms=0.05, a=30.0, a_sig=0.1, backend=backend)
+    monkeypatch.setattr(cf, "_fit", fake)
+    rows = [dict(ra=1.0, dec=2.0, mid=57000.0 + k, sig=0.1, site="W84") for k in range(10)]
+    J = cf.joint(rows, cf.RULE, "findorb")
+    assert J["ok"] and J["used"] == 10 and ("findorb", True) in calls
+    monkeypatch.setattr(cf, "_fit", lambda rows, rule, backend, **k: fake(rows, rule, backend))   # seeding does not help
+    assert not cf.joint(rows, cf.RULE, "findorb")["ok"]
