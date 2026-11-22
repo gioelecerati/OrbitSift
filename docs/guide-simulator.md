@@ -37,6 +37,12 @@ md5 of every file, pre-registration). It holds no position of any undesignated o
 
 ## Limits (version 1)
 
+- **Version 1 did not pass its own closure test.** On the held-out half of the designated objects (read once) the
+  simulator predicts more recoveries than the survey made: +10 % for the multi-year NSC pipeline (122.6 +- 5.7 predicted,
+  111 found) and +19 % for the dense NSC pipeline (112.8 +- 5.6, 95). The main cause is too many nights with a detection
+  per object (8.3 predicted, 6.3 observed): catalogue cuts, CCD edges, the clump mask and rejected exposures are not in
+  the row model yet. Use the efficiencies with these offsets as a systematic error; do not use version 1 for population
+  estimates that need better than about 20 %.
 - Characterised pipelines only; objects found by other channels (version-1 tile linker, six-night rule, HSC/CFHT, arc
   extensions) are outside the selection function.
 - Multi-year NSC units are the production blocks only (the second pass and the hole fills are not modelled); dense NSC is the

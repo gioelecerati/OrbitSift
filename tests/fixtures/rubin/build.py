@@ -56,9 +56,12 @@ def mpc(cache):
     assert len(want) == len(SCREENED), [ln[166:194] for ln in want]
     other = [ln for ln in lines if len(ln) >= 202 and ln not in want][::400]
     use = ("mode", "stn", "obstime", "ra", "dec", "rmsra", "rmsdec", "astcat")
-    obs = [{k: r.get(k) for k in use} for r in json.loads((cache / "known" / "getobs" / "2025_MQ350.json").read_text())]
-    (HERE / "known.json").write_text(json.dumps(dict(distant=want + other, getobs={"2025 MQ350": obs}), indent=0) + "\n")
-    print("known:", len(want) + len(other), "orbit lines,", len(obs), "published rows")
+    obs = {f.stem.replace("_", " "): [{k: r.get(k) for k in use} for r in json.loads(f.read_text())]      # every screened pair is fitted
+           for f in sorted((cache / "known" / "getobs").glob("*.json"))}
+    stn = {r["stn"] for rows in obs.values() for r in rows}                # the list lines of the stations in those rows
+    codes = [ln for ln in (cache / "ObsCodes.html").read_text(errors="replace").splitlines() if ln[:3] in stn]
+    (HERE / "known.json").write_text(json.dumps(dict(distant=want + other, getobs=obs, obscodes=codes), indent=0) + "\n")
+    print("known:", len(want) + len(other), "orbit lines,", {d: len(r) for d, r in obs.items()}, "published rows")
 
 
 def schema(d):

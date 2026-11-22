@@ -31,6 +31,690 @@
 "K26H22N  8.94  0.15 K2669 354.59697  123.28661  157.64624    8.03114  0.6064277  0.00158205  72.9440708  7 E2026-U79    13   1   49 days 0.16 M-v 3Ek Alexanders 000A          2026 HN22          20260612"
 ],
 "getobs": {
+"1999 LB37": [
+{
+"mode": "CCD",
+"stn": "675",
+"obstime": "1999-06-08T05:20:03.264Z",
+"ra": "249.01942",
+"dec": "-9.99000",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "USNOA2"
+},
+{
+"mode": "CCD",
+"stn": "675",
+"obstime": "1999-06-09T07:07:01.920Z",
+"ra": "248.99575",
+"dec": "-9.98817",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "USNOA2"
+},
+{
+"mode": "CCD",
+"stn": "675",
+"obstime": "1999-06-09T08:00:46.368Z",
+"ra": "248.99500",
+"dec": "-9.98817",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "USNOA2"
+},
+{
+"mode": "CCD",
+"stn": "675",
+"obstime": "1999-06-09T08:51:16.416Z",
+"ra": "248.99412",
+"dec": "-9.98800",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "USNOA2"
+}
+],
+"2016 LS": [
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-05-15T13:42:24.768Z",
+"ra": "316.535838",
+"dec": "11.723464",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-05-15T13:43:30.432Z",
+"ra": "316.535663",
+"dec": "11.723461",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-05-15T13:55:44.832Z",
+"ra": "316.535221",
+"dec": "11.723303",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-05-15T13:56:52.224Z",
+"ra": "316.535254",
+"dec": "11.723269",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-05-15T14:09:04.032Z",
+"ra": "316.534721",
+"dec": "11.723114",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-05-15T14:10:10.560Z",
+"ra": "316.534625",
+"dec": "11.723136",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-05-15T14:22:19.776Z",
+"ra": "316.534100",
+"dec": "11.722925",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-05-15T14:23:28.032Z",
+"ra": "316.534104",
+"dec": "11.722936",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-06-04T12:55:27.264Z",
+"ra": "314.703121",
+"dec": "11.002567",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-06-04T13:11:54.816Z",
+"ra": "314.701588",
+"dec": "11.001992",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-06-04T13:28:24.960Z",
+"ra": "314.700104",
+"dec": "11.001392",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-06-04T13:44:57.696Z",
+"ra": "314.698650",
+"dec": "11.000756",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-06-26T11:04:37.056Z",
+"ra": "311.102800",
+"dec": "9.336297",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-06-26T11:21:47.808Z",
+"ra": "311.100392",
+"dec": "9.335078",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-06-26T11:38:58.560Z",
+"ra": "311.098000",
+"dec": "9.333889",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-06-27T10:17:43.008Z",
+"ra": "310.909579",
+"dec": "9.237467",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "2MASS"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-06-27T10:51:20.448Z",
+"ra": "310.904858",
+"dec": "9.235047",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "2MASS"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-06-27T11:08:08.736Z",
+"ra": "310.902496",
+"dec": "9.233803",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "2MASS"
+},
+{
+"mode": "CCD",
+"stn": "I93",
+"obstime": "2015-06-28T01:14:07.872Z",
+"ra": "310.78379",
+"dec": "9.17236",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "UCAC4"
+},
+{
+"mode": "CCD",
+"stn": "I93",
+"obstime": "2015-06-28T01:34:36.480Z",
+"ra": "310.78075",
+"dec": "9.17094",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "UCAC4"
+},
+{
+"mode": "CCD",
+"stn": "I93",
+"obstime": "2015-06-28T01:46:53.472Z",
+"ra": "310.77900",
+"dec": "9.17003",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "UCAC4"
+},
+{
+"mode": "CCD",
+"stn": "H21",
+"obstime": "2015-06-28T06:21:01.526Z",
+"ra": "310.74075",
+"dec": "9.15036",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "UCAC3"
+},
+{
+"mode": "CCD",
+"stn": "H21",
+"obstime": "2015-06-28T06:30:05.674Z",
+"ra": "310.73933",
+"dec": "9.14967",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "UCAC3"
+},
+{
+"mode": "CCD",
+"stn": "H21",
+"obstime": "2015-06-28T06:40:43.219Z",
+"ra": "310.73775",
+"dec": "9.14886",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "UCAC3"
+},
+{
+"mode": "CCD",
+"stn": "291",
+"obstime": "2015-06-30T09:24:12.384Z",
+"ra": "310.30208",
+"dec": "8.92069",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "USNOB1"
+},
+{
+"mode": "CCD",
+"stn": "291",
+"obstime": "2015-06-30T09:53:49.632Z",
+"ra": "310.29775",
+"dec": "8.91839",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "USNOB1"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-07-15T10:00:07.200Z",
+"ra": "306.931054",
+"dec": "6.992678",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "2MASS"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-07-15T10:17:17.088Z",
+"ra": "306.928183",
+"dec": "6.990925",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "2MASS"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2015-07-15T10:34:34.752Z",
+"ra": "306.925333",
+"dec": "6.989106",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "2MASS"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2016-06-01T14:08:08.736Z",
+"ra": "306.509292",
+"dec": "-26.484319",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "2MASS"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2016-06-01T14:14:39.264Z",
+"ra": "306.508625",
+"dec": "-26.484894",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "2MASS"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2016-06-01T14:21:09.792Z",
+"ra": "306.507938",
+"dec": "-26.485536",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "2MASS"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2016-06-01T14:27:40.320Z",
+"ra": "306.507271",
+"dec": "-26.486125",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "2MASS"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-02T14:42:51.062Z",
+"ra": "306.361917",
+"dec": "-26.624764",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-02T14:44:20.486Z",
+"ra": "306.361762",
+"dec": "-26.624900",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-02T14:45:49.824Z",
+"ra": "306.361600",
+"dec": "-26.625053",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-02T14:47:19.162Z",
+"ra": "306.361442",
+"dec": "-26.625206",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-02T14:48:48.586Z",
+"ra": "306.361304",
+"dec": "-26.625339",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "474",
+"obstime": "2016-06-03T14:30:21.024Z",
+"ra": "306.21583",
+"dec": "-26.76089",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "474",
+"obstime": "2016-06-03T14:35:25.152Z",
+"ra": "306.21533",
+"dec": "-26.76139",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-03T14:39:44.266Z",
+"ra": "306.214700",
+"dec": "-26.762358",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "474",
+"obstime": "2016-06-03T14:40:28.416Z",
+"ra": "306.21479",
+"dec": "-26.76183",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-03T14:40:40.080Z",
+"ra": "306.214621",
+"dec": "-26.762403",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-03T14:41:33.562Z",
+"ra": "306.214542",
+"dec": "-26.762519",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-03T14:42:31.622Z",
+"ra": "306.214421",
+"dec": "-26.762594",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-03T14:44:28.176Z",
+"ra": "306.214225",
+"dec": "-26.762778",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "474",
+"obstime": "2016-06-03T14:45:32.544Z",
+"ra": "306.21433",
+"dec": "-26.76244",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-03T14:45:37.728Z",
+"ra": "306.214121",
+"dec": "-26.762886",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-03T14:46:34.666Z",
+"ra": "306.214004",
+"dec": "-26.762989",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-03T14:47:38.602Z",
+"ra": "306.213867",
+"dec": "-26.763061",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-03T14:48:39.773Z",
+"ra": "306.213788",
+"dec": "-26.763181",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-04T14:19:28.790Z",
+"ra": "306.065792",
+"dec": "-26.899006",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-04T14:23:04.618Z",
+"ra": "306.065404",
+"dec": "-26.899347",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "474",
+"obstime": "2016-06-04T15:07:31.872Z",
+"ra": "306.06079",
+"dec": "-26.90314",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "474",
+"obstime": "2016-06-04T15:12:36.000Z",
+"ra": "306.06037",
+"dec": "-26.90375",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "474",
+"obstime": "2016-06-04T15:17:40.128Z",
+"ra": "306.05958",
+"dec": "-26.90406",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-07T13:19:17.789Z",
+"ra": "305.597833",
+"dec": "-27.312767",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-07T13:20:17.491Z",
+"ra": "305.597779",
+"dec": "-27.312858",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-07T14:18:11.722Z",
+"ra": "305.591054",
+"dec": "-27.318539",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-07T14:19:17.472Z",
+"ra": "305.590904",
+"dec": "-27.318617",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-11T14:01:31.037Z",
+"ra": "304.910704",
+"dec": "-27.883853",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-11T14:10:52.982Z",
+"ra": "304.909529",
+"dec": "-27.884769",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "568",
+"obstime": "2016-06-11T14:11:55.018Z",
+"ra": "304.909379",
+"dec": "-27.884883",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "PPMXL"
+},
+{
+"mode": "CCD",
+"stn": "F51",
+"obstime": "2016-07-05T10:39:12.960Z",
+"ra": "299.838604",
+"dec": "-31.281353",
+"rmsra": null,
+"rmsdec": null,
+"astcat": "Gaia2"
+}
+],
 "2025 MQ350": [
 {
 "mode": "CCD",
@@ -302,6 +986,218 @@
 "rmsdec": "0.1079",
 "astcat": "Gaia3"
 }
-]
+],
+"2025 OW344": [
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-07-18T05:08:33.410Z",
+"ra": "326.2846228",
+"dec": "-13.0725801",
+"rmsra": "0.3385",
+"rmsdec": "0.1135",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-07-18T05:45:14.727Z",
+"ra": "326.2841551",
+"dec": "-13.0727679",
+"rmsra": "0.0869",
+"rmsdec": "0.0893",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-07-18T06:15:01.305Z",
+"ra": "326.2837941",
+"dec": "-13.0729174",
+"rmsra": "0.1131",
+"rmsdec": "0.1114",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-07-19T05:36:44.334Z",
+"ra": "326.2679388",
+"dec": "-13.0784431",
+"rmsra": "0.0685",
+"rmsdec": "0.0627",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-07-20T05:19:43.977Z",
+"ra": "326.2516654",
+"dec": "-13.0841510",
+"rmsra": "0.0938",
+"rmsdec": "0.0909",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-07-22T02:22:57.456Z",
+"ra": "326.2202591",
+"dec": "-13.0951960",
+"rmsra": "0.1481",
+"rmsdec": "0.1125",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-07-22T05:48:04.518Z",
+"ra": "326.2178521",
+"dec": "-13.0960452",
+"rmsra": "0.0763",
+"rmsdec": "0.0860",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-07-22T06:18:52.491Z",
+"ra": "326.2175034",
+"dec": "-13.0961851",
+"rmsra": "0.0634",
+"rmsdec": "0.0759",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-07-24T05:50:16.854Z",
+"ra": "326.1836844",
+"dec": "-13.1080594",
+"rmsra": "0.1117",
+"rmsdec": "0.1298",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-08-14T08:04:35.620Z",
+"ra": "325.7963233",
+"dec": "-13.2441097",
+"rmsra": "0.1239",
+"rmsdec": "0.1461",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-08-14T08:21:57.222Z",
+"ra": "325.7960369",
+"dec": "-13.2441996",
+"rmsra": "0.0808",
+"rmsdec": "0.0895",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-08-14T08:46:45.317Z",
+"ra": "325.7956840",
+"dec": "-13.2442879",
+"rmsra": "0.2188",
+"rmsdec": "0.2799",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-08-17T05:31:01.003Z",
+"ra": "325.7412347",
+"dec": "-13.2634060",
+"rmsra": "0.1990",
+"rmsdec": "0.1720",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-08-17T06:28:54.731Z",
+"ra": "325.7403878",
+"dec": "-13.2638697",
+"rmsra": "0.4250",
+"rmsdec": "0.6900",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-08-17T06:55:07.696Z",
+"ra": "325.7401148",
+"dec": "-13.2638438",
+"rmsra": "0.1116",
+"rmsdec": "0.1148",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-08-17T08:24:13.651Z",
+"ra": "325.7389151",
+"dec": "-13.2642280",
+"rmsra": "0.1011",
+"rmsdec": "0.1065",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-08-27T07:55:09.600Z",
+"ra": "325.5503200",
+"dec": "-13.3307119",
+"rmsra": "0.1428",
+"rmsdec": "0.0875",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-08-27T07:57:45.986Z",
+"ra": "325.5503157",
+"dec": "-13.3308053",
+"rmsra": "0.1931",
+"rmsdec": "0.7125",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-08-27T08:11:17.608Z",
+"ra": "325.5500825",
+"dec": "-13.3307354",
+"rmsra": "0.1080",
+"rmsdec": "0.1371",
+"astcat": "Gaia3"
+},
+{
+"mode": "CCD",
+"stn": "X05",
+"obstime": "2025-08-27T08:13:55.444Z",
+"ra": "325.5500989",
+"dec": "-13.3308760",
+"rmsra": "0.1469",
+"rmsdec": "0.1690",
+"astcat": "Gaia3"
 }
+]
+},
+"obscodes": [
+"291 248.400050.849476+0.526475LPL/Spacewatch II",
+"474 170.464960.720773-0.691079Mount John Observatory, Lake Tekapo",
+"568 204.5278 0.94171 +0.33725 Maunakea",
+"675 243.137460.836357+0.546831Palomar Mountain",
+"F51 203.744090.936241+0.351543Pan-STARRS 1, Haleakala",
+"H21 272.031730.772885+0.632471Astronomical Research Observatory, Westfield",
+"I93 359.797040.713717+0.698101St Pardon de Conques",
+"X05 289.250580.864981-0.500958Simonyi Survey Telescope, Rubin Observatory"
+]
 }

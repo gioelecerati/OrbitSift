@@ -170,6 +170,8 @@ matter of running tiles in parallel on several machines ([docs/guide-machines.md
 - [Seeded recovery of a known object](docs/guide-recover.md)
 - [Confirming a candidate on images it was never found on](docs/guide-confirm.md)
 - [Running on several machines](docs/guide-machines.md)
+- [Linking across years](docs/guide-multiyear.md)
+- [The survey simulator: the selection function as a forward model](docs/guide-simulator.md)
 - [Rubin Observatory data: alerts, Science Platform tables, images (plan and first part)](docs/RUBIN.md)
 
 ## Rubin Observatory data

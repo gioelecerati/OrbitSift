@@ -152,7 +152,9 @@ def test_end_to_end_link_and_known_check(cached, tmp_path, monkeypatch, capsys):
     kn = config.cache_dir() / "known"
     (kn / "getobs").mkdir(parents=True)
     (kn / "Distant.txt").write_text("\n".join(K["distant"]) + "\n")
-    (kn / "getobs" / "2025_MQ350.json").write_text(json.dumps(K["getobs"]["2025 MQ350"]))
+    (config.cache_dir() / "ObsCodes.html").write_text("Geocentric\n" + "\n".join(K["obscodes"]) + "\n")   # their stations
+    for d, rows in K["getobs"].items():                                  # every screened pair gets the joint fit
+        (kn / "getobs" / (d.replace(" ", "_") + ".json")).write_text(json.dumps(rows))
     monkeypatch.chdir(tmp_path)
     code, r = run(capsys, "rubin", "--tile", "329.5", "-12.5", "--start", DATES[0], "--end", DATES[1], "--dry-run")
     assert code == 0 and r["result"]["queries"] == 0 and all(i["cached"] for i in r["result"]["fetch"])
@@ -174,7 +176,7 @@ def test_end_to_end_link_and_known_check(cached, tmp_path, monkeypatch, capsys):
     assert "! mpcCode X05" in psv and "2026-06-26T09:52:43.924Z|329.7387415|-12.8659297" in psv and psv.count("|X05 |") == 4
     code, r = run(capsys, "known-check", "l.psv")
     k = r["result"]
-    assert code == 0 and k["verdict"] == "known:2025 MQ350" and k["matches"] == ["2025 MQ350"] and k["get_obs_sent"] == ["2025 MQ350"]
+    assert code == 0 and k["verdict"] == "known:2025 MQ350" and k["matches"] == ["2025 MQ350"] and k["get_obs_sent"] == sorted(K["getobs"])
     j = k["pairs"][0]["joint"]
     assert j["used"] == j["count"] == 31 and j["rms"] < 0.3 and j["ours_max"] < 0.2 and j["stations"] == ["X05"]
     code, r = run(capsys, "--site", "X05", "link", "--tile", "329.5", "-12.5", "--rows", "rubin", "--mode", "dense")
