@@ -30,7 +30,7 @@ allow = []              # extra regular expressions for strict mode, matched on 
 tap_url = "https://datalab.noirlab.edu/tap/sync"
 
 [confirm]
-preset = "confirm_v1"   # frozen thresholds (presets/confirm_v1.json, sha256-checked)
+preset = "confirm_v2"   # frozen thresholds (presets/confirm_v2.json, sha256-checked)
 exposures = []          # exposure tables; empty: <cache>/exposures/*.csv.gz
 registry = []           # ADES PSV files or folders of your registered objects and candidates (duplicate check)
 ccd_cache = ""          # CCD cache <md5>_<hdu+1>.fits (the survey's format); empty: $ORBITSIFT_CCDCACHE, else <cache>/ccdcache; never pruned

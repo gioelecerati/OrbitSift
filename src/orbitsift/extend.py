@@ -185,6 +185,7 @@ class Frame:
             raise ValueError(f"{len(S)} Gaia stars measured")
         self.psf_s = float(np.median(S[:, 5]))
         S = S[np.abs(S[:, 5] - self.psf_s) < 0.25 * self.psf_s]
+        self.star_xy = S[:, 3:5]                 # the calibration stars (pixels): confirm.profile compares a row with them
         self.zp = float(np.median(S[:, 2] + 2.5 * np.log10(S[:, 6])))
         ma, md = w.all_pix2world(S[:, 3], S[:, 4], 0)
         dxi = ((S[:, 0] - ma + 180) % 360 - 180) * np.cos(np.radians(S[:, 1])) * 3600

@@ -61,7 +61,7 @@ def run(a):
             continue
         full = o["full"] and not a.stack_only
         try:
-            rep = cf.run(o["det"], T, o["name"], twins=4, mpc=[a.mpc] if full and a.mpc else None, check_rows=full, log=lambda *x: None)
+            rep = cf.run(o["det"], T, o["name"], twins=4, mpc=[a.mpc] if full and a.mpc else None, check_rows=full, preset="confirm_v1", log=lambda *x: None)
         except Exception as e:                                            # noqa: BLE001 - recorded, the run goes on
             rep = dict(verdict="error", error=repr(e)[:300])
         rep = {k: v for k, v in rep.items() if k not in ("measurements",)}

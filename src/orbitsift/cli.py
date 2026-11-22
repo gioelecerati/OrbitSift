@@ -1577,7 +1577,7 @@ def _confirm_parser(add, fitter):
             description="Orbit and 400 clones from the rows alone; the exposures of the local tables that hold it (decided "
             "here); forced photometry and a shift-and-stack on the unused ones with 8 local and 24 null tracks and shifted "
             "twins; the rows checked on their own images; joint refit, leave-one-opposition-out, the known-object check; a "
-            "tiered verdict with the frozen thresholds of presets/confirm_v1.json. Only exposure and file ids leave the "
+            "tiered verdict with the frozen thresholds of presets/confirm_v2.json. Only exposure and file ids leave the "
             "machine (strict outbound mode).")
     p.add_argument("obs", help="ADES PSV (rows at mid-exposure; NSC DR2 start times are moved to mid) or a link file with --links")
     p.add_argument("--trk", help="track id if the file holds several")

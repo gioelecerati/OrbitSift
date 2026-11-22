@@ -1,0 +1,207 @@
+{
+ "name": "CONFIRM_V2",
+ "description": "Frozen thresholds (confirm_v1 plus the three per-row tests adopted on 21-22 Nov 2026) of `orbitsift confirm` (the survey's pre-registrations PREREG_FORCED, PREREG_FORCED2, PREREG_STAGE2, PREREG_OTHERARCH and the INDEP_REG registration bar, Nov 2026). Do not edit: the sha256 below is checked on load; override single keys with [confirm.rule] (the report then says modified).",
+ "sources": {
+  "sigma r_min r_max clones bands min_exptime ccd_margin unused_dt ext95_max snr_pred_min": "PREREG_FORCED sec. 2",
+  "local_offsets controls": "PREREG_FORCED sec. 1d",
+  "fit_radius stamp": "PREREG_FORCED sec. 4",
+  "per_night max_exposures season_gap testable_nights": "PREREG_FORCED2 sec. 3",
+  "twin_* known_*": "PREREG_FORCED2 sec. 2",
+  "clip_err clip_frac": "PREREG_FORCED2 sec. 1",
+  "snr_tot jk centroid null_max pos_*": "PREREG_FORCED2 sec. 5",
+  "row_* ctl_max": "PREREG_STAGE2 sec. 4",
+  "static_*": "the survey's row image check (vrow_a3)",
+  "p_q99 s_* other_*": "PREREG_OTHERARCH sec. 1-6",
+  "rms_max asig_frac opp_min unused_nights_* loso_*": "INDEP_REG registration bar",
+  "chi b_deg pole_deg near_deg": "known.CHECK",
+  "Q_min match_*": "known-object audit, 21 Nov 2026",
+  "dup_* orbit_gate": "the survey's duplicate check",
+  "row_sharp_* row_motion_* row_mag_*": "the survey's per-row tests (rule2_vet CRITERIA.md, 22 Nov 2026: T1 profile, T2 same-night motion, T3 brightness)"
+ },
+ "rule": {
+  "sigma": 0.15,
+  "r_min": 5.0,
+  "r_max": 300.0,
+  "clones": 400,
+  "clone_seed": 1,
+  "colour": {
+   "g": 0.45,
+   "r": -0.3,
+   "i": -0.6,
+   "z": -0.75,
+   "Y": -0.8,
+   "VR": -0.15
+  },
+  "min_exptime": 30.0,
+  "ccd_margin": 15.0,
+  "pointing_max": 1.3,
+  "unused_dt": 0.45,
+  "ext95_max": 1.0,
+  "snr_pred_min": 3.0,
+  "V_default": 23.5,
+  "per_night": 2,
+  "max_exposures": 12,
+  "season_gap": 100.0,
+  "testable_nights": 2,
+  "local_offsets": [
+   [
+    4,
+    0
+   ],
+   [
+    -4,
+    0
+   ],
+   [
+    8,
+    0
+   ],
+   [
+    -8,
+    0
+   ],
+   [
+    0,
+    4
+   ],
+   [
+    0,
+    -4
+   ],
+   [
+    0,
+    8
+   ],
+   [
+    0,
+    -8
+   ]
+  ],
+  "controls": 24,
+  "twin_r": [
+   20.0,
+   50.0
+  ],
+  "twin_seed": 20261123,
+  "known_dv": 0.25,
+  "known_dln": 0.3,
+  "known_seed": 20261122,
+  "fit_radius": 1.5,
+  "stamp": 51,
+  "clip_err": 4.0,
+  "clip_frac": 0.5,
+  "snr_tot": 5.0,
+  "jk": 4.0,
+  "centroid": 1.0,
+  "null_max": 1,
+  "centroid_box": 6,
+  "pos_snr": 4.0,
+  "pos_offset": 1.0,
+  "shape": [
+   0.6,
+   1.6
+  ],
+  "row_snr": 5.0,
+  "row_r": [
+   2.0,
+   6.0
+  ],
+  "row_s68": 0.5,
+  "row_cat_sep": 1.0,
+  "row_time_match": 60.0,
+  "ctl_max": 2,
+  "static_n": 2,
+  "static_dt": 20.0,
+  "static_min_exptime": 60.0,
+  "p_q99": 1.0,
+  "s_q99_max": 60.0,
+  "s_merge": 0.5,
+  "s_offset_pad": 0.5,
+  "s_ctl_mean": 0.25,
+  "s_same_night": 1.0,
+  "s_static_snr": 4.0,
+  "s_static_dt": 1.0,
+  "other_res_max": 1.0,
+  "other_rms_max": 0.15,
+  "rms_max": 0.12,
+  "asig_frac": 0.1,
+  "opp_min": 2,
+  "unused_nights_min": 1,
+  "unused_nights_2opp": 2,
+  "loso_from_opp": 3,
+  "loso_max": 2.0,
+  "foreign_row": 1.5,
+  "sig_floor": 0.05,
+  "chi": 5.0,
+  "b_deg": 0.3,
+  "pole_deg": 1.0,
+  "near_deg": 5.0,
+  "Q_min": 5.0,
+  "match_used": 0.9,
+  "match_rms": 0.4,
+  "match_max": 1.5,
+  "loose_their_frac": 0.8,
+  "dup_dt": 120.0,
+  "dup_sep": 2.0,
+  "orbit_gate": 600.0,
+  "row_sharp_ratio": 0.8,
+  "row_sharp_conc": 0.1,
+  "row_sharp_stars": 5,
+  "row_motion_chi": 3.0,
+  "row_motion_min": 3.0,
+  "row_mag_band": 1.0,
+  "row_mag_all": 1.5,
+  "row_mag_colour": {
+   "g": 0.9,
+   "r": 0.0,
+   "i": -0.25,
+   "z": -0.4,
+   "Y": -0.4,
+   "VR": 0.2
+  }
+ },
+ "rule_sha256": "dbee0343be5a0797017f46028966fb4467ecda3f6215fe1071d13f0450947a0d",
+ "rates": {
+  "source": "RESULT_FORCED2.md (round 2, measured with the survey's scripts)",
+  "twins": {
+   "preset": [
+    0,
+    86
+   ],
+   "preset_all": [
+    0,
+    127
+   ],
+   "bin": "testable"
+  },
+  "nulls": {
+   "preset_per_track": [
+    3,
+    2408
+   ],
+   "source": "half B of the rule design"
+  },
+  "knowns": {
+   "preset": [
+    78,
+    106
+   ],
+   "preset_all": [
+    78,
+    127
+   ],
+   "bin": "testable"
+  },
+  "design_half_b": {
+   "positive": [
+    16,
+    25
+   ],
+   "shift1": [
+    0,
+    55
+   ]
+  },
+  "note": "measured with confirm_v1 (rule_sha256 dd04196d...); the stack rule is the same, the row tests act only after it"
+ }
+}

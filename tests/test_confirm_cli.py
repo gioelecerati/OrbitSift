@@ -35,7 +35,7 @@ def test_dry_run_plans_and_sends_nothing(tmp_path, monkeypatch, capsys):
     code, doc = run(capsys, "confirm", psv, "--exposures", exp, "--dry-run")
     p = doc["result"]["tracks"]["SYN2"]["plan"]
     assert code == 0 and doc["result"]["verdict"] == "dry_run" and len(p["exposures"]) == 3 and p["testable"]
-    assert doc["result"]["tracks"]["SYN2"]["rule_sha256"] == json.loads(open(cli.Path(cli.__file__).parent / "presets" / "confirm_v1.json").read())["rule_sha256"]
+    assert doc["result"]["tracks"]["SYN2"]["rule_sha256"] == json.loads(open(cli.Path(cli.__file__).parent / "presets" / "confirm_v2.json").read())["rule_sha256"]
     assert not list(tmp_path.glob("*_confirm.json"))
 
 

@@ -30,7 +30,7 @@ DEFAULTS = {
     "orbit": {"sigma": 0.15, "r_min": 15.0, "r_max": 200.0},
     "precovery": {"min_p": 0.02, "radius": 5.0, "link_radius": 4.0, "rms_max": 0.2},
     "forced": {"max_ext": 13.0, "start": "2012-09-01", "end": "", "min_snr": 5.0},
-    "confirm": {"preset": "confirm_v1", "exposures": [], "registry": [], "ccd_cache": "", "streams": 1,
+    "confirm": {"preset": "confirm_v2", "exposures": [], "registry": [], "ccd_cache": "", "streams": 1,
                 "twins": 4, "bulk_ccds": 500, "backend": "internal", "rule": {}},
     "ades": {"submitter": "", "email": "", "measurers": [], "observers": [], "trksub_prefix": "OS",
              "design": "Reflector", "aperture": 4.0, "detector": "CCD", "comment": []},

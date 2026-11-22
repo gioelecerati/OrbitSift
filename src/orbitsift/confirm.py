@@ -4,7 +4,8 @@ For a track (its rows: ra, dec, UTC mid-exposure MJD, V): an orbit and 400 clone
 of the local tables (``expindex``) that hold it, decided here; forced PSF photometry and a shift-and-stack on the
 exposures the rows never used, with 8 local and 24 null tracks and shifted twins; the rows checked on their own
 images; a joint refit, leave-one-opposition-out, the known-object and registry checks; a tiered verdict with frozen
-thresholds (``presets/confirm_v1.json``). Only exposure and file ids leave the machine (``net`` strict mode).
+thresholds (``presets/confirm_v2.json``; ``confirm_v1`` = the same without the per-row tests). Only exposure and
+file ids leave the machine (``net`` strict mode).
 
 The rule is the survey's (PREREG_FORCED / FORCED2 / STAGE2 / OTHERARCH, INDEP_REG); the scratch code it ports is
 named in each function.
@@ -19,7 +20,7 @@ from scipy import ndimage, optimize
 
 from . import expindex, extend, growth, images, net, orbit
 
-PRESET = "confirm_v1"
+PRESET = "confirm_v2"
 
 
 def load_rule(over=None, name=PRESET):
@@ -421,12 +422,115 @@ def ok_point(m, R, rule=RULE):
     return m is not None and m["snr"] >= rule["row_snr"] and lo <= m["shape"] <= hi and not m.get("masked") and m["offset"] <= R
 
 
+def _conc(r, x, y):
+    """Concentration of a source in a background-subtracted image: flux within 2.5 px / flux within 7 px."""
+    yi, xi = int(round(y)), int(round(x))
+    s = r[yi - 8:yi + 9, xi - 8:xi + 9]
+    if s.shape != (17, 17) or not np.isfinite(s).all():
+        return None
+    yy, xx = np.mgrid[yi - 8:yi + 9, xi - 8:xi + 9]
+    d = np.hypot(xx - x, yy - y)
+    tot = s[d < 7].sum()
+    return float(s[d < 2.5].sum() / tot) if tot > 0 else None
+
+
+def profile(r, bad, xy, stars):
+    """The row's concentration against the CCD's calibration stars (c7opp2 prof.py): stars > 15 px from the row with
+    clean 17 px stamps -> dict(n_stars, conc, star_conc, conc_minus_star)."""
+    x, y = xy
+    C = [c for sx, sy in stars if np.hypot(sx - x, sy - y) > 15 and 8 <= sx < r.shape[1] - 9 and 8 <= sy < r.shape[0] - 9
+         and not bad[int(round(sy)) - 8:int(round(sy)) + 9, int(round(sx)) - 8:int(round(sx)) + 9].any()
+         and (c := _conc(r, sx, sy)) is not None]
+    c0 = _conc(r, x, y)
+    sc = float(np.median(C)) if C else None
+    return dict(n_stars=len(C), conc=c0, star_conc=sc, conc_minus_star=None if c0 is None or sc is None else round(c0 - sc, 3))
+
+
+def sharp(m, prof, rule=RULE):
+    """Row test 1 (rule2_vet CRITERIA T1): a row sharper than the PSF of the stars on the same CCD is an artefact
+    (cosmic ray): free-width ratio < row_sharp_ratio and concentration above the stars' by > row_sharp_conc. Fewer
+    than row_sharp_stars stars or no profile -> None (untested, kept). -> True (artefact) | False | None."""
+    if not prof or prof.get("conc_minus_star") is None or prof["n_stars"] < rule["row_sharp_stars"]:
+        return None
+    return bool(m["shape"] < rule["row_sharp_ratio"] and prof["conc_minus_star"] > rule["row_sharp_conc"])
+
+
+def night_motion(rows, rule=RULE):
+    """Row test 2 (c7opp2 motion.py): on every night with >= 2 passing rows, the displacement of each row from the
+    night's first one must be the one an orbit fitted to the OTHER nights' passing rows predicts (needs >= 2 other
+    nights): chi = |measured - predicted| / hypot(sigma pair, clone spread) <= row_motion_chi. A night whose predicted
+    displacement is below row_motion_min sigma is untestable. -> [dict(night, rows, chi, pred_sig, failed)]."""
+    ok = [r for r in rows if r.get("ok")]
+    nt = {id(r): expindex.night(r["mid"], r["site"]) for r in ok}
+    out = []
+    for n in sorted(set(nt.values())):
+        rr = sorted([r for r in ok if nt[id(r)] == n], key=lambda r: r["mid"])
+        oth = [r for r in ok if nt[id(r)] != n]
+        if len(rr) < 2 or len({nt[id(r)] for r in oth}) < 2:
+            continue
+        arc = orbit.Arc([r["mid"] for r in oth], [r["ra"] for r in oth], [r["dec"] for r in oth],
+                        np.full(len(oth), rule["sigma"]), [r["site"] for r in oth])
+        o = orbit.fit(arc, rule["r_min"], rule["r_max"])
+        if o is None:
+            continue
+        R, D = orbit.predict(orbit.sample(arc, o, 200), o.t0, np.array([r["mid"] for r in rr]), rr[0]["site"])
+        a, cd = rr[0], math.cos(math.radians(rr[0]["dec"]))
+        for k, b in enumerate(rr[1:], 1):
+            m = np.array([(b["ra"] - a["ra"]) * cd, b["dec"] - a["dec"]]) * 3600
+            p = np.array([(R[:, k] - R[:, 0]) * cd, D[:, k] - D[:, 0]]) * 3600
+            sg = math.hypot(max(a["sig"], 0.02), max(b["sig"], 0.02))
+            pm = np.median(p, axis=1)
+            chi = float(np.hypot(*(m - pm)) / math.hypot(sg, float(np.hypot(*p.std(axis=1)))))
+            ps = float(np.hypot(*pm) / sg)
+            out.append(dict(night=n, rows=[a["i"], b["i"]], chi=round(chi, 2), pred_sig=round(ps, 2),
+                            testable=ps >= rule["row_motion_min"], failed=bool(ps >= rule["row_motion_min"] and chi > rule["row_motion_chi"])))
+    return out
+
+
+def brightness(rows, rule=RULE):
+    """Row test 3 (rule2_vet bright.py): a passing row fails if its magnitude differs by more than row_mag_band from
+    the median of the other passing rows in its band (>= 2 of them), or by more than row_mag_all from the median of
+    all other passing rows after the colour terms row_mag_colour (band -> r). -> {row i: dict(d_band, d_all, failed)}."""
+    ok = [r for r in rows if r.get("ok") and r.get("mag") is not None]
+    col = rule["row_mag_colour"]
+    out = {}
+    for r in ok:
+        o = [q for q in ok if q is not r]
+        if not o:
+            continue
+        sb = [q["mag"] for q in o if q["band"] == r["band"]]
+        db = r["mag"] - float(np.median(sb)) if len(sb) >= 2 else None
+        da = r["mag"] - col.get(r["band"], 0.0) - float(np.median([q["mag"] - col.get(q["band"], 0.0) for q in o]))
+        out[r["i"]] = dict(d_band=None if db is None else round(db, 2), d_all=round(da, 2),
+                           failed=bool((db is not None and abs(db) > rule["row_mag_band"]) or abs(da) > rule["row_mag_all"]))
+    return out
+
+
+def row_tests(ci, cn, rule=RULE):
+    """The three per-row tests adopted on 21-22 Nov 2026 (rule2_vet CRITERIA.md), on all rows of a track at once
+    (input and new): a failing row (or night) gets ok False and the reason in 'row_test'; rows are changed in place.
+    No-op for a rule without the row_* test keys (confirm_v1). -> dict(motion, brightness) for the report."""
+    if "row_sharp_ratio" not in rule:
+        return {}
+    rows = ci + cn
+    idx = [dict(r, i=k) for k, r in enumerate(rows)]          # all three on the same set: the rows that passed row_check
+    M, Bt = night_motion(idx, rule), brightness(idx, rule)
+    bad_n = {x["night"] for x in M if x["failed"]}
+    for k, r in enumerate(rows):
+        why = [w for w, f in (("sharper than the PSF", r.get("sharp")),
+                              ("same-night motion", r.get("ok") and expindex.night(r["mid"], r["site"]) in bad_n),
+                              ("brightness", Bt.get(k, {}).get("failed"))) if f]
+        if r.get("ok") and why:
+            r.update(ok=False, row_test=why)
+    return dict(motion=M, brightness={str(k): v for k, v in Bt.items()})
+
+
 def point_check(x, ra, dec, R, rule=RULE, controls=True, log=print):
     """PSF fit within R of (ra, dec) on exposure x, and the same fit at the control places of the CCD (cached) ->
     dict(status, m, ctl_pass, ctl_n, mid, time_src, ccd)."""
     import tempfile
-    k = hashlib.sha1(json.dumps([x["exposure"], round(ra, 8), round(dec, 8), R, controls, rule["controls"],
-                                 rule["row_snr"], rule["shape"]]).encode()).hexdigest()[:20]
+    key = [x["exposure"], round(ra, 8), round(dec, 8), R, controls, rule["controls"], rule["row_snr"], rule["shape"]]
+    k = hashlib.sha1(json.dumps(key + (["prof1"] if "row_sharp_ratio" in rule else [])).encode()).hexdigest()[:20]
     pj = _cache("point", k + ".json")
     if pj.exists():
         return json.loads(pj.read_text())
@@ -449,6 +553,9 @@ def point_check(x, ra, dec, R, rule=RULE, controls=True, log=print):
                         pass
             out = dict(status="measured", m=m, ctl_pass=int(sum(C)), ctl_n=len(C), mid=fr.mid, time_src=fr.time_src,
                        ccd=fr.origin, wcs_rms=fr.wcs_rms)
+            if m is not None and "row_sharp_ratio" in rule:
+                xy = fr.sky2pix(m["ra"], m["dec"])
+                out["prof"] = profile(fr.r, fr.bad, (float(xy[0][0]), float(xy[1][0])), getattr(fr, "star_xy", np.zeros((0, 2))))
             break
     if out["status"] != "fetch_fail":
         net.save(pj, json.dumps(out, default=float))
@@ -511,6 +618,8 @@ def row_check(rows, T, rule=RULE, log=print):
         r.update(status=c["status"], checkable=True, own_frame=x["exposure"], snr=m and m["snr"], shape=m and m["shape"], cat_sep=sep,
                  ctl_pass=c.get("ctl_pass"), ctl_n=c.get("ctl_n"), static=st, static_measured=sum(s["status"] == "measured" for s in st),
                  static_positive=sum(s["positive"] for s in st), img_ok=bool(img_ok), ok=ok, band=x["band"], site=x["site"])
+        if img_ok and "row_sharp_ratio" in rule:
+            r.update(prof=c.get("prof"), sharp=sharp(m, c.get("prof"), rule))
         if ok:
             r.update(ra=m["ra"], dec=m["dec"], mid=c["mid"], time_src=c["time_src"], sig=max(m["sig"], rule["sig_floor"]),
                      mag=m.get("mag"), time_check_ms=0.0)
@@ -742,14 +851,14 @@ def rates(p, modified, twins_run, nulls_run):
 
 
 def run(det, T, name="trk", rule_over=None, twins=4, backend="internal", registry=None, mpc=None, dry_run=False,
-        bulk_ok=False, bulk_ccds=500, check_rows=True, search_mode=True, log=print):
+        bulk_ok=False, bulk_ccds=500, check_rows=True, search_mode=True, preset=PRESET, log=print):
     """`orbitsift confirm` on one track: det = [[ra, dec, UTC mjd, V or None], ...], T = expindex table. Strict
     outbound mode for the whole process; refuses without a contact (ValueError). check_rows=False stops after the stack
     stage (no row checks, fit or identity: the stack-only validation arm). -> report dict."""
     net.settings["strict"] = True
     if not net.contact():
         raise ValueError("no contact for the User-Agent: set [net] contact (or ORBITSIFT_CONTACT): archives ask who runs this")
-    rule, p, modified = load_rule(rule_over)
+    rule, p, modified = load_rule(rule_over, preset)
     st = start(det, rule, T=T)
     rep = dict(name=name, rule_sha256=growth.rule_sha(rule), modified=modified, outbound="ids_only", time_check=st["time_check"])
     if st["orbit"] is None:
@@ -797,7 +906,8 @@ def run(det, T, name="trk", rule_over=None, twins=4, backend="internal", registr
     new += [dict(r, kind="new", s68=max(r["sig"], rule["sig_floor"]) / 2) for r in acc]
     ci, cn = row_check(inp, T, rule, log), row_check(new, T, rule, log)
     complete &= not any(r.get("status") == "fetch_fail" for r in ci + cn)
-    kept = [dict(ra=r["ra"], dec=r["dec"], mid=r["mid"], sig=r["sig"], site=r["site"]) for r in ci + cn if r.get("ok")] + \
+    rt = row_tests(ci, cn, rule)
+    kept =[dict(ra=r["ra"], dec=r["dec"], mid=r["mid"], sig=r["sig"], site=r["site"]) for r in ci + cn if r.get("ok")] + \
         [dict(ra=r["ra"], dec=r["dec"], mid=r["mid"], sig=r["sig"], site=r["site"]) for r in ci if r["status"] == "no_exposure"]
     J = joint(kept, rule, backend)
     L = loso(J["rows"], rule, backend, J["orbit"], J.get("seed")) if J.get("ok") and len(set(oppositions([r["mid"] for r in J["rows"]], rule["season_gap"]).tolist())) >= rule["loso_from_opp"] else []
@@ -814,7 +924,7 @@ def run(det, T, name="trk", rule_over=None, twins=4, backend="internal", registr
     rep.update(verdict=v, tier=t, failed=fails, bar=B, complete=complete, stack=dict(features={k: v_ for k, v_ in F[0].items() if k != "null"},
                rule=S[0]), twins=[dict(offset=sh, passed=s["passed"], testable=f["nights"] >= rule["testable_nights"]) for sh, f, s in zip(shifts[1:], F[1:], S[1:])],
                measurements=Rs[0], search=[{k: v for k, v in r.items() if k != "hits"} | dict(n_hits=len(r.get("hits", []))) for r in sx],
-               rows_input=ci, rows_new=cn, identity=ident, registry=reg, catalogue_search="not_run",
+               rows_input=ci, rows_new=cn, row_tests=rt, identity=ident, registry=reg, catalogue_search="not_run",
                joint={k: v_ for k, v_ in J.items() if k not in ("orbit", "rows")}, loso=L,
                foreign_rows=foreign_rows(ci, J["orbit"], rule) if J.get("ok") else [],
                rates=rates(p, modified, [sum(tw), len(tw)], [S[0]["null_pass"], S[0]["null_tracks"]]),

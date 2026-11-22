@@ -29,7 +29,7 @@
   header mid-exposure times); forced photometry and a stack on the unused exposures with 8 local and 24 null tracks
   and 4 shifted twins; the rows checked on their own images with a static check on other epochs; joint fit,
   leave-one-opposition-out, the known-object check; tiers `full_bar`, `stack_confirmed`, `probable`, `not_confirmed`,
-  `not_testable`. Frozen thresholds in `presets/confirm_v1.json`; the report prints the control and known-object rates.
+  `not_testable`. Frozen thresholds in `presets/confirm_v2.json` (`confirm_v1` without the three per-row tests: profile against the CCD's stars, same-night motion, brightness); the report prints the control and known-object rates.
   Strict outbound mode for the whole run: only exposure and file ids are sent, a contact is required. Reproduces the
   survey's hand runs (benchmarks/confirm_replay.py): the round-2 verdicts of 381 ids, the rule design halves and the
   round-1 table identical; the CFHT detections of the other-archive test to the hand values.

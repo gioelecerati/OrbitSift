@@ -45,7 +45,12 @@ report). HSC exposures are planned but not fetched: SMOKA needs a request by the
    prediction, S/N_tot above every local track, at most 1 of the 32 null tracks meeting the flux part.
 5. **Rows on their images**: each input row on its own exposure (a point source with S/N >= 5 within R of the row and
    1" of it), the new rows also against 24 control places (at most 2 hits), and no point source at the same sky
-   position on 2 exposures of other epochs (static check).
+   position on 2 exposures of other epochs (static check). Then three per-row tests on the rows that pass (`row_tests`
+   in the report; a failing row gets `ok: false` and the reason in `row_test`): a row sharper than the calibration
+   stars of its CCD (width ratio < 0.8 and concentration above theirs by > 0.10, with >= 5 stars) is an artefact; on
+   a night with >= 2 rows the displacement must be the one an orbit of the other nights predicts (chi <= 3; untested
+   below a 3-sigma predicted motion; a failing night loses its rows); a row more than 1.0 mag from the other rows of
+   its band (>= 2 of them), or 1.5 mag from all others after the colour terms, is removed.
 6. **Joint fit** of the kept rows (one removal of rejected rows, never iterated; rms per coordinate, as Find_Orb's),
    **leave-one-opposition-out** (every opposition predicted within 2" by the others) and the **known-object check**.
 
@@ -72,6 +77,8 @@ rate of the twins (`rates`).
 
 ## Thresholds
 
-All thresholds are named keys of `presets/confirm_v1.json` (the survey's pre-registrations, sha256-checked on load).
+All thresholds are named keys of `presets/confirm_v2.json` (the survey's pre-registrations, sha256-checked on load).
+`confirm_v1` is the same rule without the three per-row tests (the rule of the held-out validation; the stack rule is
+identical in both).
 `[confirm] rule = {key = value}` overrides single keys; the report then says `modified: true` and the preset rates no
 longer apply.
