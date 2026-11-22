@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- Licence changed from MIT to BSD 3-Clause (the licence of Astropy, numpy and scipy). `CITATION.cff` added.
+- README: results section and citation brought up to date with the survey paper (arXiv:2611.14330).
+
 ### Added
 
 - Identifier-only NOIRLab image path (`noirlab.by_name`, `files_by_name`) for `extend --exposures T` and `unused`: the

@@ -27,14 +27,23 @@ vetoed, and the real mover is the known TNO 2014 QX441, found blind on its 5 nig
 
 ## What it has found
 
-The author's own archival search with this method found previously undesignated candidates among
-trans-Neptunian objects, L4 Neptune Trojans (librating in N-body integrations of their orbit
-clones), Centaurs, and detached and resonant objects, including plutinos. Counts, evidence classes
-and orbits are given in the survey paper (G. Cerati, in preparation), which is the reference for
-the results.
+OrbitSift is the software behind the OrbitSift Archival Survey, the author's own search of NSC DR2,
+DECam images of 2020-2026 and Subaru HSC. The survey paper
+([arXiv:2611.14330](https://arxiv.org/abs/2611.14330)) is the reference for the method, the evidence
+classes and the results; the registry is kept up to date at
+[cerati.org/astronomy.html](https://cerati.org/astronomy.html). On 22 November 2026 it held **384 objects**:
 
-These are candidates, pending MPC review. Positions will be public once the MPC has designated
-them.
+- **6 candidate L4 Neptune Trojans** (librating in N-body integrations of their orbit clones) and
+  **9 Centaurs**;
+- about 75 resonant or probably resonant objects, mostly plutinos and 2:1;
+- classical, detached and scattered-disc objects, a few with a beyond 300 AU;
+- 20 of the 384 were later matched to a designated object; they stay in the list, marked as such.
+
+These are candidates. 38 have been reported to the MPC and are under review; the rest are not reported
+yet. The page gives class, size range and a rounded orbit; positions and full orbits stay private until
+designation.
+
+To cite OrbitSift, cite the survey paper and this repository ([CITATION.cff](CITATION.cff)).
 
 ## Validation
 
@@ -301,7 +310,7 @@ orbitsift forced cand.psv --measure photutils --backend findorb --json      # po
   CCDs (the 5 NSC DR2 detections of 2014 QX441 and 35 other forced measurements) it agrees with the
   internal measurement to <= 0.015" (median 0.0002") and 0.90-1.06 in flux (median 1.01); on QX441 to
   <= 0.005" and 0.2-0.7% (`tests/test_photutils.py`).
-- Find_Orb and REBOUND are GPL. OrbitSift (MIT) contains no code of either: `fo` runs as a separate
+- Find_Orb and REBOUND are GPL. OrbitSift (BSD 3-Clause) contains no code of either: `fo` runs as a separate
   program, REBOUND is an optional import. photutils (BSD-3) is an optional import too.
 - Agreement on the Neptune Trojan 2005 TN53 (23 MPC observations, 2005-2007): Find_Orb and the internal
   fit differ by 0.1-0.7 sigma in every element; REBOUND and the internal integrator give the same
@@ -357,7 +366,7 @@ python benchmarks/run.py   # offline timings; every output checked bit for bit a
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Changes: [CHANGELOG.md](CHANGELOG.md).
+BSD 3-Clause, see [LICENSE](LICENSE). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Workflow foundations
 

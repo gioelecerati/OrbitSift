@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use OrbitSift, please cite the survey paper below and this repository."
+title: OrbitSift
+type: software
+authors:
+  - family-names: Cerati
+    given-names: Gioele
+    orcid: "https://orcid.org/0009-0002-5933-3806"
+version: 0.1.0
+license: BSD-3-Clause
+repository-code: "https://github.com/gioelecerati/OrbitSift"
+preferred-citation:
+  type: article
+  authors:
+    - family-names: Cerati
+      given-names: Gioele
+  title: "Linking Outer Solar System Objects in Archival DECam Imaging: A Multi-year Linker Tested on Held-out Known Objects, and 189 Multi-opposition Candidates"
+  year: 2026
+  identifiers:
+    - type: other
+      value: "arXiv:2611.14330"
+  url: "https://arxiv.org/abs/2611.14330"

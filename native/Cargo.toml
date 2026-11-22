@@ -2,7 +2,7 @@
 name = "orbitsift-native"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license = "BSD-3-Clause"
 description = "Optional compiled kernels for OrbitSift (same results as its numpy code)"
 
 [workspace]   # a crate of its own, also when cloned inside another Cargo workspace

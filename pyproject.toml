@@ -7,7 +7,7 @@ name = "orbitsift"
 version = "0.1.0"
 description = "Find slow moving objects (TNOs, Neptune Trojans, distant planets) in the NOIRLab Source Catalog DR2 and archival DECam images"
 readme = "README.md"
-license = "MIT"
+license = "BSD-3-Clause"
 license-files = ["LICENSE"]
 authors = [{ name = "Gioele Cerati" }]
 requires-python = ">=3.10"
@@ -20,7 +20,7 @@ dependencies = [
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: MIT License",
+    "License :: OSI Approved :: BSD License",
     "Topic :: Scientific/Engineering :: Astronomy",
     "Intended Audience :: Science/Research",
 ]
