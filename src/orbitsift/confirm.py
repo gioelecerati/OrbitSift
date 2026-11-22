@@ -868,7 +868,8 @@ def run(det, T, name="trk", rule_over=None, twins=4, backend="internal", registr
                plan=dict(exposures=pl["exposures"], search=len(pl["search"]), own=len(pl["own"]), listed=len(pl["listed"]),
                          n_eligible_exp=pl["n_eligible_exp"], n_eligible_nights=pl["n_eligible_nights"], testable=pl["testable"]),
                hsc=[x["exposure"] for x in pl["exposures"] if x["inst"] == "HSC"])
-    n_ccd = sum(x["inst"] in CONNECTOR for x in pl["exposures"]) + len(st["used_mjd"]) * (1 + rule["static_n"])
+    n_ccd = sum(x["inst"] in CONNECTOR for x in pl["exposures"]) + len(st["used_mjd"]) * (1 + rule["static_n"]) + \
+        (sum(x["inst"] in CONNECTOR for x in pl["search"]) if search_mode else 0)      # search mode fetches every exposure it lists
     if n_ccd > bulk_ccds and not bulk_ok:
         raise ValueError(f"{n_ccd} CCDs to download: write to the archive first, then pass --bulk-ok")
     if dry_run:
