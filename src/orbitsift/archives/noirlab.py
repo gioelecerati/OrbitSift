@@ -252,9 +252,13 @@ def by_name(exp, ra, dec):
     from astropy.wcs import WCS, FITSFixedWarning
     today = str(np.datetime64("today"))
     best = {}
-    for f in files_by_name(exp["id"], exp.get("mjd")):
-        if str(f.get("release_date") or "9999")[:10] > today:
-            continue
+    ra, dec = np.atleast_1d(ra), np.atleast_1d(dec)
+    held = np.zeros(len(ra), bool)
+    files = [f for f in files_by_name(exp["id"], exp.get("mjd")) if str(f.get("release_date") or "9999")[:10] <= today]
+    pref = lambda f: ("ls9" in f["archive_filename"].split("/")[-1], f["archive_filename"].split("/")[-1])
+    for f in sorted(files, key=pref, reverse=True):      # preferred file first: one CCD per position, from the preferred file
+        if held.all():
+            break                                          # a lower file can only add an HDU no position needs
         name = f["archive_filename"].split("/")[-1]
         for k, e in enumerate(_headers(f["md5sum"])[1:]):
             if "CRVAL1" not in e or "NAXIS1" not in e:
@@ -264,7 +268,9 @@ def by_name(exp, ra, dec):
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", FITSFixedWarning)
                 x, y = WCS(h).all_world2pix(np.atleast_1d(ra), np.atleast_1d(dec), 0, quiet=True)
-            if ((x >= 0) & (x < e["NAXIS1"]) & (y >= 0) & (y < e["NAXIS2"])).any() and (k not in best or ("ls9" in name, name) > best[k][0]):
+            inside = (x >= 0) & (x < e["NAXIS1"]) & (y >= 0) & (y < e["NAXIS2"])
+            held |= inside
+            if inside.any() and (k not in best or ("ls9" in name, name) > best[k][0]):
                 best[k] = ("ls9" in name, name), dict(archive_filename=f["archive_filename"], hdu_idx=k, md5sum=f["md5sum"], file_dateobs=None,
                                                      filter=None, exposure=None, proposal=None)
     return [v for _, (_, v) in sorted(best.items())]
