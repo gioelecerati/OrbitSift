@@ -202,6 +202,35 @@
     55
    ]
   },
-  "note": "measured with confirm_v1 (rule_sha256 dd04196d...); the stack rule is the same, the row tests act only after it"
+  "note": "measured with confirm_v1 (rule_sha256 dd04196d...); the stack rule is the same, the row tests act only after it",
+  "heldout": {
+   "source": "held-out run of the package, 22 Nov 2026 (docs/VALIDATION.md), rule confirm_v1, half B quoted",
+   "knowns": [
+    43,
+    50
+   ],
+   "twins": [
+    1,
+    200
+   ],
+   "nulls_per_track": [
+    1,
+    1758
+   ],
+   "half_a": {
+    "knowns": [
+     36,
+     45
+    ],
+    "twins": [
+     0,
+     176
+    ],
+    "nulls_per_track": [
+     1,
+     1818
+    ]
+   }
+  }
  }
 }
