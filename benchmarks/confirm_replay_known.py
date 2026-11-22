@@ -144,7 +144,12 @@ def i9():
             print(f"    {k + 1}/{len(ids)} {time.time() - t:.0f} s, matches so far {len(got)}, errors {len(err)}", flush=True)
     want = {i: d for i, d in exp.items() if i in ids}
     hit = {i for i in want if want[i] in got.get(i, {})}
-    extra = {i: m for i, m in got.items() if set(m) - {want.get(i)}}
+    # matches found after the audit and confirmed independently (outside the repository: they name registry ids)
+    f = Path(f"{S}/orbitsift_confirm_plan_20261121/i9_expected_extra.json")
+    later = json.loads(f.read_text()) if f.exists() else {}
+    extra = {i: m for i, m in got.items() if set(m) - {want.get(i), later.get(i)}}
+    for i in sorted(set(later) & set(got)):
+        print(f"    expected extra {i} {later[i]} (found after the audit, confirmed independently)")
     print(f"    joint fits {n_joint}; expected {len(want)} matches, got {len(hit)}; extra {len(extra)}; errors {len(err)}")
     for i in sorted(set(want) - hit):
         print(f"    MISSING {i} {want[i]}")

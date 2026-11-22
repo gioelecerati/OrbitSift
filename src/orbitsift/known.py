@@ -474,6 +474,13 @@ def joint(arc, o, rows, start=None, backend="internal", our_obs=None, rules=CHEC
         obs = [dict(q, mine=True) for q in our_obs] + [dict(t, mine=False) for t in T]
         obs.sort(key=lambda q: q["mjd"])
         res = findorb_fit(obs, float(np.median(arc.sigma)), "W84", o.t0)
+        if res is None or res[1]["findorb"]["n_used"] < 0.8 * len(obs):
+            # no fit, or one keeping < 80 % of the rows (a possible false minimum, audit 21 Nov c6): again from our orbit
+            seed = [o.t0] + list(orbit.convert(o.state, o.t0, orbit.ECLIPTIC, orbit.HELIOCENTRIC))
+            res2 = findorb_fit(obs, float(np.median(arc.sigma)), "W84", o.t0, seed=seed)
+            if res2 is not None and (res is None or res2[1]["findorb"]["n_used"] > res[1]["findorb"]["n_used"]):
+                res = res2
+                out["seeded"] = True
         if res is None:
             return dict(out, match=False, why="Find_Orb found no orbit")
         fit, info = res

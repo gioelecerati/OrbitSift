@@ -97,7 +97,7 @@ def _fake_findorb(monkeypatch, o, bad=(), value=0.05):
     """external.findorb_fit faked: every residual ``value`` ["], the rows ``bad`` (index: offset ["]) rejected."""
     from orbitsift import external
 
-    def fake(obs, sigma, site, epoch):
+    def fake(obs, sigma, site, epoch, seed=None):
         res = np.full((len(obs), 2), value)
         for k, x in dict(bad).items():
             res[k] = (x, 0.0)
@@ -193,3 +193,23 @@ def test_identify_internal_backend_says_possible(setup, tmp_path, monkeypatch):
     rows = [dict(mid=m, ra=r, dec=d, sig=0.1, site=s) for m, r, d, s in zip(arc.mjd, arc.ra, arc.dec, arc.site)]
     out = confirm.identify(rows, mpc=[p], log=lambda *a: None)
     assert out["status"] == "possible:2018 GT15" and out["pairs"][0]["match"] is False
+
+
+def test_findorb_false_minimum_is_redone_seeded(setup, monkeypatch):
+    """A Find_Orb joint fit keeping < 80 % of the rows (an unseeded false minimum, as GCT0283/0285 in the audit) is
+    redone from our orbit; the seeded fit decides."""
+    from orbitsift import external
+    arc, C = setup
+    o = orbit.fit(arc, 15.0, 200.0)
+    seeds = []
+
+    def fake(obs, sigma, site, epoch, seed=None):
+        seeds.append(seed)
+        bad = [] if seed else list(range(len(obs) // 2))
+        res = np.full((len(obs), 2), 0.05)
+        res[bad] = (5.0, 0.0)
+        return orbit.Orbit(o.x0, o.v0, o.t0, o.cov, 1.0, len(obs), 0.1, 2000.0, res), \
+            dict(findorb=dict(n_used=len(obs) - len(bad), n_rejected=len(bad), rejected=bad))
+    monkeypatch.setattr(external, "findorb_fit", fake)
+    j = known.joint(arc, o, FIX["getobs"]["2018 GT15"], backend="findorb", our_obs=_ours(arc))
+    assert seeds[0] is None and seeds[1] is not None and len(seeds[1]) == 7 and j["seeded"] and j["match"]
