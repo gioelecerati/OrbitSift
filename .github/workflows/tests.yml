@@ -1,15 +1,22 @@
 # Offline test suite (tests marked network are deselected by pyproject's addopts).
 name: tests
+# Linux on every push to main and on pull requests; macOS only when started by hand (its minutes are billed tenfold on a
+# private repository, and four jobs on every branch push used up the monthly allowance).
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 jobs:
   pytest:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         python: ["3.10", "3.12"]
+        include:
+          - os: ${{ github.event_name == 'workflow_dispatch' && 'macos-latest' || 'ubuntu-latest' }}
+            python: "3.12"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

@@ -232,7 +232,7 @@ def files_by_name(eid, mjd=None):
         for h in sorted({(t + datetime.timedelta(minutes=m)).strftime("c4d_%y%m%d_%H") for m in (0, 20)}):
             for x in _search([["archive_filename", h, "icontains"]], 2000):
                 try:
-                    d = abs((datetime.datetime.fromisoformat(str(x["dateobs_min"]).replace("Z", "+00:00")) - t).total_seconds())
+                    d = abs(images.mjd_of(str(x["dateobs_min"]).rstrip("Z")) - float(mjd)) * 86400    # any fraction length (3.10's fromisoformat takes 3 or 6 digits only)
                 except ValueError:
                     continue
                 if d < 3 and "_ooi_" in x["archive_filename"]:
