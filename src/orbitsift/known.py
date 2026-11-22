@@ -605,6 +605,19 @@ def _offsets(o, a, idx=None):
     return np.hypot(r[:len(a)], r[len(a):])
 
 
+_TRACK_ORBITS = {}
+
+
+def _track_orbit(t, b, r_min, r_max):
+    """A registry track's own orbit, fitted once per process (the same rows give the same fit; 384 fits took ~600 s of
+    every confirm run)."""
+    from . import orbit
+    k = (t, r_min, r_max, b.mjd.tobytes(), b.ra.tobytes(), b.dec.tobytes(), np.asarray(b.sigma).tobytes(), tuple(np.atleast_1d(b.site).tolist()))
+    if k not in _TRACK_ORBITS:
+        _TRACK_ORBITS[k] = orbit.fit(b, r_min, r_max)
+    return _TRACK_ORBITS[k]
+
+
 def registry_check(rows, orbit_, registry, rule=None, log=print):
     """Is this object already in the registry (the user's registered objects and other candidates)? All local.
     rows: our rows (dicts mid|mjd, ra, dec, sig|rmsRA, site|stn); orbit_: our orbit.Orbit (None: fitted here);
@@ -628,7 +641,7 @@ def registry_check(rows, orbit_, registry, rule=None, log=print):
         same = [(int(x), int(y)) for x, y in zip(i, j) if _sep(a.ra[x], a.dec[x], b.ra[y], b.dec[y]) < R["dup_sep"]]
         if same:
             dups.append(dict(track=t, rows=[(float(a.mjd[x]), float(b.mjd[y])) for x, y in same]))
-        ob = orbit.fit(b, R.get("r_min", 15.0), R.get("r_max", 200.0)) if len(b) >= 3 else None
+        ob = _track_orbit(t, b, R.get("r_min", 15.0), R.get("r_max", 200.0)) if len(b) >= 3 else None
         fwd = float(_offsets(ob, a, three(len(a))).max()) if ob is not None else None
         rev = float(_offsets(o, b, three(len(b))).max()) if o is not None else None
         if not (min(x for x in (fwd, rev, np.inf) if x is not None) < R["orbit_gate"]):
