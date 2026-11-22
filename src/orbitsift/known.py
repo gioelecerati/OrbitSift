@@ -198,7 +198,7 @@ MPC_URLS = {"Distant.txt": "https://minorplanetcenter.net/iau/MPCORB/Distant.txt
 GET_OBS = "https://data.minorplanetcenter.net/api/get-obs"
 CHECK = dict(clones=40, chi=5.0, sig_floor_deg=0.01, near_deg=5.0, b_deg=0.3, pole_deg=1.0, link_starts=20, link_rms=2.0,
              link_max=5.0, match_used=0.9, match_rms=0.4, match_max=1.5, loose_their_frac=0.8, their_sigma=0.3, Q_min=5.0,
-             gate_q=2.0, gate_Q=0.5, dup_dt=120.0, dup_sep=2.0, orbit_gate=600.0)
+             gate_q=2.0, gate_Q=0.5, dup_dt=120.0, dup_sep=2.0, orbit_gate=600.0, same_dt_s=5.0, same_sep=1.0)
 _UNP = {c: k for k, c in enumerate("0123456789ABCDEFGHIJKLMNOPQRSTUV")}
 
 
@@ -452,6 +452,25 @@ def their_rows(rows, sigma=CHECK["their_sigma"]):
     return sorted(out, key=lambda x: x["mjd"])
 
 
+def same_exposure(arc, T, rules=CHECK):
+    """Published rows ``T`` (``their_rows``) that are OUR detections of the same exposure: same station, mid-times within
+    ``same_dt_s`` and positions within ``same_sep`` arcsec of one of our rows. -> (the other published rows, [(k, our index,
+    sep)] of the dropped ones). Such a pair is ONE observation: our row is kept (it is the row under test, measured on the
+    image), the published one is dropped, and every "rows used" rule of ``joint`` (>= 90 % match, < 80 % seeding) is
+    applied to the merged set. Given both, Find_Orb sets the two observations at the same second aside and a true identity
+    fails the 90 % rule (2016 GR397, 22 Nov 2026: 28/46 used)."""
+    keep, shared = [], []
+    for k, t in enumerate(T):
+        m = np.flatnonzero((arc.site == t["stn"]) & (np.abs(arc.mjd - t["mjd"]) * 86400 <= rules["same_dt_s"]))
+        sp = [_sep(arc.ra[j], arc.dec[j], t["ra"], t["dec"]) for j in m]
+        j = int(np.argmin(sp)) if sp else None
+        if j is not None and sp[j] <= rules["same_sep"]:
+            shared.append((k, int(m[j]), round(float(sp[j]), 3)))
+        else:
+            keep.append(t)
+    return keep, shared
+
+
 def joint(arc, o, rows, start=None, backend="internal", our_obs=None, rules=CHECK):
     """The decisive test with their published rows: residuals of THEIR rows from OUR orbit alone (``theirs_from_ours``),
     then one joint fit of both sets (internal two-body from our orbit and ``start``; or Find_Orb with ``our_obs``, the
@@ -462,11 +481,15 @@ def joint(arc, o, rows, start=None, backend="internal", our_obs=None, rules=CHEC
     T = their_rows(rows, rules["their_sigma"])
     if not T:
         return dict(match=False, why="no optical rows from fixed stations")
+    T, shared = same_exposure(arc, T, rules)
+    if not T:                       # every published row is one of our own detections (same exposure, <= same_sep): the same object
+        return dict(match=True, rule="same_exposure", n_shared=len(shared), shared_sep_max=max(x[2] for x in shared), used=0, count=0)
     mj, ra, de, sg, st = (np.array([t[k] for t in T]) for k in ("mjd", "ra", "dec", "sig", "stn"))
     at = orbit.Arc(mj, ra, de, sg, st.astype(object), ref=arc.ref)
     r = at.residuals(o.x0, o.v0) * np.r_[at.sigma, at.sigma]
     fo = np.hypot(r[:len(at)], r[len(at):])
-    out = dict(n_theirs=len(T), stations=sorted(set(st.tolist())), their_arc_mjd=[float(mj.min()), float(mj.max())],
+    out = dict(n_theirs=len(T), n_shared=len(shared), shared_sep_max=max((x[2] for x in shared), default=None),
+               stations=sorted(set(st.tolist())), their_arc_mjd=[float(mj.min()), float(mj.max())],
                theirs_from_ours=dict(median=round(float(np.median(fo)), 3), max=round(float(fo.max()), 3)))
     n = len(arc)
     if backend == "findorb":
