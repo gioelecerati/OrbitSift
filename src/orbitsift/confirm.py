@@ -470,7 +470,12 @@ def night_motion(rows, rule=RULE):
             continue
         arc = orbit.Arc([r["mid"] for r in oth], [r["ra"] for r in oth], [r["dec"] for r in oth],
                         np.full(len(oth), rule["sigma"]), [r["site"] for r in oth])
-        o = orbit.fit(arc, rule["r_min"], rule["r_max"])
+        if len(oth) < 3:                                     # 2 rows: fewer residuals than the 6 orbit unknowns
+            continue
+        try:
+            o = orbit.fit(arc, rule["r_min"], rule["r_max"])
+        except (ValueError, np.linalg.LinAlgError):
+            o = None
         if o is None:
             continue
         R, D = orbit.predict(orbit.sample(arc, o, 200), o.t0, np.array([r["mid"] for r in rr]), rr[0]["site"])
@@ -562,11 +567,19 @@ def point_check(x, ra, dec, R, rule=RULE, controls=True, log=print):
     return out
 
 
-def own_exposure(T, mid, rule=RULE):
-    """Index of the table exposure whose mid time is within row_time_match of mid, or None."""
+def own_exposure(T, mid, rule=RULE, ra=None, dec=None):
+    """Index of the table exposure whose mid time is within row_time_match of mid, or None. With the row's position, the
+    nearest in time among those whose chips hold it (programmes that take short exposures a minute apart on a grid put
+    the nearest one on a neighbouring pointing); none holds it -> the nearest in time, as without a position."""
     d = np.abs(T["mjd_mid"] - mid) * 86400
-    j = int(np.argmin(d)) if len(d) else -1
-    return j if j >= 0 and d[j] <= rule["row_time_match"] else None
+    k = np.nonzero(d <= rule["row_time_match"])[0]
+    if not len(k):
+        return None
+    if ra is not None and len(k) > 1:
+        on = expindex.on_chip(T["inst"][k], np.full(len(k), ra), np.full(len(k), dec), T["ra"][k], T["dec"][k], T["mjd_mid"][k], 0.0) >= 0
+        if on.any():
+            k = k[on]
+    return int(k[np.argmin(d[k])])
 
 
 def _x(T, j):
@@ -598,7 +611,7 @@ def row_check(rows, T, rule=RULE, log=print):
     for i, q in enumerate(rows):
         R = float(np.clip(3 * q.get("s68", rule["row_s68"]), *rule["row_r"]))
         r = dict(i=i, kind=q.get("kind", "input"), R=R, ra_in=q["ra"], dec_in=q["dec"], mid_in=q["mid"])
-        j = own_exposure(T, q["mid"], rule)
+        j = own_exposure(T, q["mid"], rule, q["ra"], q["dec"])
         if j is None:
             out.append(dict(r, status="no_exposure", checkable=False, ok=None, ra=q["ra"], dec=q["dec"], mid=q["mid"],
                             sig=q.get("sig", rule["sigma"]), site=q.get("site", "W84"), time_src="as given"))
@@ -710,7 +723,7 @@ def joint(rows, rule=RULE, backend="internal"):
     bound = bool(o.bound and a is not None and a > 0)
     return dict(ok=True, orbit=o, rows=rows, used=int(used.sum()), count=len(rows), rms=rms, max=float(rr[used].max()), seed=info.get("seed"),
                 residuals=[round(float(v), 3) for v in rr], dropped=dropped, a=a, a_sig=asig, bound=bound,
-                backend=info["backend"], rms_zero=bool(rms is not None and rms == 0))
+                backend=info["backend"], rms_zero=bool(rms is not None and (rms < 1e-3 or int(used.sum()) <= 3)))   # 3 rows fit 6 unknowns exactly: no test
 
 
 def loso(rows, rule=RULE, backend="internal", full=None, seed=None):
@@ -912,11 +925,13 @@ def run(det, T, name="trk", rule_over=None, twins=4, backend="internal", registr
         [dict(ra=r["ra"], dec=r["dec"], mid=r["mid"], sig=r["sig"], site=r["site"]) for r in ci if r["status"] == "no_exposure"]
     J = joint(kept, rule, backend)
     L = loso(J["rows"], rule, backend, J["orbit"], J.get("seed")) if J.get("ok") and len(set(oppositions([r["mid"] for r in J["rows"]], rule["season_gap"]).tolist())) >= rule["loso_from_opp"] else []
-    ident = identify(J["rows"] if J.get("ok") else kept, rule, backend, mpc, log) if kept else dict(status="not_run")
-    reg = dict(status="not_run")
-    if registry:
+    fin = J["rows"] if J.get("ok") else kept
+    few = len(fin) < 3                                   # no orbit from fewer than 3 rows: nothing to identify
+    ident = dict(status="not_run", why="fewer than 3 rows") if few else identify(fin, rule, backend, mpc, log)
+    reg = dict(status="not_run", why="fewer than 3 rows") if few else dict(status="not_run")
+    if registry and not few:
         from . import known
-        reg = known.registry_check(J["rows"] if J.get("ok") else kept, J.get("orbit"), registry,
+        reg = known.registry_check(fin, J.get("orbit"), registry,
                                    {k: rule[k] for k in rule if k in known.CHECK}, log)
     B = bar(ci, cn, J, L, ident, reg, complete, rule)
     t, fails = tier(B, S[0], pl["testable"])

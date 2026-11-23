@@ -96,6 +96,13 @@ def ccd_path(rec, outdir):
 CCD_CACHE = os.environ.get("ORBITSIFT_CCDCACHE", "")   # persistent CCD cache (confirm: [confirm] ccd_cache); "" = none
 
 
+def _whole_fits(path):
+    """A FITS file in whole 2880-byte blocks that starts with SIMPLE (the check made on every download)."""
+    n = path.stat().st_size
+    with open(path, "rb") as f:
+        return n > 0 and n % 2880 == 0 and f.read(6) == b"SIMPLE"
+
+
 def retrieve(rec, outdir):
     """Download one CCD (primary header + that HDU) of an archive record; returns the local path.
     Gotcha: the archive's hdu_idx counts extensions from 0, the retrieve endpoint counts the primary
@@ -106,6 +113,8 @@ def retrieve(rec, outdir):
         path = Path(CCD_CACHE) / f"{rec['md5sum']}_{int(rec['hdu_idx']) + 1}.fits"
     else:
         path = ccd_path(rec, outdir)
+    if path.exists() and not _whole_fits(path):          # a truncated cache file (an interrupted copy): set aside, fetch again
+        path.replace(path.with_name(path.name + ".bad"))
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         b = net.fetch(f"{ARCHIVE}/api/retrieve/{rec['md5sum']}/?hdus=0,{rec['hdu_idx'] + 1}", timeout=600)
@@ -260,6 +269,8 @@ def gaia_stars(ra, dec, radius=0.07, gmax=20.5):
         f = lambda k: np.array([float(r[k]) if r[k] else np.nan for r in rows])
         return dict(ra=f("ra"), dec=f("dec"), pmra=f("pmra"), pmdec=f("pmdec"), g=f("phot_g_mean_mag"))
     path = config.cache_dir() / "gaia" / f"{ra:.4f}_{dec:.4f}_{radius:g}.csv"
+    if path.exists() and not _whole_fits(path):          # a truncated cache file (an interrupted copy): set aside, fetch again
+        path.replace(path.with_name(path.name + ".bad"))
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         bulk = next((b for b in _gaia_bulk if b[3] == gmax and _sep(ra, dec, b[0], b[1]) + radius <= b[2]), None)

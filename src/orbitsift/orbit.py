@@ -400,7 +400,9 @@ def fit(arc, r_min=15.0, r_max=200.0, nv=7, r_guess=None):
 
     A grid of distances (2% steps from r_min to r_max, or +-30% around r_guess) x radial velocities
     gives the best bound starting point; a free 6-parameter least-squares fit then polishes it (kept
-    only if it stays bound and improves chi2)."""
+    only if it stays bound and improves chi2). Fewer than 3 rows: None (fewer residuals than unknowns)."""
+    if len(arc) < 3:
+        return None
     if r_guess:
         r_min, r_max = max(r_min, 0.7 * r_guess), 1.3 * r_guess
     rs = r_min * 1.02 ** np.arange(int(np.log(r_max / r_min) / np.log(1.02)) + 1)
