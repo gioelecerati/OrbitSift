@@ -11,6 +11,9 @@
   < 1.5", >= 80 % of all and of their rows kept); a joint fit that gives no orbit, or a check that ran no joint fit,
   is `undecided:<designations>` with exit 1, never `none_found`; the result counts pairs screened, fits run and fits
   converged.
+- `itf`: a tracklet whose joint fit with the arc fails is listed in `unconverged` and the verdict is
+  `undecided:unconverged` when nothing else fits; before, it was dropped as if it did not fit. `fits` counts the joint
+  fits run.
 
 - Licence changed from MIT to BSD 3-Clause (the licence of Astropy, numpy and scipy). `CITATION.cff` added.
 - README: results section and citation brought up to date with the survey paper (arXiv:2611.14330).

@@ -99,10 +99,12 @@ def _site(stn):
 
 def search(arc, Z, samples=2000, r_min=5.0, r_max=200.0):
     """ITF tracklets ``Z`` (from ``load``) that may be the object of ``arc`` (orbit.Arc). -> dict(hits: [dict(trk, stn, mjd, n,
-    mag, rms, res_max, clone_sep, ext, dv)], controls: [number of hits on each shifted ITF], in_cloud, searched)."""
+    mag, rms, res_max, clone_sep, ext, dv)], controls: [number of hits on each shifted ITF], in_cloud, searched, fits,
+    unconverged: [trk]). A joint fit that fails (no bound orbit, or an error) is unconverged: that tracklet is undecided, not
+    a non-hit (survey, 22 Nov 2026: capped fits had been read as no match)."""
     o = orbit.fit(arc, r_min, r_max)
     if o is None or not len(Z["t"]):
-        return dict(hits=[], controls=[0] * (len(SHIFTS) - 1), in_cloud=0, searched=0, orbit=o is not None)
+        return dict(hits=[], controls=[0] * (len(SHIFTS) - 1), in_cloud=0, searched=0, fits=0, unconverged=[], orbit=o is not None)
     S = orbit.sample(arc, o, samples)
     T = Z["t"]
     tg = np.linspace(T.min(), T.max(), 300)
@@ -110,7 +112,7 @@ def search(arc, Z, samples=2000, r_min=5.0, r_max=200.0):
     e = np.interp(T, tg, np.array([max(orbit.extent(Rg[:, j], Dg[:, j])) for j in range(len(tg))]))
     R0, D0 = (x[0] for x in orbit.predict(S[:1], o.t0, T, "500"))
     tr, own = np.asarray(arc.mjd, float), set(arc.site)
-    res, in_cloud = [], 0
+    res, in_cloud, fits, unconv = [], 0, 0, []
     for si, (sa, sd) in enumerate(SHIFTS):
         dec = Z["dec"] + sd
         cd = np.cos(np.radians(dec))
@@ -133,11 +135,14 @@ def search(arc, Z, samples=2000, r_min=5.0, r_max=200.0):
             dv = math.hypot(((Rc[b, 1] - Rc[b, 0]) - (p[-1, 1] - p[0, 1])) * c0, (Dc[b, 1] - Dc[b, 0]) - (p[-1, 2] - p[0, 2])) * 3600 / h
             if dv > 1.5:
                 continue
+            fits += si == 0
             try:
                 o2 = orbit.fit(arc.extend(list(p[:, 0]), list(p[:, 1]), list(p[:, 2]), [0.15] * len(p), [st] * len(p)), r_min, r_max)
             except Exception:
-                continue
+                o2 = None
             if o2 is None:
+                if si == 0:
+                    unconv.append(str(Z["trk"][k]))
                 continue
             rr = np.hypot(*o2.residuals.T)
             rms = float(np.sqrt(np.mean(rr ** 2)))
@@ -145,4 +150,5 @@ def search(arc, Z, samples=2000, r_min=5.0, r_max=200.0):
                 hits.append(dict(trk=str(Z["trk"][k]), stn=stn, mjd=float(p[0, 0]), n=len(p), mag=str(Z["mag"][k]), rms=rms,
                                  res_max=float(rr[len(tr):].max()), clone_sep=float(d0[b]), ext=float(e[k]), dv=dv))
         res.append(hits)
-    return dict(hits=res[0], controls=[len(h) for h in res[1:]], in_cloud=in_cloud, searched=int((e <= CAP).sum()), orbit=True)
+    return dict(hits=res[0], controls=[len(h) for h in res[1:]], in_cloud=in_cloud, searched=int((e <= CAP).sum()), fits=fits,
+                unconverged=unconv, orbit=True)

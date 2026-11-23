@@ -36,3 +36,24 @@ def test_itf_finds_the_tracklet_of_the_orbit(tmp_path):
     assert sorted(Z["trk"]) == ["DECOY1", "TRUE01"]
     r = itf.search(arc, Z, samples=500)
     assert [h["trk"] for h in r["hits"]] == ["TRUE01"] and r["hits"][0]["rms"] < 0.2 and r["controls"] == [0, 0]
+
+
+def test_a_failed_joint_fit_is_unconverged_not_a_non_hit(tmp_path, monkeypatch):
+    """The tracklet's joint fit fails (orbit.fit raising, as a capped or stalled fit would): the search lists it as
+    unconverged instead of dropping it, and the arc's own fit still works."""
+    a = json.loads((FIX / "qx441_arc.json").read_text())
+    arc = orbit.Arc(a["mjd"], a["ra"], a["dec"], 0.1)
+    o = orbit.fit(arc)
+    t = 58390.2 + np.array([0.0, 0.03, 0.06])
+    R, D = orbit.predict(o.state[None], o.t0, t, "I41")
+    (tmp_path / "itf.txt").write_text("\n".join(mpc_line("TRUE01", m, r, d) for m, r, d in zip(t, R[0], D[0])) + "\n")
+    Z = itf.load(tmp_path / "itf.txt")
+    fit = orbit.fit
+
+    def failing(arc_, *k, **kw):
+        if len(arc_) > len(arc):
+            raise ValueError("evaluation cap reached")
+        return fit(arc_, *k, **kw)
+    monkeypatch.setattr(itf.orbit, "fit", failing)
+    r = itf.search(arc, Z, samples=500)
+    assert r["hits"] == [] and r["fits"] == 1 and r["unconverged"] == ["TRUE01"]

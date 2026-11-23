@@ -723,10 +723,10 @@ def cmd_itf(a, cfg):
     Z = itf.load(a.itf, exclude=tuple(x.strip() for x in (a.exclude or "").split(",") if x.strip()))
     r = itf.search(_arc(obs, cfg), Z, a.samples)
     print(f"{trk}: {len(Z['t'])} ITF tracklets, {r['searched']} at times when the cloud is < {itf.CAP:.0f}\", {r['in_cloud']} inside it; "
-          f"{len(r['hits'])} fit with the arc (controls on the shifted ITF: {r['controls']})")
+          f"{r['fits']} joint fits, {len(r['unconverged'])} unconverged; {len(r['hits'])} fit with the arc (controls on the shifted ITF: {r['controls']})")
     for h in r["hits"]:
         print(f"  {h['trk']} {h['stn']} MJD {h['mjd']:.4f} n {h['n']} rms {h['rms']:.3f}\" max {h['res_max']:.2f}\" cloud {h['ext']:.0f}\"")
-    summary = dict(verdict="tracklets_to_verify" if r["hits"] else "none_found", trk=trk, **r)
+    summary = dict(verdict="tracklets_to_verify" if r["hits"] else "undecided:unconverged" if r["unconverged"] else "none_found", trk=trk, **r)
     _dump(dict(trk=trk, summary=summary), a.out, a)
     return summary
 
