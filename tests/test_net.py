@@ -73,9 +73,12 @@ def test_truncated_answer_is_retried_then_an_error(monkeypatch):
     threading.Thread(target=s.serve_forever, daemon=True).start()
     monkeypatch.setitem(net.settings, "min_interval_s", 0.0)
     monkeypatch.setattr(net.time, "sleep", lambda s: None)
+    monkeypatch.setattr(net, "_slots", {})
+    monkeypatch.setattr(net, "EVENTS", [])
     with pytest.raises(net.ServiceError, match="IncompleteRead"):
         net.fetch(f"http://127.0.0.1:{s.server_address[1]}/", retries=1)
     s.shutdown()
+    assert [e["why"] for e in net.EVENTS] == ["truncated", "truncated"]      # a cut transfer counts as a fault, like a 5xx
 
 
 def test_save_is_atomic(tmp_path):

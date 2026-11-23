@@ -173,7 +173,8 @@ def _release(host):
 
 def halve(host, why):
     """Halve the number of concurrent requests to ``host`` for the rest of the process (at least 1): done at every HTTP
-    429, 5xx or timeout from it (the survey's halving rule); logged in EVENTS."""
+    429, 5xx, timeout, truncated answer or reset connection from it (an archive under load cuts transfers short rather
+    than refusing them: survey, 23 Nov 2026); logged in EVENTS."""
     s = _slot(host)
     with _lock:
         new = max(1, s[1] // 2)
@@ -252,6 +253,8 @@ def fetch(url, data=None, headers=None, timeout=None, retries=None, deadline=Non
                 err = e
                 if isinstance(e, TimeoutError) or "timed out" in repr(e):
                     halve(host, "timeout")
+                elif isinstance(e, (http.client.IncompleteRead, ConnectionResetError)):
+                    halve(host, "truncated" if isinstance(e, http.client.IncompleteRead) else "reset")
         finally:
             _release(host)
         wait = min(10 * 2 ** k, 300)

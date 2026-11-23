@@ -14,6 +14,8 @@
 - `itf`: a tracklet whose joint fit with the arc fails is listed in `unconverged` and the verdict is
   `undecided:unconverged` when nothing else fits; before, it was dropped as if it did not fit. `fits` counts the joint
   fits run.
+- `net`: a truncated answer (fewer bytes than announced) or a reset connection halves the host's concurrent requests,
+  as a 429, 5xx or timeout does (the survey found an archive cutting transfers under load, 23 Nov 2026).
 
 - Licence changed from MIT to BSD 3-Clause (the licence of Astropy, numpy and scipy). `CITATION.cff` added.
 - README: results section and citation brought up to date with the survey paper (arXiv:2611.14330).
