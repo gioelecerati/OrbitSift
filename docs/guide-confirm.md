@@ -65,7 +65,8 @@ report). HSC exposures are planned but not fetched: SMOKA needs a request by the
 | `not_testable` | fewer than 2 eligible nights and no row that can be checked |
 
 The verdict is the tier unless an override applies: `known:<designation>` or `possible:<designation>` (the internal
-two-body fit cannot close a pair with a long published arc; `--backend findorb` can), `duplicate:<track>`,
+two-body fit cannot close a pair with a long published arc; `--backend findorb` can), `undecided:<designations>` (a joint
+fit of the known-object check gave no orbit, or none ran), `duplicate:<track>`,
 `incomplete` (a download failed and the tier would be negative: re-run, it is not evidence against), `no_bound_orbit`.
 Exit code 1 for verdicts starting with `not_` or `no_`.
 

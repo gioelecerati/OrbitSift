@@ -888,12 +888,15 @@ def cmd_known_check(a, cfg):
                     rules=dict(known.CHECK, clones=a.clones))
     pairs = [{k: v for k, v in p.items() if k != "k"} for p in R["pairs"]]
     possible = [p["desig"] for p in pairs if "joint" in p and not p["match"]] if a.backend != "findorb" else []   # two-body cannot decide
-    verdict = f"known:{R['matches'][0]}" if R["matches"] else f"possible:{possible[0]}" if possible else "none_found"
-    print(f"{trk}: {R['n_orbits']} MPC orbits, {R['screened']} screened at their own dates, "
-          f"{sum(p['link']['linkable'] for p in pairs)} linkable, matches: {', '.join(R['matches']) or 'none'}")
+    verdict = f"known:{R['matches'][0]}" if R["matches"] else (
+        "undecided:" + (",".join(R["undecided"]) or "no_joint_fit") if R["status"] == "undecided" else
+        f"possible:{possible[0]}" if possible else "none_found")
+    print(f"{trk}: {R['n_orbits']} MPC orbits, {R['screened']} pairs screened, {sum(p['link']['linkable'] for p in pairs)} linkable, "
+          f"joint fits run {R['fits_run']}, converged {R['fits_converged']}, matches: {', '.join(R['matches']) or 'none'}")
     print(f"verdict {verdict}")
     cat = [dict(file=f.name, downloaded=time.strftime("%Y-%m-%d %H:%M", time.localtime(f.stat().st_mtime))) for f in files]
-    summary = dict(verdict=verdict, trk=trk, catalogue=cat, n_orbits=R["n_orbits"], screened=R["screened"], matches=R["matches"],
+    summary = dict(verdict=verdict, trk=trk, catalogue=cat, n_orbits=R["n_orbits"], screened=R["screened"], fits_run=R["fits_run"],
+                   fits_converged=R["fits_converged"], undecided=R["undecided"], matches=R["matches"],
                    possible=possible, get_obs_sent=sent, backend=a.backend, pairs=pairs, rules=known.CHECK)
     _dump(dict(trk=trk, orbit=_odict(o), summary=summary), a.out, a)
     return summary
@@ -2076,7 +2079,7 @@ def main(argv=None):
         with contextlib.redirect_stdout(sys.stderr) if a.json else contextlib.nullcontext():
             res, out, skipped = _execute(a)
         v = str(res.get("verdict", ""))
-        code = EXIT["no_result"] if v.startswith(("no_", "not_")) else EXIT["ok"]
+        code = EXIT["no_result"] if v.startswith(("no_", "not_", "undecided")) else EXIT["ok"]
     except NoResult as e:
         res, code = dict(verdict=e.verdict, message=str(e)), EXIT["no_result"]
         print(e, file=sys.stderr)

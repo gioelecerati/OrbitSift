@@ -213,3 +213,68 @@ def test_findorb_false_minimum_is_redone_seeded(setup, monkeypatch):
     monkeypatch.setattr(external, "findorb_fit", fake)
     j = known.joint(arc, o, FIX["getobs"]["2018 GT15"], backend="findorb", our_obs=_ours(arc))
     assert seeds[0] is None and seeds[1] is not None and len(seeds[1]) == 7 and j["seeded"] and j["match"]
+
+
+def test_rows_screen_finds_what_the_epoch_screen_misses(setup, monkeypatch):
+    """Screen B2 (survey, 23 Nov 2026): the epoch screen never tests B for an orbit that is not already near at their
+    dates or by the pole (2015 KJ176, 2010 TY53 were missed that way). With that screen silenced, B2 alone (their orbit
+    at OUR row epochs) still brings 2018 GT15 to its joint fit."""
+    arc, C = setup
+    monkeypatch.setattr(known, "screen_epochs", lambda *a, **k: [])
+    R = known.check(arc, C, obs_of=lambda d: FIX["getobs"][d], log=lambda *a: None)
+    p = R["pairs"][0]
+    assert R["matches"] == ["2018 GT15"] and p["B2"] and p["pick"] == "single" and p["sepB2_deg"] < 1.0   # 16-34' off: the one-opposition radius
+    assert R["status"] == "checked" and R["fits_run"] == R["fits_converged"] >= 1
+
+
+def test_rows_screen_radius_depends_on_their_orbit(setup):
+    """B2 keeps one-opposition orbits to 15 deg but multi-opposition ones only to 0.5 deg: copies of 2018 GT15 2 deg
+    further along its orbit (decoys made here), one with 1 opposition, one with 3."""
+    arc, C = setup
+    k = list(C["desig"]).index("2018 GT15")
+    D = {key: np.r_[v, v[k:k + 1], v[k:k + 1]] for key, v in C.items() if key != "X"}
+    D["M"][-2:] += 2.0
+    D["desig"][-2:] = D["name"][-2:] = ["one", "three"]
+    D["nopp"][-1] = 3
+    D["X"] = known._states(D)
+    got = {p["desig"]: p for p in known.screen_rows(orbit.fit(arc, 15.0, 200.0), arc, D)}
+    assert "one" in got and "three" not in got and got["one"]["sepB2_deg"] > 0.5 and "2018 GT15" in got
+
+
+def test_robust_rule_forgives_their_rows_set_aside():
+    """85 % of the rows used (Find_Orb set some of THEIR old rows aside), all of ours used and < 1.5", 96 % of theirs < 1.5":
+    robust match (strict and loose need 90 % used). One of OUR rows set aside: no match."""
+    ours, theirs = np.full(10, 0.2), np.r_[np.full(48, 0.3), 3.0, 3.0]
+    tu = np.r_[np.ones(41, bool), np.zeros(9, bool)]
+    j = known._decide({}, 51, 60, 0.25, ours, theirs, known.CHECK, np.ones(10, bool), tu)
+    assert j["match"] and j["rule"] == "robust"
+    ou = np.r_[np.ones(9, bool), False]
+    assert not known._decide({}, 50, 60, 0.25, ours, theirs, known.CHECK, ou, tu)["match"]
+    assert not known._decide({}, 51, 60, 0.25, ours, np.r_[np.full(45, 0.3), np.full(5, 3.0)], known.CHECK, np.ones(10, bool), tu)["match"]
+
+
+def test_failed_joint_fit_is_undecided_not_no_match(setup, tmp_path, monkeypatch, capsys):
+    """Find_Orb gives no orbit (both tries): the pair is undecided, the check says how many fits ran and converged, and
+    the CLI verdict is undecided:<desig> with exit 1, never none_found."""
+    from orbitsift import ades, cli, external
+    arc, C = setup
+    monkeypatch.setattr(external, "findorb_fit", lambda *a, **k: None)
+    R = known.check(arc, C, obs_of=lambda d: FIX["getobs"][d], backend="findorb", our_obs=_ours(arc), log=lambda *a: None)
+    assert R["status"] == "undecided" and R["undecided"] == ["2018 GT15"] and R["fits_converged"] == R["fits_run"] - 1
+    psv = tmp_path / "syn.psv"
+    ades.write(psv, [(ades.header("J. Smith", ["A. Observer"]), [ades.row("OS0001", m, r, d, 0.1, 0.1, 22.0, 0.1, "r")
+                                                                 for m, r, d in zip(arc.mjd, arc.ra, arc.dec)])])
+    monkeypatch.setattr(known, "mpc_file", lambda name, refresh=False: tmp_path / "Distant.txt")
+    monkeypatch.setattr(known, "get_obs", lambda d, refresh=False: FIX["getobs"][d])
+    monkeypatch.chdir(tmp_path)
+    code = cli.main(["known-check", str(psv), "--backend", "findorb", "--json"])
+    r = json.loads(capsys.readouterr().out)["result"]
+    assert code == 1 and r["verdict"].startswith("undecided:") and "2018 GT15" in r["verdict"]
+
+
+def test_no_joint_fit_at_all_is_undecided(setup):
+    """Nothing reached a joint fit (2018 GT15 removed from the catalogue): the check failed, it did not find 'none'."""
+    arc, C = setup
+    keep = np.array([d != "2018 GT15" for d in C["desig"]])
+    R = known.check(arc, {k: v[keep] for k, v in C.items()}, obs_of=lambda d: FIX["getobs"][d], log=lambda *a: None)
+    assert R["fits_run"] == 0 and R["status"] == "undecided" and R["matches"] == []

@@ -198,7 +198,8 @@ MPC_URLS = {"Distant.txt": "https://minorplanetcenter.net/iau/MPCORB/Distant.txt
 GET_OBS = "https://data.minorplanetcenter.net/api/get-obs"
 CHECK = dict(clones=40, chi=5.0, sig_floor_deg=0.01, near_deg=5.0, b_deg=0.3, pole_deg=1.0, link_starts=20, link_rms=2.0,
              link_max=5.0, match_used=0.9, match_rms=0.4, match_max=1.5, loose_their_frac=0.8, their_sigma=0.3, Q_min=5.0,
-             gate_q=2.0, gate_Q=0.5, dup_dt=120.0, dup_sep=2.0, orbit_gate=600.0, same_dt_s=5.0, same_sep=1.0)
+             gate_q=2.0, gate_Q=0.5, dup_dt=120.0, dup_sep=2.0, orbit_gate=600.0, same_dt_s=5.0, same_sep=1.0,
+             robust_their_frac=0.95, robust_used=0.8, rows_multi_deg=0.5, rows_single_deg=15.0, rows_n=15)
 _UNP = {c: k for k, c in enumerate("0123456789ABCDEFGHIJKLMNOPQRSTUV")}
 
 
@@ -370,6 +371,32 @@ def screen_epochs(o, S, arc, C, rules=CHECK):
     return out
 
 
+def screen_rows(o, arc, C, rules=CHECK):
+    """Screen B2: EVERY catalogue orbit propagated (two-body) from its own epoch to OUR row epochs, its largest separation
+    from our measured positions. screen_epochs tests B only for orbits already near by A (5 deg at their dates) or by
+    the pole (1 deg), so a short arc of ours, whose extrapolation to their dates is degrees off, never reaches B (the
+    survey's check missed 2015 KJ176, (523643) 2010 TY53, 2014 WB626 and others that way, 23 Nov 2026). Kept: the
+    ``rows_n`` nearest multi-opposition orbits within ``rows_multi_deg``, the ``rows_n`` nearest one-opposition orbits
+    within ``rows_single_deg`` (a 29-day orbit sits degrees off in two-body years later) and the ``rows_n`` one-opposition
+    orbits of that radius closest to our orbit pole (a lost orbit 4.7 deg off, 17th by distance, was 2nd by pole).
+    -> [dict(k, name, desig, src, sepB2_deg, pick "multi" | "single" | "pole")]."""
+    k = len(C["epoch"])
+    if not k:
+        return []
+    sb = _sep_deg(*_radec_own(C["X"], C["epoch"], np.broadcast_to(arc.jd, (k, len(arc))),
+                              np.broadcast_to(arc.obs, (k,) + arc.obs.shape)), arc.ra, arc.dec).max(1)
+    single, order = C["nopp"] <= 1, np.argsort(sb)
+    pick = {int(j): "multi" for j in order[~single[order] & (sb[order] < rules["rows_multi_deg"])][:rules["rows_n"]]}
+    near1 = single & (sb < rules["rows_single_deg"])
+    pick |= {int(j): "single" for j in order[near1[order]][:rules["rows_n"]]}
+    pole = np.degrees(np.arccos(np.clip(_pole(C["X"][:, :3], C["X"][:, 3:]) @ _pole(o.x0, o.v0), -1, 1)))
+    by_pole = np.argsort(pole)
+    for j in [int(j) for j in by_pole[near1[by_pole]] if int(j) not in pick][:rules["rows_n"]]:
+        pick[j] = "pole"
+    return [dict(k=j, name=str(C["name"][j]), desig=str(C["desig"][j]), src=str(C["src"][j]), sepB2_deg=round(float(sb[j]), 4), pick=w)
+            for j, w in sorted(pick.items(), key=lambda x: sb[x[0]])]
+
+
 def _at(X, t0, t):
     """States X (k, 6) at epochs t0 (k,) propagated (two-body) to one time t -> (k, 6)."""
     from . import orbit
@@ -514,6 +541,8 @@ def joint(arc, o, rows, start=None, backend="internal", our_obs=None, rules=CHEC
         rms = float(np.sqrt(np.mean(rr[use] ** 2)))
         ours, theirs = rr[mine], rr[~mine]
         out["findorb"] = info["findorb"]
+        out["backend"] = backend
+        return _decide(out, used, count, rms, ours, theirs, rules, use[mine], use[~mine])
     else:
         a = arc.extend(mj, ra, de, sigma=sg, site=st.astype(object))
         best = _fit_from(a, [(o.x0, o.v0)] + ([start] if start is not None else []))
@@ -527,14 +556,22 @@ def joint(arc, o, rows, start=None, backend="internal", our_obs=None, rules=CHEC
     return _decide(out, used, count, rms, ours, theirs, rules)
 
 
-def _decide(out, used, count, rms, ours, theirs, rules=CHECK):
-    """The match rule of ``joint`` on one fit (residuals ["] of our rows and of theirs) -> ``out`` updated."""
+def _decide(out, used, count, rms, ours, theirs, rules=CHECK, ours_used=None, theirs_used=None):
+    """The match rule of ``joint`` on one fit (residuals ["] of our rows and of theirs; which rows the fit kept, None: all)
+    -> ``out`` updated. Besides 'strict' and 'loose' (>= 90 % of the rows used), 'robust': rms < 0.4", every one of OUR rows
+    used and < 1.5", >= 95 % of THEIR rows < 1.5", >= 80 % of all rows and >= 80 % of theirs used (Find_Orb sets old
+    photographic rows aside: 1993 FW 147/183; one of the 565 rows of (523643) 2010 TY53 at 2.6"; survey, 23 Nov 2026)."""
     out.update(used=int(used), count=int(count), rms=round(rms, 3), ours_max=round(float(ours.max()), 3),
                theirs_max=round(float(theirs.max()), 3), theirs_frac=round(float(np.mean(theirs < rules["match_max"])), 3))
     fit_ok = used >= rules["match_used"] * count and round(rms, 3) > 0 and rms < rules["match_rms"] and ours.max() < rules["match_max"]
     strict = fit_ok and theirs.max() < rules["match_max"]
     loose = fit_ok and np.mean(theirs < rules["match_max"]) >= rules["loose_their_frac"]
-    out.update(match=bool(strict or loose), rule="strict" if strict else "loose" if loose else None)
+    ou = np.ones(len(ours), bool) if ours_used is None else np.asarray(ours_used, bool)
+    tu = np.ones(len(theirs), bool) if theirs_used is None else np.asarray(theirs_used, bool)
+    robust = bool(ou.all() and round(rms, 3) > 0 and rms < rules["match_rms"] and ours.max() < rules["match_max"]
+                  and np.mean(theirs < rules["match_max"]) >= rules["robust_their_frac"] and used >= rules["robust_used"] * count
+                  and tu.mean() >= rules["robust_used"])
+    out.update(match=bool(strict or loose or robust), rule="strict" if strict else "loose" if loose else "robust" if robust else None)
     if round(rms, 3) == 0:
         out["why"] = "zero rms: a degenerate fit, not a pass"
     return out
@@ -542,10 +579,13 @@ def _decide(out, used, count, rms, ours, theirs, rules=CHECK):
 
 def check(arc, C, o=None, obs_of=get_obs, backend="internal", our_obs=None, rules=CHECK, r_min=15.0, r_max=200.0, log=print):
     """The known-object check of one object (orbit.Arc ``arc``, best its whole arc) against the MPC orbits ``C``
-    (``mpc_orbits``), first cut to the orbits with q <= 2 r and Q >= r / 2 at our distance r: ``screen_epochs`` ->
-    ``link`` (local, a reported number) -> ``joint`` with ``obs_of(desig)`` (MPC get-obs) for every pair with screen A or
-    B whatever ``link`` says (a two-body link fails on long arcs that a perturbed fit joins), and for C-only pairs that
-    link. -> dict(n_orbits, gated, screened, matches, pairs) with the pairs sorted matches first, then by link rms."""
+    (``mpc_orbits``), first cut to the orbits with q <= 2 r and Q >= r / 2 at our distance r: ``screen_epochs`` and
+    ``screen_rows`` (their union) -> ``link`` (local, a reported number) -> ``joint`` with ``obs_of(desig)`` (MPC get-obs)
+    for every pair with screen A or B whatever ``link`` says (a two-body link fails on long arcs that a perturbed fit
+    joins), for screen-B2 pairs with Find_Orb (with the internal two-body fit only if they link), and for C-only pairs that
+    link. A joint fit that gives no orbit is undecided, never 'no match'; so is a check that ran no joint fit at all.
+    -> dict(status "checked" | "undecided", n_orbits, gated, screened, fits_run, fits_converged, matches, undecided, pairs)
+    with the pairs sorted matches first, then by link rms."""
     from . import orbit
     o = o or orbit.fit(arc, r_min, r_max)
     if o is None:
@@ -553,22 +593,33 @@ def check(arc, C, o=None, obs_of=get_obs, backend="internal", our_obs=None, rule
     S = orbit.sample(arc, o, rules["clones"] + 1)
     r = float(np.linalg.norm(o.x0))
     g = np.flatnonzero((C["a"] * (1 - C["e"]) <= rules["gate_q"] * r) & (C["a"] * (1 + C["e"]) >= rules["gate_Q"] * r))
-    P = screen_epochs(o, S, arc, {key: v[g] for key, v in C.items()}, rules)
+    Cg = {key: v[g] for key, v in C.items()}
+    P = screen_epochs(o, S, arc, Cg, rules)
+    B2 = {p["k"]: p for p in screen_rows(o, arc, Cg, rules)}
+    for p in P:
+        q = B2.pop(p["k"], None)
+        p["B2"], p["sepB2_deg"] = q is not None, q and q["sepB2_deg"]
+    P += [dict(q, A=False, B=False, C=False, B2=True) for q in B2.values()]
     for p in P:
         p["k"] = int(g[p["k"]])
-    log(f"  {len(C['epoch'])} MPC orbits; screen at their own dates: {len(P)} pairs (A {sum(p['A'] for p in P)}, "
-        f"B {sum(p['B'] for p in P)}, C {sum(p['C'] for p in P)})")
+    log(f"  {len(C['epoch'])} MPC orbits; screen at their own dates: {len(P) - len(B2)} pairs (A {sum(p['A'] for p in P)}, "
+        f"B {sum(p['B'] for p in P)}, C {sum(p['C'] for p in P)}); at our rows (B2): {sum(p['B2'] for p in P)}, {len(B2)} more")
     for p in P:
         L = link(arc, o, S, C, p["k"], rules)
         x, v = L.pop("x", None), L.pop("v", None)
         p["link"] = L
-        if p["A"] or p["B"] or L["linkable"]:
+        if p["A"] or p["B"] or L["linkable"] or (p["B2"] and backend == "findorb"):
             p["joint"] = joint(arc, o, obs_of(p["desig"]), None if x is None else (x, v), backend, our_obs, rules)
+            p["undecided"] = "used" not in p["joint"] and "rule" not in p["joint"]      # no fit: not a 'no match'
         p["match"] = bool(p.get("joint", {}).get("match"))
         log(f"  {p['name']}: link rms {L['rms']}\"" + (f", joint {p['joint'].get('used')}/{p['joint'].get('count')} rms "
-                                                      f"{p['joint'].get('rms')}\" -> {'MATCH' if p['match'] else 'no match'}" if "joint" in p else ""))
+                                                      f"{p['joint'].get('rms')}\" -> {'MATCH' if p['match'] else 'UNDECIDED' if p['undecided'] else 'no match'}" if "joint" in p else ""))
     P.sort(key=lambda p: (not p["match"], p["link"]["rms"] if p["link"]["rms"] is not None else 1e9))
-    return dict(status="checked", n_orbits=int(len(C["epoch"])), gated=int(len(g)), screened=len(P), matches=[p["desig"] for p in P if p["match"]], pairs=P)
+    run = sum("joint" in p for p in P)
+    und = [p["desig"] for p in P if p.get("undecided")]
+    matches = [p["desig"] for p in P if p["match"]]
+    return dict(status="checked" if matches or (run and not und) else "undecided", n_orbits=int(len(C["epoch"])), gated=int(len(g)),
+                screened=len(P), fits_run=run, fits_converged=run - len(und), matches=matches, undecided=und, pairs=P)
 
 
 # ---------------------------------------------------------------- registry / duplicate check (local only)

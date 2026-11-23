@@ -4,6 +4,14 @@
 
 ### Changed
 
+- `known-check` (and `confirm`'s identity step), after the survey's repair of 23 Nov 2026: a second screen B2
+  (`known.screen_rows`) places every catalogue orbit at our own row dates (15 nearest multi-opposition orbits within
+  0.5 deg, 15 nearest one-opposition orbits within 15 deg, 15 one-opposition orbits closest to our pole), joined with
+  the screen at their dates; a third match rule, robust (every one of our rows kept and < 1.5", >= 95 % of theirs
+  < 1.5", >= 80 % of all and of their rows kept); a joint fit that gives no orbit, or a check that ran no joint fit,
+  is `undecided:<designations>` with exit 1, never `none_found`; the result counts pairs screened, fits run and fits
+  converged.
+
 - Licence changed from MIT to BSD 3-Clause (the licence of Astropy, numpy and scipy). `CITATION.cff` added.
 - README: results section and citation brought up to date with the survey paper (arXiv:2611.14330).
 

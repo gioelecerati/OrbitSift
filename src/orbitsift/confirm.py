@@ -817,7 +817,7 @@ def tier(B, S, testable):
 def verdict(t, identity, registry, complete, J):
     """Verdict string from the tier and the overrides (identity, duplicates, incomplete, no bound orbit)."""
     s = identity.get("status", "")
-    if s.startswith(("known:", "possible:")):
+    if s.startswith(("known:", "possible:", "undecided:")):
         return s
     if registry.get("duplicates"):
         return f"duplicate:{registry['duplicates'][0]}"
@@ -831,7 +831,7 @@ def verdict(t, identity, registry, complete, J):
 # ---------------------------------------------------------------- identity glue, rates, the whole run
 def identify(rows, rule=RULE, backend="internal", mpc=None, log=print):
     """Known-object check of the kept rows against the MPC orbits of the files ``mpc`` (paths; known.mpc_file) ->
-    dict(status none_found | known:<designation> | possible:<designation> | not_run, rule, pairs)."""
+    dict(status none_found | known:<designation> | possible:<designation> | undecided:<designations> | not_run, rule, pairs)."""
     if not mpc:
         return dict(status="not_run")
     from . import known
@@ -845,6 +845,8 @@ def identify(rows, rule=RULE, backend="internal", mpc=None, log=print):
                   link_rms=p["link"]["rms"], joint_rms=p.get("joint", {}).get("rms")) for p in K.get("pairs", [])]
     if K.get("matches"):
         return dict(status=f"known:{K['matches'][0]}", pairs=pairs, backend=backend)
+    if K.get("status") == "undecided":                          # a failed joint fit, or none run: never none_found
+        return dict(status="undecided:" + (",".join(K["undecided"]) or "no_joint_fit"), pairs=pairs, backend=backend)
     screened = [p for p in K.get("pairs", []) if "joint" in p]
     if screened and backend != "findorb":
         return dict(status=f"possible:{screened[0]['desig']}", pairs=pairs, backend=backend)
