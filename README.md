@@ -144,7 +144,7 @@ flowchart LR
 | Extend | `extend` | A short arc grown with other archives: CADC SSOIS lists the CFHT, DECam, VST, Pan-STARRS1, Subaru and Gemini exposures of the orbit clones; cutouts are stacked along the clones against 96 control tracks; PSF fits and a refit, repeated while the cloud shrinks. |
 | Dynamics | `libration`, `classify` | Sun + 4 giants N-body of the orbit clones for 100 kyr: L4 / L5 librator, escaped, or other. `classify`: 10-Myr REBOUND run of the covariance clones and the Gladman/OSSOS classes (resonant p:q, Centaur, scattering, detached, classical). |
 | Catalogue | `extract` | For DECam data the NSC DR2 does not cover: a single-epoch source catalogue from a Community Pipeline image and its data-quality mask. |
-| Report | `export-ades` | ADES PSV with mid-exposure times and the right station per instrument; warnings for single-observation nights and astCat. |
+| Report | `export-ades` | ADES PSV of vetted links, forced measurements or `extend` points, with mid-exposure times and the right station per instrument; warnings for single-observation nights and astCat. |
 
 Details and thresholds: [docs/method.md](docs/method.md). Settings: [docs/config.md](docs/config.md).
 All commands: [docs/cli.md](docs/cli.md).

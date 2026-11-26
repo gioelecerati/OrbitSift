@@ -1094,7 +1094,7 @@ def cmd_export(a, cfg):
     measurers = [x.strip() for x in a.measurers.split(",")] if a.measurers else (c["measurers"] or None)
     doc = json.load(open(a.input))
     tel = dict(design=c["design"], aperture=c["aperture"], detector=c["detector"])
-    blocks, tracks = [], {}
+    blocks, tracks, pre = [], {}, []
     if "links" in doc:
         sel = [int(x) for x in a.links.split(",")] if a.links else [k for k, l in enumerate(doc["links"]) if l.get("vet", {}).get("survives")]
         if not sel:
@@ -1158,11 +1158,44 @@ def cmd_export(a, cfg):
                              max(0.10, float(np.hypot(m["sy"], 0.05))), m["mag"], float(np.hypot(m["magerr"], 0.10)),
                              m["filt"], cfg["site"], cat) for m in ms]
             blocks.append((ades.header(submitter, list(obsr), measurers, cfg["site"], comment=comment, **tel), rows))
+    elif "points" in doc and "second_pass" in doc:     # extend: its accepted points, minus those its own checks failed
+        cat, trk = ades.AST_CAT["extend"], doc["trk"]
+        sp = {(s["origin"], round(s["mid"], 6)): s["ok"] for s in doc["second_pass"]}
+        loo = (doc.get("summary") or {}).get("leave_one_out") or {}
+        by_inst, skipped = {}, []
+        for p in doc["points"]:
+            why = ("second forced pass failed" if sp.get((p["origin"], round(p["mid"], 6))) is False else
+                   "its night failed leave-one-night-out" if (loo.get(str(p["night"])) or {}).get("passed") is False else
+                   f"no MPC station for instrument {p['inst']!r} (ades.ARCHIVAL)" if p["inst"] not in ades.ARCHIVAL else None)
+            if why:
+                skipped.append(dict(origin=p["origin"], mid=p["mid"], why=why))
+                pre.append(dict(code="point_skipped", trk=trk, message=f"{trk}: {p['origin']} not exported: {why}"))
+                continue
+            if p.get("static") == "untested":
+                pre.append(dict(code="static_untested", trk=trk, message=f"{trk}: {p['origin']}: no other night covers its "
+                                "position, so the static-source test did not run; look at the image"))
+            stn = ades.ARCHIVAL[p["inst"]][0]
+            err = max(0.10, float(np.hypot(p["sig"], 0.05)))
+            by_inst.setdefault(p["inst"], []).append((p, ades.row(trk, p["mid"], p["ra"], p["dec"], err, err, p["mag"],
+                                                           p["mag"] and float(np.hypot(1.0857 / p["snr"], 0.10)), "G", stn, cat)))
+        if not by_inst:
+            raise NoResult("no_points_to_export", f"no extend points to export ({len(skipped)} skipped)")
+        verdict = (doc.get("summary") or {}).get("verdict", "")
+        if verdict != "consistent":
+            pre.append(dict(code="not_consistent", trk=trk, message=f"{trk}: the extend verdict is {verdict!r}, not 'consistent'"))
+        tracks[trk] = dict(extend=sum(len(v) for v in by_inst.values()), skipped=skipped)
+        for inst, prs in by_inst.items():                  # one block per instrument (station and aperture)
+            stn, ap, name = ades.ARCHIVAL[inst]
+            comment = c["comment"] or [f"Archival {name} images ({', '.join(sorted({p['archive'] for p, _ in prs}))} archive).",
+                                       "Positions from PSF fits on the stack-detected track (orbitsift extend), tied to Gaia DR3 "
+                                       "stars; magnitudes Gaia G; obsTime = mid-exposure UTC."]
+            blocks.append((ades.header(submitter, observers, measurers, stn, comment=comment, **dict(tel, aperture=ap)),
+                           [r for _, r in prs]))
     else:
-        raise BadInput(f"{a.input}: not a vet or forced output file")
+        raise BadInput(f"{a.input}: not a vet, forced or extend output file")
     ades.write(a.output, blocks)
     print(f"wrote {a.output}: {sum(len(r) for _, r in blocks)} observations in {len(blocks)} block(s)")
-    warnings = ades.lint(a.output, cat)
+    warnings = pre + ades.lint(a.output, cat)
     for w in warnings:
         print(f"warning: {w['message']}")
     answer = None
@@ -1991,8 +2024,8 @@ def build_parser():
     fitter(p, "--fit-backend")
     p.add_argument("-o", "--output", help="output JSON (default <trk>_classes.json)")
     p.set_defaults(fn=cmd_classify)
-    p = add("export-ades", help="write vetted links or accepted forced measurements as ADES PSV (never submits)")
-    p.add_argument("input", help="output of 'vet' or 'forced'")
+    p = add("export-ades", help="write vetted links, accepted forced measurements or extend points as ADES PSV (never submits)")
+    p.add_argument("input", help="output of 'vet', 'forced' or 'extend'")
     p.add_argument("-o", "--output", required=True, help="PSV file to write")
     p.add_argument("--links", help="comma-separated link numbers to export (default: all survivors)")
     p.add_argument("--first", type=int, default=1, help="number of the first trkSub (default 1)")

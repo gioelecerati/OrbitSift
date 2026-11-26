@@ -48,6 +48,18 @@ the catalogue (`precover`), or the same night's other exposures (`forced`). With
 small enough: the offline benchmark below starts from 27 days.
 
 
+## 3. A report file
+
+```bash
+orbitsift export-ades OS0001_extend.json -o OS0001_extend.psv --submitter "J. Smith" --observers "A. Observer"
+```
+
+The file holds the new points only (add them to the arc's own PSV to report both): one block per instrument with its
+MPC station (DECam W84, MegaCam 568, HSC T09, OmegaCAM 309, GPC1 F51, ...), mid-exposure times, astCat Gaia3 and band G
+(the cutouts are calibrated on Gaia DR3 stars). A point is left out, with a warning, if its second forced pass failed,
+if its night failed leave-one-night-out, or if its instrument has no station in `ades.ARCHIVAL`. Points whose static
+test did not run and a verdict other than `consistent` are warned about, not dropped: look at them before submitting.
+
 ## How a night is accepted
 
 Each iteration draws orbit clones (ranging for arcs under 300 days; `--cloud both` adds draws from the fit

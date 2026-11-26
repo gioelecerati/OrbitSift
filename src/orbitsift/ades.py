@@ -103,7 +103,20 @@ def read(path):
 
 
 # astCat that matches the reference catalogue of each kind of measurement written by orbitsift
-AST_CAT = {"nsc": "Gaia2", "forced": "Gaia3"}
+AST_CAT = {"nsc": "Gaia2", "forced": "Gaia3", "extend": "Gaia3"}
+
+# extend points: the cutout's instrument (INSTRUME written by the archive connector) -> (MPC station, aperture [m],
+# telescope). The station is the archive's SITE except Subaru (T09, the connector's parallax uses 568) and 90Prime
+# (V00, as for NSC rows; the connector uses 695): metres apart, no effect on a distant object's parallax.
+# An instrument missing here is not exported.
+ARCHIVAL = {"DECam": ("W84", 4.0, "DECam (CTIO Blanco 4m)"), "Mosaic2": ("807", 4.0, "Mosaic2 (CTIO Blanco 4m)"),
+            "Mosaic3": ("695", 4.0, "Mosaic3 (Kitt Peak Mayall 4m)"), "Mosaic1.1": ("695", 4.0, "Mosaic1.1 (Kitt Peak Mayall 4m)"),
+            "90prime": ("V00", 2.3, "90Prime (Kitt Peak Bok 2.3m)"), "MegaCam": ("568", 3.6, "MegaCam (CFHT 3.6m, Maunakea)"),
+            "HSC": ("T09", 8.2, "Hyper Suprime-Cam (Subaru 8.2m)"), "SuprimeCam": ("T09", 8.2, "Suprime-Cam (Subaru 8.2m)"),
+            "OmegaCAM": ("309", 2.6, "OmegaCAM (VST 2.6m, Paranal)"), "VIMOS": ("309", 8.2, "VIMOS (VLT 8.2m, Paranal)"),
+            "WFI": ("809", 2.2, "WFI (MPG/ESO 2.2m, La Silla)"), "EMMI": ("809", 3.58, "EMMI (NTT 3.58m, La Silla)"),
+            "GPC1": ("F51", 1.8, "GPC1 (Pan-STARRS1 1.8m, Haleakala)"), "SDSS": ("645", 2.5, "SDSS 2.5m (Apache Point)"),
+            "INT/WFC": ("950", 2.5, "WFC (INT 2.5m, La Palma)")}
 
 
 def lint(path, expect_astcat=None):

@@ -34,12 +34,13 @@ values, `veto_*` flags and `survives`.
 | `export-ades VET.json -o out.psv` | All NSC DR2 measurements of the surviving links (or `--links 0,3`), trkSub = prefix + number (`--first N`). Needs `--submitter` and `--observers` (or config), and `--allow-ids`: the query names the links' NSC object ids (designated objects only; docs/config.md, "What leaves the machine"). |
 | `export-ades LINKS.json --links 0,3 -o out.psv` | Links of a local table (`link --rows`): the rows themselves (mid-exposure time, position and errors, magnitude, band; station = the links' site), `--astcat` (default Gaia3). Nothing is fetched. Not vetted, so no link is exported unless named. |
 | `export-ades FORCED.json -o out.psv` | The measurements with `"accepted": true` (edit the JSON to change the selection), trkSub of the input track, observers from the FITS headers. |
+| `export-ades TRK_extend.json -o out.psv` | The new points of `extend` (the starting arc is not repeated: add the file's rows to your arc PSV yourself). Skipped, with a warning: points whose second forced pass failed, points on a night that failed leave-one-night-out, and instruments with no MPC station in `ades.ARCHIVAL` (DECam W84, MegaCam 568, HSC/Suprime-Cam T09, OmegaCAM 309, GPC1 F51, SDSS 645, INT/WFC 950, ...). One block per instrument (its station and aperture); mid-exposure times, astCat Gaia3, band G (the cutouts are calibrated on Gaia G); warns about points whose static test did not run and about a verdict other than `consistent`. Needs `--observers`. |
 | `--validate --email ADDRESS` | Sends the file to the MPC validation endpoint and prints the answer. Nothing is submitted. |
 | `export INPUT -o FILE --format NAME` | Writes a vet or forced output with an exporter plugin (present only when one is installed). |
 
 `export-ades` warns (and lists in `--json` `warnings`) about nights with a single observation of a track
 (the MPC discourages them: drop it or measure a second exposure) and about astCat values that do not
-match the catalogue the positions were tied to (Gaia2 for NSC DR2 measurements, Gaia3 for forced ones).
+match the catalogue the positions were tied to (Gaia2 for NSC DR2 measurements, Gaia3 for forced and extend ones).
 
 ## Follow-up of one object (input: ADES PSV)
 
@@ -177,7 +178,7 @@ reduction, exposures dropped, masked area, the core's counters). After vetting e
 | `known-check` | `known:<designation>`, `undecided:<designations>` (a joint fit gave no orbit, or none ran; exit 1), `possible:<designation>` (links, fails the joint rule), `none_found` | `trk`, `catalogue` `[{file, downloaded}]`, `n_orbits`, `screened`, `fits_run`, `fits_converged`, `undecided`, `matches`, `possible`, `get_obs_sent`, `backend`, `pairs` `[{name, desig, src, A, B, C, chiA, sepA_deg, sigA_deg, sepB_deg, pole_deg, their, link, joint, match}]`, `rules` |
 | `lov` | `strong` (controls clean), `strong_not_clean`, `hit`, `no_hit`, `no_bound_orbit` | `trk`, `lov` (nodes, s, r, a, q, i ranges), `H`, `stage_a` (exposures, detections, candidates, `seasons`), `n_hits`, `n_strong`, `controls` `{k: {n_hits, n_strong}}`, `clean`, `best` `{hit, strong, new_nights, nights, new_season_nights, rms, elements}`, `loso`, `rules`; with `--verify`: `verify` `{verified, failed, new_season_nights, confirmed, points}` (point `status` `measured`, `off_image` or `failed`: a download or calibration query failed, re-run) |
 | `libration` | the most common class: `L4`, `L5`, `escaped`, `other` | `name`, `particles`, `kyr`, `fractions`, `centre_median_deg`, `amp_median_deg`, `nominal`; `backend`, `rebound` with `--backend rebound` |
-| `export-ades` | `written`, `no_links_to_export`, `no_measurements_to_export` | `output`, `observations`, `blocks`, `tracks`, `astcat`, `warnings` `[{code, trk, message, ...}]`, `validation`, `submitted` (always false) |
+| `export-ades` | `written`, `no_links_to_export`, `no_measurements_to_export`, `no_points_to_export` | `output`, `observations`, `blocks`, `tracks`, `astcat`, `warnings` `[{code, trk, message, ...}]`, `validation`, `submitted` (always false) |
 | `plugins` | `listed` | `api_version`, `groups`, `plugins` |
 | any, `--dry-run` | `dry_run` | `fetch` `[{service, what, cached, n, mb}]`, `queries`, `download_mb`, `est_seconds` `[lo, hi]`, `compute`, `would_skip` |
 

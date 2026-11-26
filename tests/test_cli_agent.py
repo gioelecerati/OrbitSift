@@ -125,6 +125,35 @@ def test_export_forced_warns(env, capsys):
     assert ades.lint(env / "f.psv", "Gaia2")[-1]["code"] == "astcat_mismatch"
 
 
+def test_export_extend_points(env, capsys):
+    """extend points: one block per instrument with its MPC station, mid-exposure times, astCat Gaia3, band G; points
+    whose second pass or leave-one-night-out failed, and instruments with no station, are skipped with a warning."""
+    p = dict(origin="c4d_180902_000000_ooi_r_ls9.fits.fz[N4]", archive="noirlab", inst="DECam", site="W84", filt="r",
+             mid=58363.39231, exptime=90.0, ra=18.6, dec=-7.5, sig=0.04, snr=10.0, mag=22.1, night=58362, static="passed")
+    pts = [p, dict(p, origin="a", mid=58363.40), dict(p, origin="b", inst="MegaCam", site="568", archive="cadc", mid=59000.30, night=58999),
+           dict(p, origin="c", inst="HSC", site="568", archive="smoka", mid=59001.35, night=59000, static="untested"),
+           dict(p, origin="d", inst="Weird", mid=59100.3, night=59099), dict(p, origin="e", mid=59200.3, night=59199),
+           dict(p, origin="f", mid=59300.3, night=59299)]
+    sp = [dict(origin=q["origin"], mid=q["mid"], ok=q["origin"] != "e") for q in pts]
+    doc = dict(trk="OS0001", points=pts, second_pass=sp, rejected=[], listed=[],
+               summary=dict(verdict="consistent", leave_one_out={"59299": dict(passed=False)}))
+    (env / "e.json").write_text(json.dumps(doc))
+    code, out = run(capsys, "export-ades", "e.json", "-o", "e.psv", "--submitter", "J. Smith", "--observers", "A. Observer")
+    r = out["result"]
+    assert code == 0 and r["astcat"] == "Gaia3" and r["observations"] == 4 and r["blocks"] == 3
+    assert sorted(s["origin"] for s in r["tracks"]["OS0001"]["skipped"]) == ["d", "e", "f"]
+    codes = [w["code"] for w in r["warnings"]]
+    assert codes.count("point_skipped") == 3 and "static_untested" in codes and "singleton_night" in codes
+    obs = ades.read(env / "e.psv")["OS0001"]
+    assert [o["stn"] for o in obs] == ["W84", "W84", "568", "T09"] and {o["astCat"] for o in obs} == {"Gaia3"}
+    assert abs(obs[0]["mjd"] - 58363.39231) < 1e-7 and {o["band"] for o in obs} == {"G"}
+    text = (env / "e.psv").read_text()
+    assert "! mpcCode T09" in text and "! aperture 8.2" in text and "mid-exposure" in text
+    doc["points"] = [pts[4]]
+    (env / "e.json").write_text(json.dumps(doc))
+    assert run(capsys, "export-ades", "e.json", "-o", "e2.psv", "--submitter", "J. Smith", "--observers", "A. Observer")[0] == 1
+
+
 def test_far_and_near_vetoes_are_not_reported_as_query_failures():
     from orbitsift import cli
     for w in ("nights", "kep", "near"):

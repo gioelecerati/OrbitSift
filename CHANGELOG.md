@@ -22,6 +22,11 @@
 
 ### Added
 
+- `export-ades` reads `extend` outputs: the new points (not the starting arc), skipping those whose second forced pass
+  or leave-one-night-out failed and instruments with no MPC station; one block per instrument with its station
+  (`ades.ARCHIVAL`: DECam W84, MegaCam 568, HSC/Suprime-Cam T09, OmegaCAM 309, GPC1 F51, ...) and aperture,
+  mid-exposure times, astCat Gaia3, band G; warnings for untested static checks and a verdict other than `consistent`.
+  Before, an extension never produced an ADES file ("not a vet or forced output file").
 - Rubin Observatory input, first part (docs/RUBIN.md: the plan for alerts, Science Platform tables, Butler images and
   scaling, with sources). `orbitsift rubin` and `orbitsift.rubin`: the public alerts of a tile from the Fink broker
   (tile-centred requests through `net.fetch`, on the strict-mode allowlist) as the standard single-night rows and an
