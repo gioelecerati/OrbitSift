@@ -1,6 +1,6 @@
 # OrbitSift
 
-[![OrbitSift from an agent in 76 seconds: a lost object found by name, an arc extended with other archives, a tile searched, Rubin alerts (click to play)](docs/media/orbitsift_demo.png)](docs/media/orbitsift_demo.mp4)
+https://github.com/user-attachments/assets/16ef4d7f-e461-4d0a-8cd0-4a5b05444323
 
 OrbitSift finds distant, slow-moving Solar System objects (trans-Neptunian objects, Neptune Trojans,
 Centaurs) in public archival data: the NOIRLab Source Catalog DR2 (NSC DR2) and archival DECam images.
