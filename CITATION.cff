@@ -7,8 +7,13 @@ authors:
     given-names: Gioele
     orcid: "https://orcid.org/0009-0002-5933-3806"
 version: 0.1.0
+doi: "10.5281/zenodo.24568670"   # reserved; resolves once the release is published
 license: BSD-3-Clause
 repository-code: "https://github.com/gioelecerati/OrbitSift"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.24568670"
+    description: "Archive of the release (Zenodo; reserved, active when the release is published)"
 preferred-citation:
   type: article
   authors:

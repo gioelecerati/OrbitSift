@@ -64,6 +64,7 @@ def test_photutils_agrees_with_internal(tmp_path, monkeypatch, seed):
     pytest.importorskip("photutils")
     G, (ra, de) = fake_ccd(tmp_path / "c.fits", seed)
     monkeypatch.setattr(images, "gaia_stars", lambda *a, **k: G)
+    monkeypatch.setattr(images, "ps1_offset", lambda *a, **k: None)     # the PS1 colour scale is a network query, not compared here
     pred = lambda mid: (ra + 0.4 / 3600, de - 0.3 / 3600, np.eye(2) * 0.5 ** 2)
     i, _ = images.measure(tmp_path / "c.fits", pred)
     p, st = images.measure_photutils(tmp_path / "c.fits", pred)

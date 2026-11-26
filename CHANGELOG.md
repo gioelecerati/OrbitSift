@@ -19,6 +19,14 @@
 
 - Licence changed from MIT to BSD 3-Clause (the licence of Astropy, numpy and scipy). `CITATION.cff` added.
 - README: results section and citation brought up to date with the survey paper (arXiv:2611.14330).
+- `CITATION.cff`: the Zenodo DOI of the release (10.5281/zenodo.24568670, reserved; it resolves once the release is
+  published).
+
+### Fixed
+
+- `tests/test_photutils.py`: the synthetic-CCD comparison reached Pan-STARRS at MAST (the PS1 colour offset that
+  `images.measure` added later) and failed offline when photutils is installed; the offset is stubbed there, as it is
+  not part of the comparison. CI installs only `[test]`, so it skipped these tests and did not see it.
 
 ### Added
 
