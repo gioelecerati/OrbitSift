@@ -18,7 +18,8 @@ SRC = str(Path(__file__).resolve().parent.parent)
 
 
 FLAGS = {"--tile", "--outdir", "--dist", "--ident", "--no-static", "--force", "--trk", "--samples", "--max-tiles", "--start",
-         "--end", "--kyr", "--clones", "--myr", "-o", "--submitter", "--observers", "--links", "--controls", "--verify", "--mpcorb"}
+         "--end", "--kyr", "--clones", "--myr", "-o", "--submitter", "--observers", "--links", "--controls", "--verify", "--mpcorb",
+         "--allow-ids"}
 
 
 def _cli(*args, dry_run=False):
@@ -125,14 +126,24 @@ TOOLS = (survey_tile, fit_orbit, precover, forced_photometry, libration, dynamic
          list_plugins)
 
 
+INSTRUCTIONS = (
+    "Find TNOs, Neptune Trojans and Centaurs in public archival data. Use these tools rather than the orbitsift CLI; "
+    "the rules below are complete, so there is no need to look for AGENTS.md (it is in the OrbitSift repository, not "
+    "in your working directory). 1) Never submit anything to the MPC: export_ades only writes a file for a human. "
+    "2) Never call a candidate an object, a discovery or new without: >= 2 new nights fitted with the arc at rms "
+    "<= 0.12\" with a bound orbit, consistent magnitudes, and a known_check that finds nothing (known:<name> or "
+    "possible:<name> means look at that object). 3) A 'survives' link is a candidate, not an object. 4) Do not "
+    "publish positions or orbits of unreported candidates; report counts and classes. Use dry_run before anything "
+    "that downloads CCDs or many tiles. export_ades with allow_ids sends NSC object ids to Data Lab: fine for a "
+    "designated object, ask the user first for an undesignated candidate.")
+
+
 def build():
     try:
         from mcp.server.mcpserver import MCPServer as Server        # mcp >= 2
     except ImportError:
         from mcp.server.fastmcp import FastMCP as Server            # mcp 1.x
-    server = Server("orbitsift", instructions="Find TNOs, Neptune Trojans and Centaurs in public archival data. Read "
-                     "AGENTS.md: use dry_run before large fetches, never claim an object without the confirmation "
-                     "rules and a known-object check, never submit to the MPC.")
+    server = Server("orbitsift", instructions=INSTRUCTIONS)
     for f in TOOLS:
         server.tool()(f)
     return server

@@ -38,6 +38,15 @@ def test_lov_and_known_check_tools(tmp_path):
     assert mcp_server.known_check("missing.psv")["error"]["kind"] == "bad_input"
 
 
+def test_every_tool_option_is_allowed():
+    """An option a tool passes but FLAGS lacks makes that tool always fail (export_ades allow_ids did)."""
+    import re
+    used = set(re.findall(r'"(--?[a-z][a-z-]*)"', open(mcp_server.__file__).read())) - {"--json", "--dry-run", "-m"}
+    assert used <= mcp_server.FLAGS, used - mcp_server.FLAGS
+    r = mcp_server.export_ades("missing.json", "out.psv", "J. Smith", "A. Observer", links="0", allow_ids=True)
+    assert "may not start with" not in str(r.get("error", ""))
+
+
 def test_server_lists_tools():
     pytest.importorskip("mcp")
     server = mcp_server.build()
