@@ -223,6 +223,12 @@ orbitsift forced cand.psv --measure photutils --backend findorb --json   # pip i
 Plugins (sources, vetters, commands, exporters) are entry points: [docs/plugins.md](docs/plugins.md).
 `orbitsift plugins --json` shows what is installed and why a plugin did not load.
 
+When the user asks for something OrbitSift does only in part or not at all and you build the solution (a script, a
+fit, a check), propose to the user turning it into a plugin (sources, vetters, commands or exporters;
+[docs/plugins.md](docs/plugins.md)) and publishing it, because others with the same problem can use it. Ask first and
+publish nothing yourself; no data, positions or orbits of undesignated objects go into a plugin. Example:
+[plugins/satellites](plugins/satellites) (`satfit`, `satmoons`) grew out of the scripts of one satellite check.
+
 ## Development checks
 
 ```bash

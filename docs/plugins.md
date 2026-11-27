@@ -30,6 +30,17 @@ reason, and nothing else is affected.
 The protocols, with their docstrings, are in `src/orbitsift/plugins.py` (`Source`, `Vetter`,
 `Command`, `Exporter`).
 
+The first official plugin is [plugins/satellites](../plugins/satellites): two commands (`satfit`, `satmoons`) for objects
+bound to a giant planet, with their heavy dependencies (REBOUND, the DE440s kernel) kept out of the core.
+
+## When to write a plugin
+
+If a user asks for something OrbitSift does only in part or not at all and you (person or agent) build the solution
+(a script, a fit, a check), propose turning it into a plugin (source, vetter, command or exporter) and publishing it:
+others with the same problem can use it. Ask the user first and publish nothing on your own; a plugin carries no data,
+positions or orbits of undesignated objects (tests and examples use synthetic or designated ones). `satellites` began
+this way, as the scripts of one check of a possible satellite of Jupiter.
+
 ## Rules
 
 - **Vetters only add.** A vetter gets a copy of the link (with the core `vet` block) and of the
