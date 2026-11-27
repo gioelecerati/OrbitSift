@@ -3,11 +3,14 @@
 Planets on circular orbits stand in for DE440s, so the test is offline and needs no kernel; the rows are made with
 the plugin's own model and 0.1" noise."""
 import math
+import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 pytest.importorskip("rebound")
+sys.path.append(str(Path(__file__).resolve().parent.parent / "plugins" / "satellites"))   # also when not installed
 S = pytest.importorskip("orbitsift_satellites")
 
 A = {1: 0.387, 2: 0.723, 3: 1.0, 4: 1.524, 5: 5.203, 6: 9.537, 7: 19.19, 8: 30.07}
