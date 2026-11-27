@@ -22,7 +22,7 @@ def field(path, n=10, size=72, rate=(-9.0, 4.0), x0=36.0, y0=34.0, amp=6.0, seed
     tc = (mjd - mjd.mean()) * 24
     yy, xx = np.mgrid[:size, :size]
     g = lambda x, y, a: a * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 1.3 ** 2))
-    stars = sum(g(*rng.uniform(5, size - 5, 2), rng.uniform(20, 200)) for _ in range(8))
+    stars = sum(g(*rng.uniform(5, size - 5, 2), rng.uniform(15, 40)) for _ in range(8))
     cube, truth = [], []
     for k, t in enumerate(tc):
         x, y = x0 + rate[0] / PS * t, y0 + rate[1] / PS * t      # +x is West in this WCS (cdelt1 < 0): vRA = -vx

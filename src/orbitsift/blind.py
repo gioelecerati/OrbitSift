@@ -33,7 +33,7 @@ from scipy import ndimage as nd
 
 from . import __version__, extract, images
 
-PAR = dict(mesh=32, vmin=1.0, vmax=50.0, step_px=2.0, snr=5.0, link_vmax=150.0, link_nsig=4.5, min_frames=4,
+PAR = dict(bright=50.0, mesh=32, vmin=1.0, vmax=50.0, step_px=2.0, snr=5.0, link_vmax=150.0, link_nsig=4.5, min_frames=4,
            slow_sig=5.0, inj_levels=(1.0, 1.5, 2.0, 3.0), inj_n=10, seed=1)
 
 
@@ -122,6 +122,7 @@ def prepare(F, par=PAR):
     t = (F["mjd"] - F["mjd"].mean()) * 24
     J = jacobian(F["wcs"], im.shape[1:])
     F.update(norm=norm, diff=diff, med=med, mask=nd.binary_dilation(med > 4, iterations=3), tc=t, J=J, Ji=np.linalg.inv(J),
+             bright=nd.binary_dilation(med > par["bright"], iterations=3),
              ps=float(math.sqrt(abs(np.linalg.det(J)))), bad=bad)
     F["psf"] = psf_sigmas(F)
     return F
@@ -139,7 +140,8 @@ def psf_sigmas(F, default=1.5):
             if st is None:
                 continue
             try:
-                p, _, _ = images.gauss_fit(st, x - o[0], y - o[1], 1.5, 1.0, free_s=True, R=6)
+                with np.errstate(invalid="ignore"):
+                    p, _, _ = images.gauss_fit(st, x - o[0], y - o[1], 1.5, 1.0, free_s=True, R=6)
             except Exception:
                 continue
             if 0.5 < abs(p[3]) < 6 and abs(p[1] - (x - o[0])) < 2:
@@ -148,11 +150,13 @@ def psf_sigmas(F, default=1.5):
     return out
 
 
-def stack_input(F, diff=None):
-    """Difference frames clipped, smoothed (sigma 1 px) and with the static sources set to 0, for the stacks."""
+def stack_input(F, diff=None, mask=True):
+    """Difference frames clipped, smoothed (sigma 1 px) and, for the search, with the static sources set to 0 (the
+    stamps of ``measure`` keep them: a slow mover sits on its own mask)."""
     d = np.clip(F["diff"] if diff is None else diff, -5, 8)
     d = np.array([nd.gaussian_filter(x, 1.0) for x in d])
-    d[:, F["mask"]] = 0.0
+    if mask:
+        d[:, F["mask"]] = 0.0
     return d
 
 
@@ -241,8 +245,22 @@ def link_search(F, par=PAR, max_transients=600):
     return _dedupe(out), f"{len(det)} detections, {int(static.sum())} static, {len(tr)} transient"
 
 
-def frame_positions(F, k, x, y, h=6, tol=2.0, arr="diff"):
-    """Fixed-width Gaussian fit in frame k (difference frames by default: no static source nearby) near (x, y)
+def line(t, x, y, floor):
+    """Straight line x(t), y(t) with 3-sigma rejection (sigma: robust, at least ``floor`` px) -> (cx, cy, used)."""
+    use = np.ones(len(t), bool)
+    for _ in range(5):
+        A = np.c_[np.ones(use.sum()), t[use]]
+        cx, cy = np.linalg.lstsq(A, x[use], rcond=None)[0], np.linalg.lstsq(A, y[use], rcond=None)[0]
+        res = np.hypot(x - cx[0] - cx[1] * t, y - cy[0] - cy[1] * t)
+        new = res < 3 * max(1.4826 * np.median(res[use]), floor)
+        if new.sum() < 3 or (new == use).all():
+            break
+        use = new
+    return cx, cy, use
+
+
+def frame_positions(F, k, x, y, h=6, tol=2.0, arr="norm"):
+    """Fixed-width Gaussian fit in frame k (``arr``: "norm" background removed, "diff" static sky removed) near (x, y)
     -> (x, y, ex, ey, snr) or None (moved more than ``tol`` px)."""
     st, o = images.stamp(F[arr][k], x, y, h)
     if st is None:
@@ -266,9 +284,11 @@ def slow_search(F, par=PAR):
         if len(P) < max(par["min_frames"], 0.75 * len(tc)):
             continue
         P = np.array(P)
-        A = np.c_[np.ones(len(P)), P[:, 0]]
-        cx, cy = np.linalg.lstsq(A, P[:, 1], rcond=None)[0], np.linalg.lstsq(A, P[:, 2], rcond=None)[0]
-        rms = math.hypot(np.std(P[:, 1] - A @ cx), np.std(P[:, 2] - A @ cy))
+        cx, cy, use = line(P[:, 0], P[:, 1], P[:, 2], 0.05 / F["ps"])
+        P = P[use]
+        if len(P) < max(par["min_frames"], 0.75 * len(tc)):
+            continue
+        rms = math.hypot(np.std(P[:, 1] - cx[0] - cx[1] * P[:, 0]), np.std(P[:, 2] - cy[0] - cy[1] * P[:, 0]))
         sv = rms / math.sqrt(len(P)) / max(np.std(P[:, 0]), 1e-9)
         v = math.hypot(cx[1], cy[1])
         if sv > 0 and v / sv >= par["slow_sig"] and np.hypot(*(F["J"] @ [cx[1], cy[1]])) >= par["vmin"] / 2:
@@ -295,12 +315,20 @@ def _stamp_stack(d, tc, x, y, vx, vy, frames, h=12):
 
 
 def _frames(F, x, y, vx, vy):
-    """Frames where a source (S/N >= 3) sits on the moving position -> {k: (x, y, ex, ey, snr)}."""
+    """Frames where a source (S/N >= 3) sits on the moving position -> {k: (x, y, ex, ey, snr)}: fitted on the frame
+    (background removed), else on the difference frame (a static source nearby pulled the first fit away). Never on
+    a bright static source (median frame above ``bright`` sigma: saturated cores and bleeds change from frame to frame)."""
     P = {}
+    ny, nx = F["bright"].shape
     for k, t in enumerate(F["tc"]):
-        q = frame_positions(F, k, x + vx * t, y + vy * t)
-        if q is not None and q[4] >= 3:
-            P[k] = q
+        px, py = x + vx * t, y + vy * t
+        if F["bright"][min(max(int(round(py)), 0), ny - 1), min(max(int(round(px)), 0), nx - 1)]:
+            continue
+        for arr in ("norm", "diff"):
+            q = frame_positions(F, k, px, py, arr=arr)
+            if q is not None and q[4] >= 3:
+                P[k] = q
+                break
     return P
 
 
@@ -311,7 +339,8 @@ def need_frames(n, par=PAR):
 
 def measure(F, d, c, par=PAR):
     """A candidate (score, vx, vy, x, y) -> its track dict (status 'track' or 'weak'), or None when it is seen on fewer
-    than half the frames it needs. 'track': measured on ``need_frames`` frames, both halves of the frames stack to S/N 4."""
+    than half the frames it needs. 'track': measured on ``need_frames`` frames, both halves of the frames stack to S/N 4,
+    median forced S/N 3 on the difference frames."""
     tc, n = F["tc"], len(F["tc"])
     _, vx, vy, x, y = c
     need = need_frames(n, par)
@@ -323,21 +352,16 @@ def measure(F, d, c, par=PAR):
                            for a in np.arange(-half, half + .01, step) for b in np.arange(-half, half + .01, step)),
                           key=lambda q: q[0])
     P = _frames(F, x, y, vx, vy)
-    if len(P) < max(3, need / 2):
-        return None
-    ks = np.array(sorted(P))
-    X = np.array([P[k] for k in ks])
-    use = np.ones(len(ks), bool)
-    floor = 0.15 / F["ps"]
-    for _ in range(5):
-        A = np.c_[np.ones(use.sum()), tc[ks[use]]]
-        cx, cy = np.linalg.lstsq(A, X[use, 0], rcond=None)[0], np.linalg.lstsq(A, X[use, 1], rcond=None)[0]
-        res = np.hypot(X[:, 0] - (cx[0] + cx[1] * tc[ks]), X[:, 1] - (cy[0] + cy[1] * tc[ks]))
-        s = max(1.4826 * np.median(res[use]), floor)
-        new = res < 3 * s
-        if new.sum() < 3 or (new == use).all():
+    for _ in range(2):                                             # the frames again along the fitted line
+        if len(P) < max(3, need / 2):
+            return None
+        ks = np.array(sorted(P))
+        X = np.array([P[k] for k in ks])
+        cx, cy, use = line(tc[ks], X[:, 0], X[:, 1], 0.15 / F["ps"])
+        Q = _frames(F, cx[0], cy[0], cx[1], cy[1])
+        if set(Q) <= set(P):
             break
-        use = new
+        P = Q
     wcs = F["wcs"]
     rx, ry = X[:, 0] - (cx[0] + cx[1] * tc[ks]), X[:, 1] - (cy[0] + cy[1] * tc[ks])
     rE, rN = F["J"] @ np.vstack([rx, ry])
@@ -355,11 +379,18 @@ def measure(F, d, c, par=PAR):
         frames.append(dict(k=int(k), utc=_utc(F["mjd"][k]), mjd=float(F["mjd"][k]), filt=F["filt"][k], x=float(X[j, 0]),
                            y=float(X[j, 1]), ra=float(a), dec=float(b), snr=float(X[j, 4]), resid_ra=float(rE[j]),
                            resid_dec=float(rN[j]), used=bool(use[j])))
-    ok = nu >= need and min(halves) >= 4
+    dsnr = []                                                      # forced S/N on the difference frames: a static
+    for j in np.nonzero(use)[0]:                                   # streak (bleed trail, bad row) fits along any rate
+        st, o = images.stamp(F["diff"][ks[j]], X[j, 0], X[j, 1], 8)  # but is gone once the static sky is removed
+        if st is not None:
+            f, e = images.psf_flux(st, X[j, 0] - o[0], X[j, 1] - o[1], F["psf"][ks[j]], 1.0)
+            dsnr.append(f / e)
+    diff_snr = float(np.median(dsnr)) if dsnr else 0.0
+    ok = nu >= need and min(halves) >= 4 and diff_snr >= 3
     return dict(field=F["name"], status="track" if ok else "weak", utc_mean=_utc(mjd_m), mjd_mean=mjd_m, ra=ra0, dec=de0,
                 sigma_ra=rms_e / math.sqrt(nu), sigma_dec=rms_n / math.sqrt(nu), rate_ra=float(vE), rate_dec=float(vN),
                 rate=float(math.hypot(vE, vN)), pa=float(math.degrees(math.atan2(vE, vN)) % 360), rms_ra=rms_e,
-                rms_dec=rms_n, n_used=nu, n_frames=n, stack_snr=snr, halves_snr=halves,
+                rms_dec=rms_n, n_used=nu, n_frames=n, stack_snr=snr, halves_snr=halves, diff_snr=diff_snr,
                 x_mid=float(cx[0] + cx[1] * tm), y_mid=float(cy[0] + cy[1] * tm), x0=float(cx[0]), y0=float(cy[0]),
                 frames=frames)
 
@@ -398,7 +429,7 @@ def inject(F, par=PAR):
             j = np.unravel_index(np.argmax(box), box.shape)
             tried += 1
             if box[j] >= par["snr"] * sg:
-                t = measure(G, d, (box[j] / sg, vx, vy, xi - 3 + j[1], yi - 3 + j[0]), par)
+                t = measure(G, stack_input(G, mask=False), (box[j] / sg, vx, vy, xi - 3 + j[1], yi - 3 + j[0]), par)
                 hit += bool(t and t["status"] == "track" and math.hypot(t["x0"] - x0, t["y0"] - y0) < 2)
         out.append(dict(peak_snr_per_frame=lev, injected=tried, recovered=hit))
     return out
@@ -411,13 +442,13 @@ def run(paths, par=None, log=print):
     fields, tracks, weak = [], [], []
     for path in paths:
         F = prepare(load_field(path), par)
-        d = stack_input(F)
+        d, du = stack_input(F), stack_input(F, mask=False)
         found = {"stack": stack_search(F, d, par), "slow": slow_search(F, par)}
         found["link"], note = link_search(F, par)
         cands = []
         for how, cs in found.items():
             for c in cs:
-                t = measure(F, d, c, par)
+                t = measure(F, du, c, par)
                 if t is None:
                     continue
                 twin = next((u for u in cands if math.hypot(u["x0"] - t["x0"], u["y0"] - t["y0"]) < 3
