@@ -65,6 +65,7 @@ def test_classify_resonant_circulating_and_scattering():
     assert labs == ["resonant 3:2", "detached", "scattering"]
 
 
+@pytest.mark.network                                          # the DE440s kernel (32 MB) is downloaded into the cache
 def test_rebound_classes_pluto():
     """Pluto (system barycentre, JPL Horizons heliocentric ecliptic J2000 state at JD 2461000.5) and 10 near-identical
     clones over 2 Myr with the MERCURIUS setup: all 3:2 resonant under both the OSSOS and the DES rules."""
