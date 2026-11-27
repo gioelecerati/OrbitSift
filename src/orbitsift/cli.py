@@ -919,6 +919,33 @@ def cmd_extract(a, cfg):
     return summary
 
 
+def cmd_blindcheck(a, cfg):
+    from . import blind
+    if a.compare:
+        if not a.notes:
+            raise BadInput("--compare needs --notes (the sealed notes of the blind pass)")
+        r = blind.compare(a.notes, a.compare, a.tol)
+        for t in r["tracks"][:5]:
+            print(f"  {t['field']} {t['status']:5s} {t['utc_mean']}: mean offset {t['mean_dra']:+.2f}\" {t['mean_ddec']:+.2f}\""
+                  f" (mean separation {t['mean_sep']:.2f}\", {t['n']} frames)")
+        print(f"{r['verdict']}: notes sha256 {r['notes_sha256'][:16]}... sealed {r['sealed_utc']}")
+        out = a.output or str(Path(a.notes).with_suffix("")) + "_compare.json"
+        _dump(dict(r), out)
+        return r
+    if not a.fields:
+        raise BadInput("blindcheck needs FIELD files or directories (or --compare EPHEM --notes NOTES)")
+    par = dict(vmin=a.vmin, vmax=a.vmax, step_px=a.step_px, snr=a.snr, inj_n=a.inject)
+    notes = blind.run(a.fields, par)
+    out = a.output or "blindcheck_notes.json"
+    h = blind.seal(notes, out)
+    for t in notes["tracks"]:
+        print(f"  {t['field']} {t['utc_mean']} RA {t['ra']:.6f} Dec {t['dec']:+.6f} +-{t['sigma_ra']:.2f}\"/{t['sigma_dec']:.2f}\""
+              f" rate {t['rate_ra']:+.2f} {t['rate_dec']:+.2f} \"/h, {t['n_used']}/{t['n_frames']} frames, stack S/N {t['stack_snr']:.1f}")
+    print(f"wrote {out}, sealed: sha256 {h} (keep it; open the prediction only now)")
+    return dict(verdict="tracks" if notes["tracks"] else "no_tracks", notes=out, sha256=h, n_tracks=len(notes["tracks"]),
+                n_weak=len(notes["weak"]), fields=[dict(name=f["name"], completeness=f["completeness"]) for f in notes["fields"]])
+
+
 def _mjd(date):
     return float((np.datetime64(date) - np.datetime64("1858-11-17")) / np.timedelta64(1, "D"))
 
@@ -2015,6 +2042,21 @@ def build_parser():
     p.add_argument("-o", "--output", help="output JSON (default <image>_cat.json; the rows go to <same name>.csv.gz)")
     p.set_defaults(fn=cmd_extract)
 
+    p = add("blindcheck", help="blind search for moving sources on registered FITS frames, notes sealed with their sha256 "
+            "before a prediction is opened; then --compare with an ephemeris")
+    p.add_argument("fields", nargs="*", metavar="FIELD", help="FITS cube with a time table, or a directory of registered frames")
+    p.add_argument("--vmin", type=float, default=1.0, help="slowest rate searched [\"/h] (default 1)")
+    p.add_argument("--vmax", type=float, default=50.0, help="fastest rate of the shift-and-stack [\"/h] (default 50; the "
+                   "linking of single-frame detections goes to 150)")
+    p.add_argument("--step-px", type=float, default=2.0, help="rate grid step: total displacement over the sequence [px] (default 2)")
+    p.add_argument("--snr", type=float, default=5.0, help="stack detection threshold [sigma] (default 5)")
+    p.add_argument("--inject", type=int, default=10, help="synthetic movers per level and field for the completeness (0: none)")
+    p.add_argument("--compare", metavar="EPHEM", help="second pass: CSV with ra, dec and mjd or utc (e.g. satfit --ephem)")
+    p.add_argument("--notes", help="with --compare: the sealed notes of the first pass")
+    p.add_argument("--tol", type=float, default=2.0, help="with --compare: a track within this mean separation [\"] matches")
+    p.add_argument("-o", "--output", help="notes JSON (default blindcheck_notes.json; <notes>.sha256 beside it) or, with "
+                   "--compare, the comparison (default <notes>_compare.json)")
+    p.set_defaults(fn=cmd_blindcheck)
     p = add("classify", help="dynamical class (resonant, Centaur, scattering, detached, classical) from a long REBOUND run")
     p.add_argument("obs", help="ADES PSV file (orbit and covariance are fitted; --fit-backend findorb as in the survey)")
     p.add_argument("--trk", help="track id if the file holds several")
