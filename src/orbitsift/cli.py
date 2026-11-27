@@ -265,7 +265,7 @@ def _detections(a, box):
         return len(rows), catalog.detections(rows, fwhm_range=(0.0, 99.0))
     if not getattr(a, "source", None):
         rows = catalog.orphans(box)
-        return len(rows), catalog.detections(rows)
+        return len(rows), catalog.with_sites(catalog.detections(rows))
     src = plugins.get("sources").get(a.source)
     if src is None:
         raise BadInput(f"no working source plugin '{a.source}' (see orbitsift plugins)")
@@ -301,7 +301,7 @@ def cmd_link(a, cfg, out=None):
         if not t or getattr(a, "source", None):
             raise BadInput("--blocks needs --tile and NSC DR2 (no --source)")
         rows = catalog.block_orphans(t, tiles.block(t, blocks), left_out=left)
-        n_rows, d = len(rows), catalog.detections(rows)
+        n_rows, d = len(rows), catalog.with_sites(catalog.detections(rows))
         p["rms_max"] = BLOCK_RMS_MAX
         dense = len(d["ra"]) > BLOCK_MAX_DETECTIONS or t["id"] in left
         if dense:
@@ -388,7 +388,7 @@ def _link_near(a, cfg, box, t, tag, out):
     core, data, ts = _near_core(box, t)
     centre, left = tiles.tile((core[0] + core[1]) / 2, (core[2] + core[3]) / 2), []
     rows = catalog.block_orphans(centre, ts, left_out=left)
-    d = catalog.detections(rows, veto="lsnd")
+    d = catalog.with_sites(catalog.detections(rows, veto="lsnd"))
     ra0, dec0 = (core[0] + core[1]) / 2, (core[2] + core[3]) / 2
     amask = ((d["ra"] - core[0]) % 360 < core[1] - core[0]) & (d["dec"] >= core[2]) & (d["dec"] < core[3])
     t0, links = time.time(), []

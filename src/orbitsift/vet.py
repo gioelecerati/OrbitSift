@@ -180,7 +180,7 @@ def near_rules(links, site="W84"):
             why.append("rms")
         if k.get("e", 9) > 1.1:
             t = v["times"]
-            arc = orbit.Arc([x[0] for x in t], [d[0] for d in l["det"]], [d[1] for d in l["det"]], 0.2, site)
+            arc = orbit.Arc([x[0] for x in t], [d[0] for d in l["det"]], [d[1] for d in l["det"]], 0.2, l.get("sites", site))
             if not orbit.kepler_test(arc, near_rms_max(l["V"]), r_guess=l["dist_au"])["passed"]:
                 why.append("unbound")
         v["near"] = why
@@ -257,7 +257,7 @@ def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0
         v["veto_intra"] = bool(mi["intra_conf"] == 0 and (mi["intra_nights"] >= 2 or (mi["intra_nights"] == 1 and l["rms"] >= 0.15)))
         v["times"] = mid_times(l["det"], ex)
         if near:
-            arc = orbit.Arc([x[0] for x in v["times"]], [d[0] for d in l["det"]], [d[1] for d in l["det"]], 0.2, site)
+            arc = orbit.Arc([x[0] for x in v["times"]], [d[0] for d in l["det"]], [d[1] for d in l["det"]], 0.2, l.get("sites", site))
             try:
                 o = orbit.free_fit(arc, l["dist_au"])
                 el = orbit.helio_elements(o.x0, o.v0, o.t0)
@@ -287,7 +287,7 @@ def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0
             continue
         if kepler:
             t = l["vet"]["times"]
-            arc = orbit.Arc([x[0] for x in t], [d[0] for d in l["det"]], [d[1] for d in l["det"]], 0.15, site)
+            arc = orbit.Arc([x[0] for x in t], [d[0] for d in l["det"]], [d[1] for d in l["det"]], 0.15, l.get("sites", site))
             k = l["vet"]["kepler"] = orbit.kepler_test(arc, 0.3 if far else kepler_rms_max, r_guess=l["dist_au"])
             l["vet"]["veto_kepler"] = not k["passed"]
         l["vet"]["survives"] = not l["vet"].get("veto_kepler", False)

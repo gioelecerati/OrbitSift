@@ -31,10 +31,20 @@ def frame(ra0, dec0):
 
 def to_plane(ra, dec, mjd, ra0, dec0, site="W84"):
     """Gnomonic coordinates theta (n, 2) [rad] and observer position in the frame (n, 3) [AU]. site: an MPC code, or a
-    function mjd (UTC) -> barycentric ICRS observer positions (n, 3) [AU]."""
+    function mjd (UTC) -> barycentric ICRS observer positions (n, 3) [AU], or one MPC code per row."""
     R = frame(ra0, dec0)
     v = unit(ra, dec) @ R.T
-    return v[:, :2] / v[:, 2:], (site(mjd) if callable(site) else observer(mjd, site)[1]) @ R.T
+    if callable(site):
+        E = site(mjd)
+    elif np.ndim(site):                              # one MPC code per row (NSC: W84, 695, V00)
+        site, mjd = np.asarray(site), np.atleast_1d(np.asarray(mjd, float))
+        E = np.empty((len(mjd), 3))
+        for s in np.unique(site):
+            m = site == s
+            E[m] = observer(mjd[m], str(s))[1]
+    else:
+        E = observer(mjd, site)[1]
+    return v[:, :2] / v[:, 2:], E @ R.T
 
 
 def from_plane(theta, ra0, dec0):
@@ -465,9 +475,11 @@ def link(theta, t, night, E, gmin=1 / 150, gmax=1 / 30, sig=0.2, dgam=2e-4, nmin
 def link_detections(d, ra0, dec0, site="W84", dist_min=30.0, dist_max=150.0, **kw):
     """Run ``link`` on a detection table d (dict of arrays ra, dec, mjd, V, night, id; see
     catalog.detections) in the tangent frame at (ra0, dec0). Returns a list of link dicts:
-    n, nights, dist_au, rms, ra, dec (mean), V (median), ids, det = [[ra, dec, mjd, V], ...]."""
+    n, nights, dist_au, rms, ra, dec (mean), V (median), ids, det = [[ra, dec, mjd, V], ...] (and sites, the MPC
+    station of each det row, when d has per-row stations)."""
     if not len(d["ra"]):
         return []
+    site = d.get("site", site)                       # per-row stations (catalog.with_sites) win over the single site
     th, E = to_plane(d["ra"], d["dec"], d["mjd"], ra0, dec0, site)
     t = d["mjd"] - d["mjd"].mean()
     res = link(th, t, d["night"], E, gmin=1 / dist_max, gmax=1 / dist_min, mag=d["V"], **kw)
@@ -477,7 +489,8 @@ def link_detections(d, ra0, dec0, site="W84", dist_min=30.0, dist_max=150.0, **k
         out.append(dict(n=len(s_), nights=int(len(set(d["night"][s_]))), dist_au=float(1 / p[4]), rms=float(rms),
                         ra=centre_ra(d["ra"][s_]), dec=float(np.mean(d["dec"][s_])), V=float(np.nanmedian(d["V"][s_])),
                         ids=[str(x) for x in d["id"][s_]],
-                        det=[[float(d["ra"][k]), float(d["dec"][k]), float(d["mjd"][k]), float(d["V"][k])] for k in s_]))
+                        det=[[float(d["ra"][k]), float(d["dec"][k]), float(d["mjd"][k]), float(d["V"][k])] for k in s_],
+                        **({"sites": [str(d["site"][k]) for k in s_]} if "site" in d else {})))
     return out
 
 

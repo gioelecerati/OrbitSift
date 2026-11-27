@@ -216,6 +216,54 @@ def block_orphans(centre, block, max_density=MAX_DENSITY, left_out=None):
     return rows
 
 
+OTHER_RADIUS = {"k4m": 0.45, "ksb": 0.85}     # deg: Mosaic3 36' square (half diagonal 0.42), 90Prime 1.16 deg square (0.82)
+
+
+@lru_cache(maxsize=1)
+def _other_exposures():
+    """NSC DR2 exposures of Mosaic3 (k4m) and 90Prime (ksb), sorted by start, per instrument. Shipped with the package
+    (data/nsc_dr2_k4m_ksb.csv.gz: the 71,164 rows of "SELECT instrument, mjd, exptime, ra, dec FROM nsc_dr2.exposure
+    WHERE instrument IN ('k4m','ksb')", Data Lab, 27 Nov 2026; DR2 is final), so no query and no network."""
+    from importlib.resources import files
+    with gzip.open(files(__package__).joinpath("data/nsc_dr2_k4m_ksb.csv.gz").open("rb"), "rt") as f:
+        rows = list(csv.DictReader(f))
+    out = {}
+    for ins in OTHER_RADIUS:
+        r = [x for x in rows if x["instrument"] == ins]
+        g = lambda k: np.array([float(x[k]) for x in r], float)
+        o = np.argsort(g("mjd"))
+        out[ins] = (g("mjd")[o], g("exptime")[o] / 86400, np.radians(g("ra")[o]), np.radians(g("dec")[o]))
+    return out
+
+
+def sites(mjd, ra, dec, tol=2e-4):
+    """MPC station of NSC DR2 single-night rows: 'W84' (DECam) unless the row lies, in time AND on the sky, inside a
+    Mosaic3 exposure ('695', Mayall) or a 90Prime one ('V00', Bok): start - tol <= mjd <= start + exptime + tol and the
+    exposure centre within OTHER_RADIUS. The object table holds all three instruments; north of Dec +30 a third or more
+    of the single-night rows are Kitt Peak ones, whose parallax differs from CTIO's by ~0.2" at 40 au."""
+    mjd, ra, dec = (np.atleast_1d(np.asarray(v, float)) for v in (mjd, ra, dec))
+    out = np.full(len(mjd), "W84", dtype="<U3")
+    if not len(mjd):
+        return out
+    a, d = np.radians(ra), np.radians(dec)
+    for ins, (s, ex, era, edec) in _other_exposures().items():
+        if not len(s):
+            continue
+        j = np.searchsorted(s, mjd + tol, side="right") - 1
+        ok = j >= 0
+        j = np.clip(j, 0, None)
+        ok &= mjd <= s[j] + ex[j] + tol
+        ok &= np.sin(d) * np.sin(edec[j]) + np.cos(d) * np.cos(edec[j]) * np.cos(a - era[j]) >= np.cos(np.radians(OTHER_RADIUS[ins]))
+        out[ok] = STATIONS[ins]
+    return out
+
+
+def with_sites(d):
+    """NSC detections (``detections``) plus d["site"], the MPC station of every row (``sites``)."""
+    d["site"] = sites(d["mjd"], d["ra"], d["dec"])
+    return d
+
+
 def clean(rows, fwhm_range=(0.7, 3.0), max_flags=4):
     """Shape/flag cut against cosmic rays, trails and blends (real TNO detections: fwhm 1.2-2.2", flags 0-3)."""
     f = lambda r, k: float(r[k]) if r[k] else np.nan
