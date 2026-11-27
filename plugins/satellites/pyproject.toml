@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "orbitsift-satellites"
+version = "0.1.0"
+description = "OrbitSift plugin: orbits of irregular satellites of the giant planets (N-body, DE440s + REBOUND) and the known moons near them"
+license = "BSD-3-Clause"
+authors = [{ name = "Gioele Cerati" }]
+requires-python = ">=3.10"
+dependencies = ["orbitsift", "rebound>=4", "jplephem>=2.15", "numpy", "scipy", "astropy"]
+
+[project.entry-points."orbitsift.commands"]
+satfit = "orbitsift_satellites:SatFit"
+satmoons = "orbitsift_satellites:SatMoons"
+
+[tool.hatch.build.targets.wheel]
+include = ["orbitsift_satellites.py"]
