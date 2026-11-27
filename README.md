@@ -256,6 +256,10 @@ through entry points (`orbitsift.sources`, `orbitsift.vetters`, `orbitsift.comma
 `orbitsift.exporters`), with no plugin framework. Vetters can only add vetoes or flags. `orbitsift
 plugins` lists what is installed and why a plugin did not load. API and rules:
 [docs/plugins.md](docs/plugins.md); a 40-line example (CSV exporter + vetter): [examples/plugin](examples/plugin).
+The first official plugin, [plugins/satellites](plugins/satellites), fits orbits of irregular satellites of the giant
+planets (`orbitsift satfit`, N-body with DE440s and REBOUND) and lists the known moons near them (`orbitsift satmoons`).
+`orbitsift blindcheck` (core) searches registered FITS frames blind for any moving source and seals its notes (sha256)
+before a prediction is compared with them.
 
 ## Responsible use
 

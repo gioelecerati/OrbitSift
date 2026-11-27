@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Added
+
+- `blindcheck` (`orbitsift.blind`): a blind search for moving sources on registered FITS frames (one or more fields;
+  shift-and-stack of difference frames, linking of single-frame detections, a straight-line fit to every
+  static-looking source), injected movers through the whole chain for the completeness, a table of tracks; the notes
+  are written with their sha256 before a prediction is read, and `--compare EPHEM --notes NOTES` refuses notes changed
+  after sealing and gives measured-minus-predicted offsets.
+- The first official plugin, `plugins/satellites` (`orbitsift-satellites`): `satfit` fits an object bound to Jupiter,
+  Saturn, Uranus or Neptune (Sun + planetary barycentres from DE440s, REBOUND IAS15, a distance / radial-velocity grid
+  of bound states, seasons added one at a time; planetocentric elements, binding over the arc, ephemeris with
+  1-sigma); `satmoons` lists the known moons near the rows (JPL Horizons, times and sites only).
+- `extract.background_map`, the background and noise maps of `extract.detect` on their own.
+
 ### Changed
 
 - `known-check` (and `confirm`'s identity step), after the survey's repair of 23 Nov 2026: a second screen B2
