@@ -41,9 +41,8 @@ def mesh_up(a, ny, nx, mesh):
     return np.array([np.interp(np.arange(ny), c(ny, a.shape[0]), col) for col in t.T]).T
 
 
-def detect(img, bad, nsig=5.0, mesh=128, r_ap=4.0):
-    """Sources of one CCD -> x, y (0-based px), aperture flux, its error, masked pixels in the aperture, FWHM [px]."""
-    from scipy import ndimage as nd
+def background_map(img, bad, mesh=128):
+    """Background and noise maps of an image: median and robust sigma on a ``mesh`` px grid, bilinear (``mesh_up``)."""
     ny, nx = img.shape
     g = np.where(bad, np.nan, img)
     by, bx = -(-ny // mesh), -(-nx // mesh)              # ceil: the partial last block row / column is sampled too
@@ -53,7 +52,14 @@ def detect(img, bad, nsig=5.0, mesh=128, r_ap=4.0):
     med = np.nanmedian(blk, -1)
     rms = 1.4826 * np.nanmedian(np.abs(blk - med[..., None]), -1)
     med, rms = (np.where(np.isfinite(a), a, np.nanmedian(a)) for a in (med, rms))
-    back, noise = mesh_up(med, ny, nx, mesh), mesh_up(rms, ny, nx, mesh)
+    return mesh_up(med, ny, nx, mesh), mesh_up(rms, ny, nx, mesh)
+
+
+def detect(img, bad, nsig=5.0, mesh=128, r_ap=4.0):
+    """Sources of one CCD -> x, y (0-based px), aperture flux, its error, masked pixels in the aperture, FWHM [px]."""
+    from scipy import ndimage as nd
+    ny, nx = img.shape
+    back, noise = background_map(img, bad, mesh)
     sub = np.where(bad, 0.0, img - back).astype(np.float32)
     sm = nd.gaussian_filter(sub, 1.6)
     smn = noise / (2 * np.sqrt(np.pi) * 1.6)
