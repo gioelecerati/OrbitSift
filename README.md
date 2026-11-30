@@ -329,7 +329,9 @@ orbitsift forced cand.psv --measure photutils --backend findorb --json      # po
   Find_Orb settings (outlier rejection, perturbers) and returns the usual orbit JSON with
   `backend: "findorb"` and `findorb` (version, ephemeris, perturbers, used/rejected observations, its own
   elements and sigmas at the internal epoch). The state and covariance are at Find_Orb's epoch.
-  `--samples` are linear draws from its covariance. `precover` keeps the internal fitter.
+  `--samples` are linear draws from its covariance. `precover` keeps the internal fitter. `fit` uses Find_Orb by
+  itself for arcs of 2 or more seasons (`[orbit] findorb_min_seasons`) when `fo` is installed (`--backend auto`, the default); without it the internal fit is
+  made and the result carries the warning `long_arc_internal_fit`. Single-season arcs stay internal.
 - **REBOUND** (`libration --backend rebound`): the same bodies, masses, initial states and analysis as
   the internal integrator, integrated with WHFast (step ~P_Jupiter/25), 30-100x faster here.
 - **photutils** (`forced --measure photutils`): every forced measurement is made by photutils

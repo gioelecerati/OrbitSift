@@ -458,15 +458,29 @@ def cmd_fit(a, cfg):
     arc = _arc(obs, cfg)
     if a.r_min:
         cfg["orbit"]["r_min"] = a.r_min
-    o = _fit(arc, cfg, backend=a.backend, obs=obs, bound=not a.unbound)
+    backend, warn = a.backend, []
+    if backend == "auto":                               # multi-season arcs: Find_Orb (perturbations) when installed
+        backend = "internal"
+        if 1 + int((np.diff(np.sort(arc.mjd)) > 120).sum()) >= cfg["orbit"]["findorb_min_seasons"]:
+            from .external import findorb_exe
+            try:
+                findorb_exe()
+                backend = "findorb"
+            except FileNotFoundError:
+                warn.append(f"long_arc_internal_fit: arc of >= {cfg['orbit']['findorb_min_seasons']} seasons fitted with the internal "
+                            "two-body orbit (no planetary perturbations, uncertainties too small); install Find_Orb (ORBITSIFT_FINDORB or fo on PATH)")
+                print("warning: " + warn[-1], file=sys.stderr)
+    o = _fit(arc, cfg, backend=backend, obs=obs, bound=not a.unbound)
     out = dict(trk=trk, orbit=_odict(o))
     if a.samples:                                       # Find_Orb: linear draws from its covariance, at its epoch
-        S = orbit.sample(arc, o, a.samples, "linear" if a.backend == "findorb" else "auto", bound=not a.unbound)
+        S = orbit.sample(arc, o, a.samples, "linear" if backend == "findorb" else "auto", bound=not a.unbound)
         el = np.array([[orbit.elements(s[:3], s[3:])[k] for k in ("a", "e", "i")] for s in S])
         pct = {k: np.percentile(el[:, j], [5, 50, 95]).round(3).tolist() for j, k in enumerate(("a", "e", "i"))}
         print(f"  {len(S)} samples, barycentric 5/50/95%: a {pct['a']}  e {pct['e']}  i {pct['i']}")
         out.update(samples=np.round(S, 10).tolist(), samples_frame=[o.frame, o.center], sample_percentiles=pct)
     out["summary"] = _fit_summary(trk, out["orbit"], out.get("sample_percentiles"))
+    if warn:
+        out["warnings"] = out["summary"]["warnings"] = warn
     _dump(out, a.out, a)
     return out["summary"]
 
@@ -1824,7 +1838,10 @@ def build_parser():
         "orbit fitter: internal (default) or Find_Orb (external 'fo', see README)"))
     p = add("fit", help="fit a barycentric orbit to ADES observations")
     obs_opts(p, 0)
-    fitter(p)
+    p.add_argument("--backend", choices=("auto", "internal", "findorb"), default="auto", help=(
+        "orbit fitter: auto (default: Find_Orb for arcs of >= [orbit] findorb_min_seasons seasons when installed, else internal with "
+        "a warning), internal or "
+        "Find_Orb (external 'fo', see README)"))
     p.add_argument("--unbound", action="store_true", help="parabolic and hyperbolic orbits too (comets); internal fitter")
     p.add_argument("--r-min", type=float, help="smallest barycentric distance of the grid [AU] (default [orbit] r_min, 15; ~1 is the floor)")
     p.add_argument("-o", "--output", help="output JSON (default <trk>_orbit.json)")

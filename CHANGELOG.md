@@ -25,6 +25,13 @@
 
 ### Changed
 
+- `fit --backend auto`, the new default: an arc of `[orbit] findorb_min_seasons` seasons or more (default 2; a new season
+  after a gap > 120 days) is fitted by Find_Orb (orbit, covariance, linear samples) when `fo` is installed; without it the
+  internal fit is made and the result carries the warning `long_arc_internal_fit` (stderr and `warnings`). Shorter arcs
+  are fitted as before (the internal fit, same call: library and golden outputs unchanged). Reason: on the 11 whole-arc fits of docs/VALIDATION.md section 7, Find_Orb's 99.7% intervals hold JPL's
+  a, e, i in 100% of cases (68%: 82%), the internal fit's in 82% (68%: 64%). Other commands keep their
+  own `--backend` (internal by default). Tests: a stubbed Find_Orb gets the 2-year arc of 2005 TN53; without Find_Orb it
+  gets the warning and one season does not; with `findorb_min_seasons = 4` the 3-season arc stays internal.
 - NSC DR2 rows carry their own MPC station (`catalog.sites`, `catalog.with_sites`): a single-night row inside a Mosaic3
   exposure in time and on the sky is 695 (Mayall), inside a 90Prime one V00 (Bok), otherwise W84, from the 71,164
   Mosaic3 / 90Prime exposures of `nsc_dr2.exposure` shipped in `data/nsc_dr2_k4m_ksb.csv.gz` (no query). `link`,

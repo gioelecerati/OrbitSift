@@ -27,7 +27,8 @@ DEFAULTS = {
     "vet": {"min_found_frac": 0.7, "cr_fwhm_ratio": 0.8, "cr_min_flagged": 2, "trail_min": 5, "static_radius": 1.0,
             "kepler_rms_max": 0.2, "ident_backend": "jpl",
             "ident_two_pass": True},
-    "orbit": {"sigma": 0.15, "r_min": 15.0, "r_max": 200.0},
+    "orbit": {"sigma": 0.15, "r_min": 15.0, "r_max": 200.0,
+              "findorb_min_seasons": 2},   # fit --backend auto: Find_Orb from this many seasons (gaps > 120 d)
     "precovery": {"min_p": 0.02, "radius": 5.0, "link_radius": 4.0, "rms_max": 0.2},
     "forced": {"max_ext": 13.0, "start": "2012-09-01", "end": "", "min_snr": 5.0},
     "confirm": {"preset": "confirm_v2", "exposures": [], "registry": [], "ccd_cache": "", "streams": 1,

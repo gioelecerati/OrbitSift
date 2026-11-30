@@ -46,8 +46,8 @@ def fit(capsys, psv, *extra):
 
 @pytest.mark.skipif(not HAVE_FO, reason="Find_Orb (fo) not installed")
 def test_findorb_agrees_with_internal_fit(tn53, capsys):
-    _, ref = fit(capsys, tn53)
-    code, doc = fit(capsys, tn53, "--backend", "findorb", "-o", "fo.json")
+    _, ref = fit(capsys, tn53, "--backend", "internal")
+    code, doc = fit(capsys, tn53, "-o", "fo.json")              # auto: a 2-year arc goes to Find_Orb when it is installed
     r = doc["result"]
     assert code == 0 and r["backend"] == "findorb" and r["findorb"]["ephemeris"].startswith("JPL DE")
     f = r["findorb"]
@@ -59,6 +59,38 @@ def test_findorb_agrees_with_internal_fit(tn53, capsys):
     assert abs(r["rms_arcsec"] - ref["result"]["rms_arcsec"]) < 0.02
     od = json.load(open("fo.json"))["orbit"]
     assert od["backend"] == "findorb" and len(od["cov"]) == 6 and od["bound"]
+
+
+def test_auto_backend_long_arc_without_findorb_warns(tn53, capsys, monkeypatch):
+    """No Find_Orb: a 3-season arc is fitted internally with an explicit warning; one season gets no warning."""
+    monkeypatch.setenv("ORBITSIFT_FINDORB", "/nonexistent/fo")
+    code, doc = fit(capsys, tn53)
+    r = doc["result"]
+    assert code == 0 and "backend" not in r and r["warnings"][0].startswith("long_arc_internal_fit")
+    rows = [ades.row("K05T53N", Time(t, scale="utc").mjd, r_, d, None, None, None, None, None, stn=st, ast_cat="UNK")
+            for t, r_, d, st in TN53_OBS[:13]]                   # the first season only
+    ades.write("short.psv", [(["# version=2017"], rows)])
+    code, doc = fit(capsys, "short.psv")
+    assert code == 0 and "warnings" not in doc["result"]
+
+
+def test_auto_backend_long_arc_uses_findorb(tn53, capsys, monkeypatch):
+    """Find_Orb installed: auto sends a multi-season arc to it (its fit stubbed here); the threshold is a setting."""
+    calls = []
+
+    def fake(obs, sigma, site, epoch, **kw):
+        calls.append(len(obs))
+        o = orbit.fit(cli._arc(obs, cli.config.load()))
+        return o, dict(backend="findorb", findorb=dict(version="stub", ephemeris="JPL DE440", n_rejected=0))
+    fo = tn53 + ".fo"
+    open(fo, "w").close()
+    monkeypatch.setenv("ORBITSIFT_FINDORB", os.path.abspath(fo))
+    monkeypatch.setattr(external, "findorb_fit", fake)
+    code, doc = fit(capsys, tn53)
+    assert code == 0 and doc["result"]["backend"] == "findorb" and calls == [len(TN53_OBS)] and "warnings" not in doc["result"]
+    open("orbitsift.toml", "w").write("[orbit]\nfindorb_min_seasons = 4\n")   # 2005 TN53's arc has 3 seasons
+    code, doc = fit(capsys, tn53)
+    assert code == 0 and "backend" not in doc["result"] and calls == [len(TN53_OBS)] and "warnings" not in doc["result"]
 
 
 def test_missing_findorb_is_bad_input(tn53, capsys, monkeypatch):

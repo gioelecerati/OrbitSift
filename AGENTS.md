@@ -209,6 +209,8 @@ orbitsift libration cand.psv --backend rebound --fit-backend findorb --json   # 
 orbitsift forced cand.psv --measure photutils --backend findorb --json   # pip install "orbitsift[photutils]"
 ```
 
+- `fit` (default `--backend auto`) goes to Find_Orb by itself for arcs of >= 2 seasons (`[orbit] findorb_min_seasons`) when `fo` is installed; without it the
+  internal fit is made and `result.warnings` holds `long_arc_internal_fit`: report it, do not quote those uncertainties.
 - Exit 2 if the backend is missing or Find_Orb has no JPL DE ephemeris; set it up, do not fall back silently.
 - Read `result.findorb.n_rejected`: Find_Orb drops 3-sigma outliers; `rms_arcsec` still covers every row.
 - Its state/covariance are at Find_Orb's epoch (`t0_jd_tdb`), not at the internal one.

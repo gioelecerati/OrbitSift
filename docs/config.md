@@ -62,6 +62,7 @@ ident_two_pass = true   # jpl: sb_ident's second pass (numerical integration of 
 sigma = 0.15            # arcsec per coordinate used for every observation in fits
 r_min = 15.0            # AU, distance grid of the fit
 r_max = 200.0
+findorb_min_seasons = 2  # fit --backend auto: Find_Orb for arcs of this many seasons or more (gaps > 120 d), if installed
 
 [precovery]
 min_p = 0.02            # search exposures with P(in field) x P(detect) above this
