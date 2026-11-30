@@ -25,6 +25,16 @@
 
 ### Changed
 
+- NSC DR2 rows carry their own MPC station (`catalog.sites`, `catalog.with_sites`): a single-night row inside a Mosaic3
+  exposure in time and on the sky is 695 (Mayall), inside a 90Prime one V00 (Bok), otherwise W84, from the 71,164
+  Mosaic3 / 90Prime exposures of `nsc_dr2.exposure` shipped in `data/nsc_dr2_k4m_ksb.csv.gz` (no query). `link`,
+  `link --blocks` and `link --near` use them, `link.to_plane` takes one code per row, links carry `sites` and `vet`
+  fits with them. Before, Kitt Peak rows were linked and fitted as DECam rows: north of Dec +30 a third or more of the
+  rows, ~0.2" of parallax at 40 AU (2014 YX49: rms 0.127" -> 0.055"). Dense mode is unchanged (DECam rows only).
+  `benchmarks/validate.py` now does the same (its `run_tile` linked every row as W84); docs/VALIDATION.md regenerated:
+  recall unchanged (15/18 linked, 9/18 after the vetoes), the same known objects; rotated controls 2759 -> 2760 links,
+  10 -> 12 survivors (0.25 -> 0.30 per deg², none with >= 5 nights; threshold 0.5), the change all on tile 353-01
+  (6 -> 8 four-night survivors in its three controls). `benchmarks/run.py` still links every row as W84 (golden unchanged).
 - docs/method.md: a link's distance is only the start of `vet`'s fit (r and radial velocity are refitted freely), with
   a test (`test_link_distance_refit_free`: a distance 20% off passes the Kepler test at 0.06", the node held at it misses
   by 42"). native/README.md: on Linux x86-64 the compiled kernels give fitted states within ~1e-8 relative of numpy's

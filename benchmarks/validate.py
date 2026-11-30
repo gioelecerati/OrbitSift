@@ -484,7 +484,7 @@ def refresh(net_cache, only=None):
 def run_tile(T):
     """What `orbitsift run` does on a tile, minus the network-only static veto: link, keep core links, vet."""
     box = T["box"]
-    d = catalog.detections(catalog.orphans(box))
+    d = catalog.with_sites(catalog.detections(catalog.orphans(box)))          # each row's own station, as `run` does
     links = link.link_detections(d, (box[0] + box[1]) / 2, (box[2] + box[3]) / 2, "W84", **LINK)
     doc = dict(tile=T, box=box, site="W84", params=LINK, links=[l for l in links if tiles.in_core(T, l["ra"], l["dec"])])
     vet.vet(doc, "W84", static=False, **VET)
