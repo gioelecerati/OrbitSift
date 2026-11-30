@@ -120,7 +120,7 @@ def _arc(obs, cfg):
                [o["stn"] or cfg["site"] for o in obs])
 
 
-def _fit(arc, cfg, quiet=False, backend="internal", obs=None):
+def _fit(arc, cfg, quiet=False, backend="internal", obs=None, bound=True):
     """Best orbit of arc; backend 'findorb' fits ``obs`` (ades.read rows) with Find_Orb instead (orbit.info
     holds its details: version, ephemeris, rejected observations, its own elements at arc.t0)."""
     from . import orbit
@@ -132,9 +132,9 @@ def _fit(arc, cfg, quiet=False, backend="internal", obs=None):
         if o is not None:
             o.info = r[1]
     else:
-        o = orbit.fit(arc, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"])
+        o = orbit.fit(arc, cfg["orbit"]["r_min"], cfg["orbit"]["r_max"], bound=bound)
     if o is None:
-        raise NoResult("no_bound_orbit", "no bound orbit fits these observations")
+        raise NoResult("no_bound_orbit", "no bound orbit fits these observations") if bound else NoResult("no_orbit", "no orbit found")
     if not quiet:
         e, h = o.elements(), orbit.helio_elements(o.x0, o.v0, o.t0)
         if backend == "findorb":
@@ -456,10 +456,12 @@ def cmd_fit(a, cfg):
     from . import orbit
     trk, obs = _obs(a.obs, a.trk)
     arc = _arc(obs, cfg)
-    o = _fit(arc, cfg, backend=a.backend, obs=obs)
+    if a.r_min:
+        cfg["orbit"]["r_min"] = a.r_min
+    o = _fit(arc, cfg, backend=a.backend, obs=obs, bound=not a.unbound)
     out = dict(trk=trk, orbit=_odict(o))
     if a.samples:                                       # Find_Orb: linear draws from its covariance, at its epoch
-        S = orbit.sample(arc, o, a.samples, "linear" if a.backend == "findorb" else "auto")
+        S = orbit.sample(arc, o, a.samples, "linear" if a.backend == "findorb" else "auto", bound=not a.unbound)
         el = np.array([[orbit.elements(s[:3], s[3:])[k] for k in ("a", "e", "i")] for s in S])
         pct = {k: np.percentile(el[:, j], [5, 50, 95]).round(3).tolist() for j, k in enumerate(("a", "e", "i"))}
         print(f"  {len(S)} samples, barycentric 5/50/95%: a {pct['a']}  e {pct['e']}  i {pct['i']}")
@@ -1823,6 +1825,8 @@ def build_parser():
     p = add("fit", help="fit a barycentric orbit to ADES observations")
     obs_opts(p, 0)
     fitter(p)
+    p.add_argument("--unbound", action="store_true", help="parabolic and hyperbolic orbits too (comets); internal fitter")
+    p.add_argument("--r-min", type=float, help="smallest barycentric distance of the grid [AU] (default [orbit] r_min, 15; ~1 is the floor)")
     p.add_argument("-o", "--output", help="output JSON (default <trk>_orbit.json)")
     p.set_defaults(fn=cmd_fit)
     p = add("precover", help="search NSC DR2 for earlier/later detections of an object")

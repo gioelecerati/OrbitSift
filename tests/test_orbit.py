@@ -119,3 +119,43 @@ def test_ranging_reaches_narrow_valley():
         p = np.c_[x, y] @ vec                                  # truth at the origin, cloud principal axes
         lo, hi = np.percentile(p, [2.5, 97.5], axis=0)
         assert (lo < 0).all() and (hi > 0).all(), (lo, hi)
+
+
+def comet_state(r, vfac):
+    """Barycentric state at distance r [AU] moving at vfac x the escape speed (1: parabolic, > 1: hyperbolic)."""
+    x = r * orbit.unit(40.0, 10.0)
+    d = np.cross(x, [0.3, -0.2, 1.0])
+    d /= np.linalg.norm(d)
+    return np.r_[x, vfac * np.sqrt(2 * orbit.GM_BARY / r) * (0.8 * d - 0.6 * x / r)]
+
+
+@pytest.mark.parametrize("r,vfac,mjd", [(4.0, 1.3, [0, 1, 5, 12, 20, 30, 40.0]),               # hyperbolic, e ~ 2, at 4 AU
+                                        (25.0, 1.0, [0, 1, 30, 60, 365, 366, 395, 425.0])])    # parabolic, two seasons
+def test_fit_unbound(r, vfac, mjd):
+    """bound=False finds parabolic and hyperbolic orbits (r_min down to 1 AU); the default bound fit cannot fit them."""
+    rng = np.random.default_rng(7)
+    t0 = 2460000.5
+    s = comet_state(r, vfac)
+    mjd = 60000 + np.array(mjd)
+    arc = orbit.Arc(mjd, *observe(s, t0, mjd, 0.05, rng), sigma=0.05)
+    o = orbit.fit(arc, r_min=1.0, bound=False)
+    e = orbit.elements(s[:3], s[3:])["e"]
+    assert o.rms < 0.06 and abs(o.r / r - 1) < 0.05 and abs(o.elements()["e"] - e) < 0.01 and not (e > 1.01 and o.bound)
+    b = orbit.fit(arc, r_min=1.0)
+    assert b is None or b.rms > 5
+    S = orbit.sample(arc, o, 50, bound=False)
+    assert len(S) > 1 and not all(orbit.is_bound(x[:3], x[3:]) for x in S)
+
+
+def test_link_distance_refit_free():
+    """A link's distance is a starting point, not a constraint: kepler_test (vet) refits r and vr freely, so a linker
+    distance 20% off still passes, where the fixed-distance node (r from the linker, vr = 0) misses by arcseconds."""
+    rng = np.random.default_rng(3)
+    t0 = 2458000.5
+    truth = orbit.state_from_elements(42.0, 0.1, 8.0, 80.0, 40.0, 10.0, t0)
+    mjd = 58000 + np.array([0, 1, 20, 40, 60.0])
+    arc = orbit.Arc(mjd, *observe(truth, t0, mjd, 0.05, rng), sigma=0.05)
+    r_link = 0.8 * np.linalg.norm(truth[:3])
+    node = arc.fit_node(r_link, 0.0)
+    assert np.sqrt(node.chi2 / (2 * len(arc))) * 0.05 > 0.2
+    assert orbit.kepler_test(arc, 0.2, r_guess=r_link)["passed"]

@@ -105,6 +105,8 @@ def test_exit_codes(env, capsys, monkeypatch):
                        [ades.row("OS0002", 58000 + k, 10 + k, 0.0, 0.1, 0.1, 21, 0.1, "r") for k in range(3)])])
     code, doc = run(capsys, "fit", str(fast))
     assert code == 1 and doc["result"]["verdict"] == "no_bound_orbit"
+    code, doc = run(capsys, "fit", str(fast), "--unbound", "--r-min", "1")      # a comet's rows: an unbound orbit fits
+    assert code == 0 and doc["result"]["verdict"] == "fitted" and doc["result"]["rms_arcsec"] < 0.1
 
     def down(*a, **k):
         raise urllib.error.URLError("service down")

@@ -9,7 +9,8 @@ Rust: ~60x faster per small call, threaded for large clouds.
 The kernels repeat the numpy operations in the same order with the same libm calls and no fused
 multiply-add, so results are bit-identical where numpy's element-wise math is the platform libm (macOS
 arm64, checked by `tests/test_fast_paths.py`); elsewhere (e.g. numpy built with SVML on x86) they agree
-to a few ulp. The seed search uses the kd-tree rule dx^2 + dy^2 <= tol^2; scipy's tree can decide
+to a few ulp, and a fitted state, which iterates on them, to ~1e-8 relative (measured on Linux x86-64: same links, same
+rows, states within 3.2e-8; 29 Nov 2026). The seed search uses the kd-tree rule dx^2 + dy^2 <= tol^2; scipy's tree can decide
 otherwise within ~1e-15 of tol through its node bounds, so a night pair with any distance within 1e-9
 (relative) of tol is redone with scipy (never happened on the benchmark tiles).
 

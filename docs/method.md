@@ -153,7 +153,13 @@ test removes the chance links that only that model, or only a hyperbolic orbit, 
 - Parameterisation: offsets on the sky from a reference observation, barycentric distance, velocity.
 - Fit: grid over distance (2% steps, 15-200 AU by default) x radial velocity, keeping bound nodes; the
   best node is polished by a free 6-parameter Levenberg-Marquardt fit. Covariance from the Jacobian,
-  scaled by chi2/dof if > 1.
+  scaled by chi2/dof if > 1. `fit(..., bound=False)` (`orbitsift fit --unbound`) admits parabolic and hyperbolic
+  orbits: radial velocities up to twice sqrt(GM/r), no bound filter, and `r_min` down to ~1 AU (`--r-min`). Inside
+  ~10 AU the barycentric two-body model ignores the planets and the Sun's reflex (fine over weeks; Find_Orb for longer
+  arcs). Bound only, on purpose: the linkers (`link`, `dense`), `vet`'s Kepler test, `lov` (nodes and hits must stay
+  bound, r >= 2 AU) and the multi-year growth kernel (`grow`, elliptic Kepler solver: a > 1e5 AU or e >= 1 is rejected).
+- A link's distance is only the start of the fit: `vet` refits r and the radial velocity freely around it (+-30% grid,
+  then the free 6-parameter fit), and no score in OrbitSift is read along an orbit held at the linker's distance.
 - Samples: arcs over 300 days use Gaussian draws from the covariance. Shorter arcs use statistical
   ranging: a distance x radial-velocity grid around the best fit (shrunk three times to the
   dchi2 < 16 region), node weights exp(-dchi2/2/s), and a Gaussian draw of the other four parameters

@@ -4,6 +4,14 @@
 
 ### Added
 
+- Unbound orbits: `orbit.fit(..., bound=False)` and `orbit.sample(..., bound=False)`, `orbitsift fit --unbound` (parabolic
+  and hyperbolic orbits: radial velocities up to 2 sqrt(GM/r) on the grid, no bound filter on nodes, the polished fit or the
+  samples), and `fit --r-min` (the grid's smallest distance, down to ~1 AU; distances the reference line of sight cannot
+  reach are skipped). Defaults unchanged: the benchmark outputs are identical to `benchmarks/golden`, with and without
+  the compiled kernels. Tests: a hyperbolic orbit (e ~ 2 at 4 AU, 40 days) and a parabolic one at 25 AU over two seasons
+  are found again (rms 0.03", e within 0.001), where the bound fit has rms 7-47" or none. Still bound only, documented in
+  docs/method.md: the linkers, `vet`'s Kepler test, `lov` and the multi-year growth kernel. Grid nodes whose
+  propagation overflows (unbound grids at small r) are skipped instead of stopping the fit.
 - `blindcheck` (`orbitsift.blind`): a blind search for moving sources on registered FITS frames (one or more fields;
   shift-and-stack of difference frames, linking of single-frame detections, a straight-line fit to every
   static-looking source), injected movers through the whole chain for the completeness, a table of tracks; the notes
@@ -17,6 +25,10 @@
 
 ### Changed
 
+- docs/method.md: a link's distance is only the start of `vet`'s fit (r and radial velocity are refitted freely), with
+  a test (`test_link_distance_refit_free`: a distance 20% off passes the Kepler test at 0.06", the node held at it misses
+  by 42"). native/README.md: on Linux x86-64 the compiled kernels give fitted states within ~1e-8 relative of numpy's
+  (3.2e-8 measured by the survey, same links and rows); bit-identical on macOS arm64 as before.
 - `known-check` (and `confirm`'s identity step), after the survey's repair of 23 Nov 2026: a second screen B2
   (`known.screen_rows`) places every catalogue orbit at our own row dates (15 nearest multi-opposition orbits within
   0.5 deg, 15 nearest one-opposition orbits within 15 deg, 15 one-opposition orbits closest to our pole), joined with

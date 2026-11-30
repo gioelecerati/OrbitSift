@@ -308,17 +308,28 @@ class Arc:
         e1 /= np.linalg.norm(e1)
         return np.array([0, 0, v @ e1 * 1e3, v @ np.cross(xh, e1) * 1e3])
 
-    def scan(self, rs, nv=7, vrs=None):
-        """Nodes on a grid of distance x radial velocity (by default nv - 2 values inside the bound range)."""
+    def scan(self, rs, nv=7, vrs=None, bound=True):
+        """Nodes on a grid of distance x radial velocity (by default nv - 2 values inside the bound range; bound=False:
+        nv values in |vr| <= 2 sqrt(GM / r), the speed of a hyperbolic orbit with v_inf = escape speed at r)."""
         out = []
         for r in rs:
-            n0 = self.fit_node(r, 0.0 if vrs is None else vrs[0])
-            vt2 = (n0.q[2] ** 2 + n0.q[3] ** 2) / 1e6
-            vmax = np.sqrt(max(0.0, 2 * GM_BARY / r - vt2)) * 1e3
+            try:
+                n0 = self.fit_node(r, 0.0 if vrs is None else vrs[0])
+            except ValueError:                              # propagation overflow (unbound grids at small r): no node
+                continue
             q = n0.q
-            grid = vrs if vrs is not None else (np.linspace(-vmax, vmax, nv)[1:-1] if vmax > 0 else [])
+            if vrs is not None:
+                grid = vrs
+            elif bound:
+                vmax = np.sqrt(max(0.0, 2 * GM_BARY / r - (n0.q[2] ** 2 + n0.q[3] ** 2) / 1e6)) * 1e3
+                grid = np.linspace(-vmax, vmax, nv)[1:-1] if vmax > 0 else []
+            else:
+                grid = np.linspace(-1, 1, nv) * 2 * np.sqrt(GM_BARY / r) * 1e3
             for vr in grid:
-                n = self.fit_node(r, vr, q)
+                try:
+                    n = self.fit_node(r, vr, q)
+                except ValueError:
+                    continue
                 q = n.q
                 out.append(n)
         return out
@@ -395,31 +406,36 @@ def _orbit(arc, p):
                  np.c_[rr[:n], rr[n:]])
 
 
-def fit(arc, r_min=15.0, r_max=200.0, nv=7, r_guess=None):
+def fit(arc, r_min=15.0, r_max=200.0, nv=7, r_guess=None, bound=True):
     """Best bound barycentric orbit, or None if no bound orbit exists.
 
     A grid of distances (2% steps from r_min to r_max, or +-30% around r_guess) x radial velocities
     gives the best bound starting point; a free 6-parameter least-squares fit then polishes it (kept
-    only if it stays bound and improves chi2). Fewer than 3 rows: None (fewer residuals than unknowns)."""
+    only if it stays bound and improves chi2). Fewer than 3 rows: None (fewer residuals than unknowns).
+    bound=False: parabolic and hyperbolic orbits too (wider radial-velocity grid, no bound filter); r_min can go down
+    to ~1 AU (distances the reference line of sight cannot reach from the observer are skipped). Inside ~10 AU the
+    barycentric two-body model ignores the planets and the Sun's reflex: fine for arcs of weeks, use Find_Orb beyond."""
     if len(arc) < 3:
         return None
     if r_guess:
         r_min, r_max = max(r_min, 0.7 * r_guess), 1.3 * r_guess
     rs = r_min * 1.02 ** np.arange(int(np.log(r_max / r_min) / np.log(1.02)) + 1)
-    nodes = [n for n in arc.scan(rs, nv) if n.bound]
+    b = arc.o0 @ unit(arc.ra0, arc.dec0)
+    rs = rs[rs * rs > arc.o0 @ arc.o0 - b * b]       # the line of sight reaches distance r (always true beyond ~1.02 AU)
+    nodes = [n for n in arc.scan(rs, nv, bound=bound) if n.bound or not bound]
     if not nodes:
         return None
     best = min(nodes, key=lambda n: n.chi2)
     p0 = arc.to_p6(*arc.state(best.q, best.r, best.vr))
     p, chi2 = arc.fit6(p0)
-    if not is_bound(*arc.from_p6(p)) or chi2 > best.chi2:
+    if (bound and not is_bound(*arc.from_p6(p))) or chi2 > best.chi2:
         p = p0
     return _orbit(arc, p)
 
 
-def sample(arc, orb, n=1000, method="auto", seed=1, grid=21):
-    """Orbit uncertainty samples (m, 6) at orb.t0 (barycentric equatorial, like orb), bound orbits only;
-    row 0 = best fit.
+def sample(arc, orb, n=1000, method="auto", seed=1, grid=21, bound=True):
+    """Orbit uncertainty samples (m, 6) at orb.t0 (barycentric equatorial, like orb), bound orbits only
+    (bound=False: unbound ones too, as from ``fit(..., bound=False)``); row 0 = best fit.
 
     'linear': Gaussian draws from the fit covariance (good for arcs over about a year).
     'ranging': nodes on a distance x radial-velocity grid around the best fit, weighted by
@@ -432,18 +448,18 @@ def sample(arc, orb, n=1000, method="auto", seed=1, grid=21):
     'both': the union of n - n//2 ranging and n//2 linear samples (row 0 = best fit): either cloud alone can
     miss the object when an arc of a few nights is extrapolated by years."""
     if method == "both":
-        return np.r_[sample(arc, orb, n - n // 2, "ranging", seed, grid), sample(arc, orb, n // 2 + 1, "linear", seed)[1:]]
+        return np.r_[sample(arc, orb, n - n // 2, "ranging", seed, grid, bound), sample(arc, orb, n // 2 + 1, "linear", seed, bound=bound)[1:]]
     rng = np.random.default_rng(seed)
     if method == "auto":
         method = "ranging" if arc.days < 300 else "linear"
     if method == "linear":
         S = rng.multivariate_normal(orb.state, orb.cov, n)
-        S = S[[is_bound(s[:3], s[3:]) for s in S]]
+        S = S[[is_bound(s[:3], s[3:]) or not bound for s in S]]
         return np.r_[[orb.state], S[1:]]
     dof = max(1, 2 * len(arc) - 6)
     x, v, r0 = orb.x0, orb.v0, orb.r
     vr0 = x @ v / r0
-    vmax = np.sqrt(max(2 * GM_BARY / r0 - (v @ v - vr0 ** 2), 1e-12)) * 1e3
+    vmax = np.sqrt(max(2 * GM_BARY / r0 - (v @ v - vr0 ** 2), 1e-12) if bound else 4 * GM_BARY / r0) * 1e3
     J = np.zeros((2, 6))                                 # d(r, vr [1e-3 AU/d]) / d(state)
     J[0, :3], J[1, :3], J[1, 3:] = x / r0, (v - vr0 * x / r0) / r0 * 1e3, x / r0 * 1e3
     lam, E = np.linalg.eigh(J @ orb.cov @ J.T)
@@ -460,7 +476,7 @@ def sample(arc, orb, n=1000, method="auto", seed=1, grid=21):
                 if r > 1.5:
                     nd = arc.fit_node(r, vr, q)
                     q = nd.q
-                    if nd.bound:
+                    if nd.bound or not bound:
                         B.append(nd)
                         P.append((a, b))
         c, P = np.array([b.chi2 for b in B]), np.array(P)
@@ -475,7 +491,7 @@ def sample(arc, orb, n=1000, method="auto", seed=1, grid=21):
         b = B[k]
         q = rng.multivariate_normal(b.q, np.linalg.pinv(b.jac.T @ b.jac) * scale)
         x0, v0 = arc.state(q, b.r, b.vr)
-        if is_bound(x0, v0):
+        if is_bound(x0, v0) or not bound:
             out.append(np.r_[x0, v0])
     return np.array(out)
 
@@ -587,7 +603,8 @@ def free_fit(arc, r_guess, vr_guess=0.0):
 
 
 def kepler_test(arc, kepler_rms_max=0.2, r_guess=None, **fit_kw):
-    """Does a bound barycentric orbit fit these detections to within ``kepler_rms_max`` arcsec rms?
+    """Does a bound barycentric orbit (``bound=False`` in fit_kw: any orbit) fit these detections to within
+    ``kepler_rms_max`` arcsec rms?
     Linking assumes a simplified motion model; this rejects chance alignments that it lets through.
     -> dict(passed, rms, r, a, e, i) (rms = inf when no bound orbit exists)."""
     orb = fit(arc, r_guess=r_guess, **fit_kw)
