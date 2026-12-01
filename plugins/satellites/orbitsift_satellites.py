@@ -320,8 +320,13 @@ def _attempt(rows, planet, eph, O, G, seed, stages, win, nstart, hill_max, stage
 
 
 def ephemeris(eph, planet, state, jd0, cov, mjd, site, nclones=300, seed=0):
-    """RA/Dec (deg) of the fitted object at UTC MJDs from ``site``, with 1-sigma [arcsec] from covariance clones."""
-    rows = [dict(mjd=float(m), ra=0.0, dec=0.0, stn=site) for m in np.atleast_1d(mjd)]
+    """RA/Dec (deg) of the fitted object at UTC MJDs from ``site`` (one MPC code, or one per MJD: all the times are
+    then propagated together, once), with 1-sigma [arcsec] from covariance clones."""
+    mjd = np.atleast_1d(mjd)
+    sites = [site] * len(mjd) if isinstance(site, str) else list(site)
+    if len(sites) != len(mjd):
+        raise ValueError(f"{len(sites)} sites for {len(mjd)} times")
+    rows = [dict(mjd=float(m), ra=0.0, dec=0.0, stn=s) for m, s in zip(mjd, sites)]
     O = Obs(rows, eph, PLANETS[planet])
     x = np.asarray(state, float)
     X = np.random.default_rng(seed).multivariate_normal(x, np.asarray(cov, float), nclones) if nclones else np.empty((0, 6))
@@ -331,7 +336,7 @@ def ephemeris(eph, planet, state, jd0, cov, mjd, site, nclones=300, seed=0):
         sra = float(np.std(((ra[1:, k] - ra[0, k] + 180) % 360 - 180) * math.cos(math.radians(de[0, k]))) * 3600) if nclones else None
         sde = float(np.std(de[1:, k] - de[0, k]) * 3600) if nclones else None
         out.append(dict(mjd=r["mjd"], utc=ades.obs_time(r["mjd"]), ra=float(ra[0, k]), dec=float(de[0, k]),
-                        sigma_ra=sra, sigma_dec=sde, site=site))
+                        sigma_ra=sra, sigma_dec=sde, site=r["stn"]))
     return out
 
 

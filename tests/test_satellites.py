@@ -71,3 +71,26 @@ def test_satmoons_needs_every_checked_row(monkeypatch):
     r = S.near_moons(rows, "saturn", radius=60, log=lambda *a: None)
     assert len(r["checked_rows"]) == 2
     assert [m["id"] for m in r["within"]] == [601] and {m["id"] for m in r["near_some"]} == {601, 602}
+
+
+def test_ephemeris_one_site_per_time_in_one_propagation(monkeypatch):
+    """Several sites in one call (one propagation of the clones) give the same positions and sigmas as one call per
+    site (to 1e-5", IAS15 stops at other times); one site as a string is unchanged."""
+    monkeypatch.setattr(S, "GM", GM)
+    jd0 = 2460000.5
+    P, Pv = fake_eph(6, jd0)
+    v = math.sqrt(S.GM[6] / 0.1)
+    x = np.r_[P + [0.1, 0.0, 0.0], Pv + [0.0, -v, 0.0]]
+    cov = np.diag([1e-10] * 3 + [1e-14] * 3)
+    mjd = [59950.0, 59951.2, 59990.4, 60100.1]
+    site = ["807", "500", "807", "500"]
+    both = S.ephemeris(fake_eph, "saturn", x, jd0, cov, mjd, site, nclones=20)
+    for s in ("807", "500"):
+        k = [i for i, q in enumerate(site) if q == s]
+        one = S.ephemeris(fake_eph, "saturn", x, jd0, cov, [mjd[i] for i in k], s, nclones=20)
+        for i, e in zip(k, one):
+            b = both[i]
+            assert b["site"] == s and abs(b["ra"] - e["ra"]) * 3600 < 1e-5 and abs(b["dec"] - e["dec"]) * 3600 < 1e-5
+            assert abs(b["sigma_ra"] - e["sigma_ra"]) < 1e-5 and abs(b["sigma_dec"] - e["sigma_dec"]) < 1e-5
+    with pytest.raises(ValueError):
+        S.ephemeris(fake_eph, "saturn", x, jd0, cov, mjd, site[:2], nclones=5)

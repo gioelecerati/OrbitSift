@@ -21,6 +21,10 @@
   Saturn, Uranus or Neptune (Sun + planetary barycentres from DE440s, REBOUND IAS15, a distance / radial-velocity grid
   of bound states, seasons added one at a time; planetocentric elements, binding over the arc, ephemeris with
   1-sigma); `satmoons` lists the known moons near the rows (JPL Horizons, times and sites only).
+- `orbitsift_satellites.ephemeris` takes one MPC site per time as well as a single site: the clones are propagated
+  once for all the times instead of once per site (a site given as a string works as before): 8-9x faster on 20 times
+  from 10 sites. Not bit-identical to one call per site (IAS15 stops at other times): positions and sigmas agree within
+  5e-6" there, within 1e-5" in the test (two sites, four times).
 - `extract.background_map`, the background and noise maps of `extract.detect` on their own.
 
 ### Changed
