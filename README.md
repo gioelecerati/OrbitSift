@@ -2,7 +2,7 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24568670.svg)](https://doi.org/10.5281/zenodo.24568670)
 
-https://github.com/user-attachments/assets/2fac5e84-919d-4c1b-b3a8-752ad9da505b
+https://github.com/user-attachments/assets/2a331002-414f-4be6-ad8a-e8838077b22a
 
 OrbitSift finds distant, slow-moving Solar System objects (trans-Neptunian objects, Neptune Trojans,
 Centaurs) in public archival data: the NOIRLab Source Catalog DR2 (NSC DR2) and archival DECam images.
