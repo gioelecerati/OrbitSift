@@ -42,7 +42,7 @@ exists is kept; `--force` remakes all.
 ## Check on the public fixture
 
 The fixture (49 tiles in two regions, RA 3-10 x Dec -6..-4 and RA 17-22 x Dec -4..3, about 95 MB; a download bundle,
-not in the repository) holds the tile files, the exposure table, and the survey's own seed tables.
+not in the repository: orbitsift-multiyear-fixture.tar.gz in the Zenodo archive, doi:10.5281/zenodo.24568670) holds the tile files, the exposure table, and the survey's own seed tables.
 `python benchmarks/fixtures_bundle.py unpack orbitsift-multiyear-fixture.tar.gz` puts it in
 `benchmarks/fixtures/multiyear` (= FIX below), where the tests find it without `ORBITSIFT_MULTIYEAR_FIXTURE`; without
 it they are skipped. With it unpacked:

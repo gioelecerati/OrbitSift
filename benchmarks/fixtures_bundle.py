@@ -10,7 +10,7 @@ benchmarks/validate.py stop with a message.
 The multi-year fixture (49 NSC DR2 tiles, ~95 MB, docs/guide-multiyear.md) is a separate bundle; `unpack` puts it in
 benchmarks/fixtures/multiyear, where the tests find it (or point ORBITSIFT_MULTIYEAR_FIXTURE at any folder holding it).
 
-The bundle is available from the author on request. Everything in it is public and can be rebuilt with the network:
+Both bundles are in the Zenodo archive of the release (doi:10.5281/zenodo.24568670). Everything in it is public and can be rebuilt with the network:
 `python benchmarks/validate.py --refresh` (tiles and truth) and `--extend` (cutouts); the catalogue tiles of
 benchmarks/run.py are the ones `orbitsift precover` downloads for the 2014 QX441 arc (benchmarks/fixtures/qx441_arc.json).
 """

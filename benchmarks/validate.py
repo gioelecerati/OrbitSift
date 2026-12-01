@@ -1248,7 +1248,7 @@ def main():
         sys.exit(0 if multiyear_recall(a.multiyear, a.kernel, a.work)["ok"] else 1)
     import fixtures_bundle
     if not fixtures_bundle.complete():
-        sys.exit("validation fixtures not present: see benchmarks/fixtures_bundle.py (the bundle is available on request, "
+        sys.exit("validation fixtures not present: see benchmarks/fixtures_bundle.py (the bundle is on Zenodo, doi:10.5281/zenodo.24568670, "
                  "or rebuild it with --refresh and --extend)")
     sys.exit(1 if report(quick=a.quick)[2] else 0)
 

@@ -194,7 +194,7 @@ def main():
     a = ap.parse_args()
     import fixtures_bundle
     if not fixtures_bundle.complete():
-        sys.exit("benchmark fixtures not present: see benchmarks/fixtures_bundle.py (the bundle is available on request)")
+        sys.exit("benchmark fixtures not present: see benchmarks/fixtures_bundle.py (the bundle is on Zenodo, doi:10.5281/zenodo.24568670)")
     bad = 0
     try:
         from orbitsift import _native

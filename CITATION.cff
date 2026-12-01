@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use OrbitSift, please cite the survey paper below and this repository."
+message: "If you use OrbitSift, please cite this release (Zenodo DOI) and the survey paper below."
 title: OrbitSift
 type: software
 authors:
@@ -7,13 +7,20 @@ authors:
     given-names: Gioele
     orcid: "https://orcid.org/0009-0002-5933-3806"
 version: 0.1.0
-doi: "10.5281/zenodo.24568670"   # reserved; resolves once the release is published
+date-released: "2026-12-01"
+doi: "10.5281/zenodo.24568670"
 license: BSD-3-Clause
 repository-code: "https://github.com/gioelecerati/OrbitSift"
+keywords:
+  - astronomy
+  - solar system
+  - trans-Neptunian objects
+  - orbit determination
+  - MCP
 identifiers:
   - type: doi
     value: "10.5281/zenodo.24568670"
-    description: "Archive of the release (Zenodo; reserved, active when the release is published)"
+    description: "Archive of the release and of its fixture bundles (Zenodo)"
 preferred-citation:
   type: article
   authors:

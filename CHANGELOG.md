@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (2026-12-01)
+
+First public release. The entries below list the changes made after the first version (at the end of this
+section), all part of 0.1.0.
 
 ### Added
 
@@ -103,7 +106,7 @@
   leave-one-opposition-out, the known-object check; tiers `full_bar`, `stack_confirmed`, `probable`, `not_confirmed`,
   `not_testable`. Frozen thresholds in `presets/confirm_v2.json` (`confirm_v1` without the three per-row tests: profile against the CCD's stars, same-night motion, brightness); the report prints the control and known-object rates.
   Strict outbound mode for the whole run: only exposure and file ids are sent, a contact is required. Reproduces the
-  survey's hand runs (benchmarks/confirm_replay.py): the round-2 verdicts of 381 ids, the rule design halves and the
+  survey's hand runs (a replay script kept with the survey's private files): the round-2 verdicts of 381 ids, the rule design halves and the
   round-1 table identical; the CFHT detections of the other-archive test to the hand values.
 - `orbitsift exposures status|build`: the local exposure tables of `confirm`.
 - `images.retrieve`: an optional persistent CCD cache (`ORBITSIFT_CCDCACHE`, `[confirm] ccd_cache`) in the survey's
@@ -187,8 +190,8 @@
   magnitudes `mag_ok` is false.
 
 - The large benchmark fixtures (52 MB: NSC DR2 validation and precovery tiles, extend cutouts) left the repository for a
-  bundle (`benchmarks/fixtures_bundle.py pack|unpack|status`; available on request, rebuildable from public services with
-  `validate.py --refresh` and `--extend`). The tree keeps the quickstart tile and the small truth files (2 MB in all);
+  bundle (`benchmarks/fixtures_bundle.py pack|unpack|status`; on Zenodo with the release, rebuildable from public
+  services with `validate.py --refresh` and `--extend`). The tree keeps the quickstart tile and the small truth files (2 MB in all);
   tests that need the bundle are skipped without it, `run.py` and `validate.py` stop with a message.
 
 - `extend --archives` defaults to every connector (`archives.NAMES`: cadc, noirlab, eso, ps1, sdss, smoka, ing, listing).
@@ -486,7 +489,7 @@
 - `images.gaia_prefetch` (used by `forced`): Gaia stars for all CCDs in a few bulk TAP queries (40
   circles each) instead of one ~1 min query per CCD; `gaia_stars` cuts each CCD's circle from them.
 
-## 0.1.0 (unreleased)
+### First version
 
 First version, distilled from research scripts used on NSC DR2 and archival DECam data.
 
