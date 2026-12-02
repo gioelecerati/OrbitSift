@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use OrbitSift, please cite this release (Zenodo DOI) and the survey paper below."
+message: "If you use OrbitSift, please cite the software paper (arXiv:2612.01499) and this release (Zenodo DOI)."
 title: OrbitSift
 type: software
 authors:
@@ -26,9 +26,31 @@ preferred-citation:
   authors:
     - family-names: Cerati
       given-names: Gioele
-  title: "Linking Outer Solar System Objects in Archival DECam Imaging: A Multi-year Linker Tested on Held-out Known Objects, and 189 Multi-opposition Candidates"
+      orcid: "https://orcid.org/0009-0002-5933-3806"
+  title: "OrbitSift: Linking, Vetting and Archival Extension of Outer Solar System Orbits from Single-Night Catalogue Detections"
   year: 2026
   identifiers:
     - type: other
-      value: "arXiv:2611.14330"
-  url: "https://arxiv.org/abs/2611.14330"
+      value: "arXiv:2612.01499"
+  url: "https://arxiv.org/abs/2612.01499"
+references:
+  - type: article
+    authors:
+      - family-names: Cerati
+        given-names: Gioele
+    title: "Linking Outer Solar System Objects in Archival DECam Imaging: A Multi-year Linker Tested on Held-out Known Objects, and 189 Multi-opposition Candidates"
+    year: 2026
+    identifiers:
+      - type: other
+        value: "arXiv:2611.14330"
+    url: "https://arxiv.org/abs/2611.14330"
+  - type: article
+    authors:
+      - family-names: Cerati
+        given-names: Gioele
+    title: "Precovering Rubin Trans-Neptunian Discoveries in Thirteen Years of DECam Archival Data"
+    year: 2026
+    identifiers:
+      - type: other
+        value: "arXiv:2611.38833"
+    url: "https://arxiv.org/abs/2611.38833"
