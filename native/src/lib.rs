@@ -3,11 +3,12 @@
 //! numpy's element-wise math is the platform libm (checked by the OrbitSift tests).
 
 use numpy::ndarray::{Array2, Array3};
-use numpy::{IntoPyArray, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
+use numpy::{IntoPyArray, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3, PyUntypedArrayMethods};
 use pyo3::prelude::*;
 use rayon::prelude::*;
 mod dense;
 mod grow;
+mod stack;
 
 use std::hint::black_box; // keeps LLVM from fusing sin and cos into __sincos_stret (not bit-equal to libm sin, cos)
 
@@ -594,6 +595,153 @@ fn py_grow(py: Python<'_>, rows: Vec<PyReadonlyArray1<'_, f64>>, irows: Vec<PyRe
         .map_err(pyo3::exceptions::PyValueError::new_err)
 }
 
+fn stack_ccds<'a>(z: &'a [PyReadonlyArray2<'a, f32>], s: &'a [PyReadonlyArray2<'a, f32>], x: &'a [PyReadonlyArray1<'a, f64>],
+                  y: &'a [PyReadonlyArray1<'a, f64>], exp_of_ccd: &[usize], nexp: usize, shifts: &PyReadonlyArray3<'_, f64>)
+                  -> PyResult<(Vec<stack::Ccd<'a>>, Vec<Vec<f64>>)> {
+    let bad = |m: &str| Err(pyo3::exceptions::PyValueError::new_err(format!("trackstack: {m}")));
+    let nc = z.len();
+    if nc == 0 || s.len() != nc || x.len() != nc || y.len() != nc || exp_of_ccd.len() != nc {
+        return bad("z, s, x, y, exp_of_ccd: one entry per CCD");
+    }
+    let n = x[0].len();
+    let mut ccds = Vec::with_capacity(nc);
+    for c in 0..nc {
+        let sh = z[c].shape();
+        if s[c].shape() != sh || sh[0] < 4 || sh[1] < 4 || x[c].len() != n || y[c].len() != n || exp_of_ccd[c] >= nexp {
+            return bad("map shapes, orbit counts or exposure index");
+        }
+        ccds.push(stack::Ccd { z: z[c].as_slice()?, s: s[c].as_slice()?, nx: sh[1], ny: sh[0], x: x[c].as_slice()?, y: y[c].as_slice()?, exp: exp_of_ccd[c] });
+    }
+    let sh = shifts.shape();
+    if sh[1] != nc || sh[2] != 2 {
+        return bad("shifts must be (K, n_ccd, 2) pixels");
+    }
+    let flat = shifts.as_slice()?;
+    Ok((ccds, flat.chunks(2 * nc).map(|c| c.to_vec()).collect()))
+}
+
+/// trackstack: per-exposure (Z, s) of every orbit for K shifts -> (Z, s), each (K, n_exp, n_orbits) float32.
+#[pyfunction(name = "stack_sample")]
+#[allow(clippy::too_many_arguments)]
+fn py_stack_sample<'py>(py: Python<'py>, z: Vec<PyReadonlyArray2<'py, f32>>, s: Vec<PyReadonlyArray2<'py, f32>>, x: Vec<PyReadonlyArray1<'py, f64>>,
+                        y: Vec<PyReadonlyArray1<'py, f64>>, exp_of_ccd: Vec<usize>, nexp: usize, shifts: PyReadonlyArray3<'py, f64>)
+                        -> PyResult<(Bound<'py, PyArray3<f32>>, Bound<'py, PyArray3<f32>>)> {
+    let (ccds, d) = stack_ccds(&z, &s, &x, &y, &exp_of_ccd, nexp, &shifts)?;
+    let n = ccds[0].x.len();
+    let out = py.detach(|| stack::sample_all(&ccds, nexp, &d));
+    let k = out.len();
+    let (mut zz, mut ss) = (Vec::with_capacity(k * nexp * n), Vec::with_capacity(k * nexp * n));
+    for (a, b) in out {
+        zz.extend(a);
+        ss.extend(b);
+    }
+    Ok((Array3::from_shape_vec((k, nexp, n), zz).unwrap().into_pyarray(py), Array3::from_shape_vec((k, nexp, n), ss).unwrap().into_pyarray(py)))
+}
+
+/// trackstack: best T per family for K shifts -> (T, index, den, n_valid), each (K, n_fam).
+#[pyfunction(name = "stack_scan")]
+#[allow(clippy::too_many_arguments)]
+fn py_stack_scan<'py>(py: Python<'py>, z: Vec<PyReadonlyArray2<'py, f32>>, s: Vec<PyReadonlyArray2<'py, f32>>, x: Vec<PyReadonlyArray1<'py, f64>>,
+                      y: Vec<PyReadonlyArray1<'py, f64>>, exp_of_ccd: Vec<usize>, season_of_exp: Vec<u32>, use_exp: Vec<bool>, min_seasons: u32,
+                      fam: PyReadonlyArray1<'py, u32>, nfam: usize, shifts: PyReadonlyArray3<'py, f64>)
+                      -> PyResult<(Bound<'py, PyArray2<f32>>, Bound<'py, PyArray2<u32>>, Bound<'py, PyArray2<f32>>, Bound<'py, PyArray2<u32>>)> {
+    let nexp = season_of_exp.len();
+    let (ccds, d) = stack_ccds(&z, &s, &x, &y, &exp_of_ccd, nexp, &shifts)?;
+    let fam = fam.as_slice()?;
+    if use_exp.len() != nexp || fam.len() != ccds[0].x.len() || fam.iter().any(|&f| f as usize >= nfam) || season_of_exp.iter().any(|&e| e >= 64) {
+        return Err(pyo3::exceptions::PyValueError::new_err("trackstack: use_exp per exposure, fam per orbit < n_fam, seasons < 64"));
+    }
+    let r = py.detach(|| stack::scan(&ccds, &season_of_exp, &use_exp, min_seasons, fam, nfam, &d));
+    let k = r.len();
+    let (mut t, mut j, mut den, mut cnt) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for b in r.iter().flatten() {
+        t.push(b.0);
+        j.push(b.1);
+        den.push(b.2);
+        cnt.push(b.3);
+    }
+    let sh = (k, nfam);
+    Ok((Array2::from_shape_vec(sh, t).unwrap().into_pyarray(py), Array2::from_shape_vec(sh, j).unwrap().into_pyarray(py),
+        Array2::from_shape_vec(sh, den).unwrap().into_pyarray(py), Array2::from_shape_vec(sh, cnt).unwrap().into_pyarray(py)))
+}
+
+/// Night stacks: per night (jd, obs[3], vobs[3], frame[5] = ra0, dec0, th, X0, Y0, offset[2]) as rows of
+/// ``nights`` (m, 14); tiles (k, 6) int64, cls (n_cls, 2), nu and be (n_cls, 1024, 1024) float32 per night;
+/// pool: optional max-pooled Z maps per night with their (median, sd). Returns nu-or-pooled Z, beta, each
+/// (m, n) float32, and the positions (m, n, 4) = grid x, y, rate x, y when ``want_pos``.
+#[pyfunction(name = "night_lookup")]
+#[pyo3(signature = (x0, v0, t0, gm, nights, tiles, cls, nu, be, pool=None, pool_stats=None, want_pos=false))]
+#[allow(clippy::too_many_arguments)]
+fn py_night_lookup<'py>(py: Python<'py>, x0: PyReadonlyArray2<'py, f64>, v0: PyReadonlyArray2<'py, f64>, t0: f64, gm: f64, nights: PyReadonlyArray2<'py, f64>,
+                        tiles: Vec<PyReadonlyArray2<'py, i64>>, cls: Vec<PyReadonlyArray2<'py, f32>>, nu: Vec<PyReadonlyArray3<'py, f32>>,
+                        be: Vec<PyReadonlyArray3<'py, f32>>, pool: Option<Vec<PyReadonlyArray3<'py, f32>>>, pool_stats: Option<Vec<(f64, f64)>>, want_pos: bool)
+                        -> PyResult<(Bound<'py, PyArray2<f32>>, Bound<'py, PyArray2<f32>>, Option<Bound<'py, PyArray3<f64>>>)> {
+    let bad = |m: &str| Err(pyo3::exceptions::PyValueError::new_err(format!("night_lookup: {m}")));
+    let m = nights.shape()[0];
+    if nights.shape()[1] != 14 || tiles.len() != m || cls.len() != m || nu.len() != m || be.len() != m
+        || pool.as_ref().is_some_and(|p| p.len() != m) || pool.is_some() != pool_stats.is_some() {
+        return bad("one row of 14 per night and one tile table, class table, nu, be (and pool) per night");
+    }
+    if x0.shape()[1] != 3 || v0.shape() != x0.shape() {
+        return bad("x0, v0 must be (n, 3)");
+    }
+    let nr = nights.as_slice()?;
+    let mut ns = Vec::with_capacity(m);
+    for k in 0..m {
+        let r = &nr[14 * k..14 * k + 14];
+        let sh = nu[k].shape();
+        if sh[1] != stack::HALF || sh[2] != stack::HALF || be[k].shape() != sh || cls[k].shape()[0] != sh[0] || tiles[k].shape()[1] != 6 {
+            return bad("maps (n_cls, 1024, 1024), classes (n_cls, 2), tiles (k, 6)");
+        }
+        let t = tiles[k].as_slice()?;
+        if t.chunks(6).any(|t| t[2] < 0 || t[5] < 1 || (t[2] + t[5]) as usize > sh[0]) {
+            return bad("tile class range outside the maps");
+        }
+        let pz = match &pool {
+            Some(p) => {
+                if p[k].shape() != sh { return bad("pool maps of the shape of nu"); }
+                let st = pool_stats.as_ref().unwrap()[k];
+                Some((p[k].as_slice()?, st.0, st.1))
+            }
+            None => None,
+        };
+        ns.push(stack::Night { jd: r[0], obs: [r[1], r[2], r[3]], vobs: [r[4], r[5], r[6]], frame: [r[7], r[8], r[9], r[10], r[11]], off: [r[12], r[13]],
+                               tiles: t, cl: cls[k].as_slice()?, nu: nu[k].as_slice()?, be: be[k].as_slice()?, pool: pz });
+    }
+    let (x, v) = (x0.as_slice()?, v0.as_slice()?);
+    let n = x0.shape()[0];
+    let (pos, lk) = py.detach(|| stack::score_all(x, v, t0, gm, &ns, want_pos));
+    let (mut a, mut b) = (vec![0f32; m * n], vec![0f32; m * n]);
+    for j in 0..n {
+        for k in 0..m {
+            (a[k * n + j], b[k * n + j]) = lk[j * m + k];
+        }
+    }
+    let p = if want_pos {
+        let mut q = vec![0f64; m * n * 4];
+        for j in 0..n {
+            for k in 0..m {
+                q[(k * n + j) * 4..(k * n + j) * 4 + 4].copy_from_slice(&pos[j * m + k]);
+            }
+        }
+        Some(Array3::from_shape_vec((m, n, 4), q).unwrap().into_pyarray(py))
+    } else {
+        None
+    };
+    Ok((Array2::from_shape_vec((m, n), a).unwrap().into_pyarray(py), Array2::from_shape_vec((m, n), b).unwrap().into_pyarray(py), p))
+}
+
+/// Greedy distinct peaks (see stack::nms): x, y (n_night, n) of candidates sorted by score.
+#[pyfunction(name = "track_nms")]
+fn py_track_nms(py: Python<'_>, x: PyReadonlyArray2<'_, f64>, y: PyReadonlyArray2<'_, f64>, kp: usize, rad: f64) -> PyResult<Vec<usize>> {
+    if x.shape() != y.shape() {
+        return Err(pyo3::exceptions::PyValueError::new_err("track_nms: x and y of the same shape"));
+    }
+    let (m, n) = (x.shape()[0], x.shape()[1]);
+    let (a, b) = (x.as_slice()?, y.as_slice()?);
+    Ok(py.detach(|| stack::nms(a, b, m, n, kp, rad)))
+}
+
 #[pymodule]
 fn orbitsift_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_kepler, m)?)?;
@@ -603,6 +751,10 @@ fn orbitsift_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_seed_hits, m)?)?;
     m.add_function(wrap_pyfunction!(py_dense_link, m)?)?;
     m.add_function(wrap_pyfunction!(py_grow, m)?)?;
+    m.add_function(wrap_pyfunction!(py_stack_sample, m)?)?;
+    m.add_function(wrap_pyfunction!(py_stack_scan, m)?)?;
+    m.add_function(wrap_pyfunction!(py_night_lookup, m)?)?;
+    m.add_function(wrap_pyfunction!(py_track_nms, m)?)?;
     m.add_class::<NightGrid>()?;
     Ok(())
 }

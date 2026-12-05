@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `orbitsift.trackstack`: joint track-stack in orbit space for pixel precovery of a one-opposition object. Given per-CCD
+  matched-filter maps (Z, expected S/N s) with their WCS and the cloud's positions at every exposure, it computes
+  T = sum(s Z) / sqrt(sum s^2) for every orbit, the best T per orbit family for the data and for any number of nulls
+  (A: one random 30-180" move per exposure, B: one per season), injections and leave-one-season-out. Sampling and the
+  search over orbits and nulls run in new Rust kernels (`stack_sample`, `stack_scan`); the results are bit-identical
+  to the numpy/scipy code they replace (T of every orbit, 2,040 nulls, 2,100 injections and LOSO on a 353,953-orbit,
+  28-CCD real case), 28x faster per null on 8 threads (17 ms against 480 ms). `radec_corrected`: two-body positions
+  plus an N-body correction measured on a few reference states (867 instead of 102,017 N-body states, max 5e-7"
+  from the full N-body grid). `night_lookup` and `nms`: propagation (RK4), tangent-plane projection and lookup on
+  night shift-and-stack tiles with velocity classes, and the greedy distinct-peak selection of a hierarchical orbit
+  search, same results as the numpy search they replace. Test: `tests/test_trackstack.py`.
+
 ## 0.1.0 (2026-12-01)
 
 First public release. The entries below list the changes made after the first version (at the end of this

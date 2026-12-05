@@ -22,4 +22,7 @@ Build and install from source (needs a Rust toolchain):
 
     pip install ./native              # or: cd native && maturin develop --release
 
+`stack_sample`, `stack_scan`, `night_lookup` and `track_nms` (`src/stack.rs`) are the pixel precovery kernels behind
+`orbitsift.trackstack`, which needs the extension (no numpy fallback: the numpy reference lives in `tests/test_trackstack.py`).
+
 `ORBITSIFT_NATIVE=0` disables the extension at run time; `RAYON_NUM_THREADS` caps its threads.
