@@ -1598,12 +1598,16 @@ def cmd_confirm(a, cfg, dry=False):
                   f"(HSC: SMOKA request files only); testable {n.get('testable')}")
             continue
         stem = a.output if a.output and not a.all else f"{trk}_confirm.json"
-        _dump(rep, stem)
         new = [r for r in rep.get("rows_new", []) if r.get("ok")]
         if new:
             rows = [ades.row(trk[:8], r["mid"], r["ra"], r["dec"], r["sig"], r["sig"], None, None, r.get("band"), stn=r["site"],
                              ast_cat="Gaia3") for r in new]
-            ades.write(str(Path(stem).with_suffix(".psv")), [(["# version=2017"], rows)])
+            psv = str(Path(stem).with_suffix(".psv"))
+            ades.write(psv, [(["# version=2017"], rows)])
+            rep["psv_warnings"] = ades.lint(psv, "Gaia3")
+            for w in rep["psv_warnings"]:
+                print(f"warning: {psv}: {w['message']}")
+        _dump(rep, stem)
         hsc = [x for x in rep.get("plan", {}).get("exposures", []) if x["inst"] == "HSC"]
         if hsc:                                          # HSC: request files for the user to send (nothing is sent here)
             from .archives import smoka

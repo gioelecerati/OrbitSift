@@ -116,12 +116,21 @@ def read(path):
     side = cache_dir() / "exposures" / "sidecar" / f"{p.name}.{key}.npz"
     if side.exists() and side.stat().st_mtime >= p.stat().st_mtime:
         with np.load(side) as z:
-            return {c: z[c] for c in COLUMNS}
+            return _cfht_sites({c: z[c] for c in COLUMNS})
     T = _arrays(_parse(p))
     side.parent.mkdir(parents=True, exist_ok=True)
     tmp = side.with_name(side.name + ".tmp.npz")
     np.savez(tmp, **T)
     tmp.replace(side)
+    return _cfht_sites(T)
+
+
+def _cfht_sites(T):
+    """MegaCam site from the date (orbit.cfht_site), whatever the table says: tables written by 0.1.0 hold 568 after
+    2022-10-04, which the MPC rejects."""
+    m = T["inst"] == "MegaCam"
+    if m.any():
+        T["site"] = np.where(m, np.where(T["mjd_mid"] < orbit.CFHT_T14_MJD, "568", "T14"), T["site"])
     return T
 
 

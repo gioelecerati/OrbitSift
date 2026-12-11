@@ -78,3 +78,21 @@ def test_coverage_of_a_synthetic_orbit():
     assert [c["exposure"] for c in C] == ["c4d_0", "c4d_1", "c4d_2", "c4d_3"]
     assert [c["arm"] for c in C] == ["own", "near", "unused", "unused"]
     assert all(c["snr_pred"] > 3 for c in C) and C[3]["ext95"] > C[2]["ext95"]
+
+
+def test_old_tables_get_the_cfht_station_by_date(tmp_path):
+    """A table written by 0.1.0 holds 568 for MegaCam after 2022-10-04: read back as T14 (also from its sidecar), and
+    ades.lint flags 568 rows from that date (the MPC rejects the whole file)."""
+    import csv
+    from orbitsift import ades
+    p = tmp_path / "cfht_010.csv.gz"
+    with gzip.open(p, "wt", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(E.COLUMNS)
+        for e, mid in (("1p", "59855.50000000"), ("2p", "60200.50000000")):
+            w.writerow([e, "MegaCam", "568", mid, "120", "r", "18.6", "-7.5", "24.1", "model", "1", "", "0"])
+    for _ in range(2):                                                       # the table, then its .npz sidecar
+        assert E.load([str(p)])["site"].tolist() == ["568", "T14"]
+    rows = [ades.row("OS0001", m, 18.6, -7.5, 0.1, 0.1, None, None, "r", stn="568", ast_cat="Gaia3") for m in (60200.5, 60200.55)]
+    ades.write(str(tmp_path / "c.psv"), [(["# version=2017"], rows)])
+    assert [w["code"] for w in ades.lint(str(tmp_path / "c.psv"))] == ["station_retired"]

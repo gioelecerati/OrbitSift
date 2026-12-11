@@ -132,9 +132,16 @@ def lint(path, expect_astcat=None):
     singleton_night: a night with one observation of a track (the MPC asks for >= 2 per night, and
     single observations are rarely linked); mixed_astcat: one track with positions reduced against
     different catalogues; astcat_mismatch: astCat differs from ``expect_astcat`` (the catalogue the
-    positions were actually tied to: Gaia2 for NSC DR2, Gaia3 for forced measurements)."""
+    positions were actually tied to: Gaia2 for NSC DR2, Gaia3 for forced measurements); station_retired: station 568
+    on or after 2022-10-04 (the MPC rejects the whole file; CFHT is T14 from then)."""
+    from .orbit import CFHT_T14_MJD
     out = []
     for trk, obs in read(path).items():
+        late = [o for o in obs if o["stn"] == "568" and o["mjd"] >= CFHT_T14_MJD]
+        if late:
+            out.append(dict(code="station_retired", trk=trk, n=len(late),
+                            message=f"{trk}: {len(late)} row(s) with station 568 on or after 2022-10-04; the MPC rejects them "
+                                    "(and the whole file): CFHT is T14 from then"))
         per = {}
         for o in obs:                   # ponytail: nights split at 12 UT (right for the Americas), local noon if needed
             per.setdefault(math.floor(o["mjd"] - 0.5), []).append(o)
