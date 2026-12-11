@@ -23,8 +23,8 @@ from ._native import lib
 def _need(name):
     """The Rust kernel ``name``, or ImportError: trackstack has no numpy fallback."""
     if lib is None or not hasattr(lib, name):
-        raise ImportError(f"trackstack needs the orbitsift_native extension with {name} (orbitsift-native >= 0.1.1, "
-                          "built from source: pip install ./native)")
+        raise ImportError(f"trackstack needs the orbitsift_native extension with {name} (orbitsift-native >= 0.1.1; it "
+                          "is not on PyPI: from a clone of the repository or the orbitsift sdist, pip install ./native)")
     return getattr(lib, name)
 
 
@@ -42,6 +42,9 @@ class Stack:
         self.nexp, self.n = np.shape(ra)
         self.Z = [np.ascontiguousarray(c["Z"], np.float32) for c in ccds]
         self.S = [np.ascontiguousarray(c["s"], np.float32) for c in ccds]
+        bad = [k for k, (z, s) in enumerate(zip(self.Z, self.S)) if not (np.isfinite(z).all() and np.isfinite(s).all())]
+        if bad:          # a NaN makes T NaN for every orbit crossing it, and the search then finds no valid orbit
+            raise ValueError(f"trackstack: non-finite Z or s in CCD(s) {bad[:10]}: set masked pixels to Z = 0, s = 0")
         self.exp = [int(c["exp"]) for c in ccds]
         self.seasons = sorted(set(np.asarray(season).tolist()))
         self.season = np.asarray(season)
@@ -112,7 +115,7 @@ def inject(rng, n, Z0, S0, T0, ra, de, season, fam, nfam, fwhm, group=None, wind
             continue
         jt = int(rng.choice(cand))
         near = np.flatnonzero(np.abs(group - group[jt]) <= window) if group is not None else np.arange(len(T0))
-        dd = [np.hypot((ra[i, near] - ra[i, jt]) * np.cos(np.radians(de[i, jt])), de[i, near] - de[i, jt]) * 3600 for i in range(len(ra))]
+        dd = [np.hypot(((ra[i, near] - ra[i, jt] + 180) % 360 - 180) * np.cos(np.radians(de[i, jt])), de[i, near] - de[i, jt]) * 3600 for i in range(len(ra))]
         dmax = np.zeros(len(near))
         for i in range(len(ra)):
             dmax = np.maximum(dmax, np.where(S0[i, jt] > 0, dd[i], 0))
@@ -175,14 +178,14 @@ def night_lookup(x0, v0, t0, gm, nights, pooled=False, want_pos=False):
     """Night stacks on tangent-plane tiles (shift-and-stack per night and velocity class, maps at 0.60"/px):
     for every orbit (states x0, v0 at t0, two-body RK4 with 40-day steps) and night, the bilinear nu and
     beta of the tile and velocity class it falls on (or, with ``pooled``, the night's max-pooled Z map read
-    at the nearest pixel). nights: list of dict(jd, obs, vobs, frame=(ra0, dec0, th, X0, Y0), offset,
-    tiles=(k, 6) int64 rows (i, j, first class, x0, y0, n_classes), cls, nu, be[, pool, mu, sd]).
+    at the pixel at the floor of the position). nights: list of dict(jd, obs, vobs, frame=(ra0, dec0, th, X0, Y0), offset,
+    tiles=(k, 6) int64 rows (i, j, first class, x0, y0, n_classes), cls (n_cls, 2), nu, be[, pool]).
     Returns (nu or Z, beta), each (n_night, n) float32, and the positions (n_night, n, 4) if ``want_pos``."""
     rows = np.array([[n["jd"], *n["obs"], *n["vobs"], *n["frame"], *n["offset"]] for n in nights], float)
     return _need("night_lookup")(np.ascontiguousarray(x0, float), np.ascontiguousarray(v0, float), float(t0), float(gm), rows,
                             [np.ascontiguousarray(n["tiles"], np.int64) for n in nights], [np.ascontiguousarray(n["cls"], np.float32) for n in nights],
                             [n["nu"] for n in nights], [n["be"] for n in nights],
-                            [n["pool"] for n in nights] if pooled else None, [(float(n["mu"]), float(n["sd"])) for n in nights] if pooled else None, want_pos)
+                            [n["pool"] for n in nights] if pooled else None, want_pos)
 
 
 def nms(x, y, kp, rad):

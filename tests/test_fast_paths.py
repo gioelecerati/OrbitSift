@@ -184,3 +184,18 @@ def test_old_native_extension_is_not_used(monkeypatch):
     finally:
         monkeypatch.undo()
         importlib.reload(_native)
+
+
+def test_trackstack_inject_ra_wrap():
+    """trackstack.inject (numpy): a cloud straddling RA 0/360 gives the injections of the same cloud moved away from 0."""
+    from orbitsift import trackstack
+    rng = np.random.default_rng(1)
+    n = 40
+    ra = (rng.uniform(-1, 1, n) / 3600)[None] + np.array([[0.0], [0.0003]])          # within ~1" of RA 0, two exposures
+    de = np.tile(rng.uniform(-1, 1, n) / 3600, (2, 1))
+    Z0, S0 = rng.normal(0, 1, (2, n)), np.ones((2, n))
+    T0, fam, season = np.ones(n), np.zeros(n, int), np.array([2015, 2016])
+    run = lambda r: trackstack.inject(np.random.default_rng(3), 6, Z0, S0, T0, r, de, season, fam, 1, np.ones(2))
+    a, b = run(ra % 360), run(ra + 10.0)
+    assert [x["j"] for x in a] == [x["j"] for x in b]
+    assert all(abs(x["Tinj"][k] - y["Tinj"][k]) < 1e-6 for x, y in zip(a, b) for k in x["Tinj"])

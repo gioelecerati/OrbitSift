@@ -667,19 +667,19 @@ fn py_stack_scan<'py>(py: Python<'py>, z: Vec<PyReadonlyArray2<'py, f32>>, s: Ve
 
 /// Night stacks: per night (jd, obs[3], vobs[3], frame[5] = ra0, dec0, th, X0, Y0, offset[2]) as rows of
 /// ``nights`` (m, 14); tiles (k, 6) int64, cls (n_cls, 2), nu and be (n_cls, 1024, 1024) float32 per night;
-/// pool: optional max-pooled Z maps per night with their (median, sd). Returns nu-or-pooled Z, beta, each
+/// pool: optional max-pooled Z maps per night (read at the floor pixel). Returns nu-or-pooled Z, beta, each
 /// (m, n) float32, and the positions (m, n, 4) = grid x, y, rate x, y when ``want_pos``.
 #[pyfunction(name = "night_lookup")]
-#[pyo3(signature = (x0, v0, t0, gm, nights, tiles, cls, nu, be, pool=None, pool_stats=None, want_pos=false))]
+#[pyo3(signature = (x0, v0, t0, gm, nights, tiles, cls, nu, be, pool=None, want_pos=false))]
 #[allow(clippy::too_many_arguments)]
 fn py_night_lookup<'py>(py: Python<'py>, x0: PyReadonlyArray2<'py, f64>, v0: PyReadonlyArray2<'py, f64>, t0: f64, gm: f64, nights: PyReadonlyArray2<'py, f64>,
                         tiles: Vec<PyReadonlyArray2<'py, i64>>, cls: Vec<PyReadonlyArray2<'py, f32>>, nu: Vec<PyReadonlyArray3<'py, f32>>,
-                        be: Vec<PyReadonlyArray3<'py, f32>>, pool: Option<Vec<PyReadonlyArray3<'py, f32>>>, pool_stats: Option<Vec<(f64, f64)>>, want_pos: bool)
+                        be: Vec<PyReadonlyArray3<'py, f32>>, pool: Option<Vec<PyReadonlyArray3<'py, f32>>>, want_pos: bool)
                         -> PyResult<(Bound<'py, PyArray2<f32>>, Bound<'py, PyArray2<f32>>, Option<Bound<'py, PyArray3<f64>>>)> {
     let bad = |m: &str| Err(pyo3::exceptions::PyValueError::new_err(format!("night_lookup: {m}")));
     let m = nights.shape()[0];
     if nights.shape()[1] != 14 || tiles.len() != m || cls.len() != m || nu.len() != m || be.len() != m
-        || pool.as_ref().is_some_and(|p| p.len() != m) || pool.is_some() != pool_stats.is_some() {
+        || pool.as_ref().is_some_and(|p| p.len() != m) {
         return bad("one row of 14 per night and one tile table, class table, nu, be (and pool) per night");
     }
     if x0.shape()[1] != 3 || v0.shape() != x0.shape() {
@@ -690,7 +690,7 @@ fn py_night_lookup<'py>(py: Python<'py>, x0: PyReadonlyArray2<'py, f64>, v0: PyR
     for k in 0..m {
         let r = &nr[14 * k..14 * k + 14];
         let sh = nu[k].shape();
-        if sh[1] != stack::HALF || sh[2] != stack::HALF || be[k].shape() != sh || cls[k].shape()[0] != sh[0] || tiles[k].shape()[1] != 6 {
+        if sh[1] != stack::HALF || sh[2] != stack::HALF || be[k].shape() != sh || cls[k].shape()[0] != sh[0] || cls[k].shape()[1] != 2 || tiles[k].shape()[1] != 6 {
             return bad("maps (n_cls, 1024, 1024), classes (n_cls, 2), tiles (k, 6)");
         }
         let t = tiles[k].as_slice()?;
@@ -700,8 +700,7 @@ fn py_night_lookup<'py>(py: Python<'py>, x0: PyReadonlyArray2<'py, f64>, v0: PyR
         let pz = match &pool {
             Some(p) => {
                 if p[k].shape() != sh { return bad("pool maps of the shape of nu"); }
-                let st = pool_stats.as_ref().unwrap()[k];
-                Some((p[k].as_slice()?, st.0, st.1))
+                Some(p[k].as_slice()?)
             }
             None => None,
         };

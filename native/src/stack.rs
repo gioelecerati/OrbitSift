@@ -157,7 +157,7 @@ pub fn scan(ccds: &[Ccd], season: &[u32], use_exp: &[bool], min_seasons: u32, fa
 // ---- night stacks on a tangent-plane grid (shift-and-stack per night and velocity class) ----
 // Orbits are propagated with fixed-step RK4 (two-body about the barycentre, step <= 40 d), light time to
 // first order, projected on each night's tangent-plane frame, and read on that night's tile and nearest
-// velocity class: nu, beta bilinear (or a max-pooled Z map, nearest) on maps at half the grid resolution.
+// velocity class: nu, beta bilinear (or a max-pooled Z map, its pixel at the floor of the position) on maps at half the grid resolution.
 
 pub const PIX: f64 = 0.30;
 pub const STEP: f64 = 2048.0 - 2.0 * 96.0;
@@ -173,7 +173,7 @@ pub struct Night<'a> {
     pub cl: &'a [f32],    // (n_cls, 2) px/h
     pub nu: &'a [f32],    // (n_cls, HALF, HALF)
     pub be: &'a [f32],
-    pub pool: Option<(&'a [f32], f64, f64)>, // max-pooled Z, its median and sd
+    pub pool: Option<&'a [f32]>, // max-pooled Z
 }
 
 #[inline(always)]
@@ -281,7 +281,7 @@ pub fn lookup(n: &Night, p: &[f64; 4]) -> (f32, f32) {
     let be = bil(n.be).max(0.0);
     match n.pool {
         None => (bil(n.nu), be),
-        Some((pz, _, _)) => (pz[i], be),
+        Some(pz) => (pz[i], be),
     }
 }
 

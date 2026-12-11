@@ -132,3 +132,15 @@ def test_night_lookup_matches_numpy():
     assert np.allclose(P[0, :, 0], gx, rtol=0, atol=1e-7) and np.allclose(P[0, :, 1], gy, rtol=0, atol=1e-7)
     m = (gx >= 0) & (gy >= 0) & (gx < 1800) & (gy < 1800)                                          # inside the tile: class 0, bilinear = exact on a plane
     assert m.sum() > 50 and np.allclose(nu[0, m], (gx[m] + 2 * gy[m]) / 2, atol=1e-3) and (be[0, m] == 1).all() and (be[0, ~m] == 0).all()
+    pz = ts.night_lookup(x0, v0, t0, gm, [dict(night, pool=night["nu"][:1].repeat(2, 0))], pooled=True)[0]   # floor pixel
+    assert np.array_equal(pz[0, m], (np.floor(gx[m] / 2) + 2 * np.floor(gy[m] / 2)).astype(np.float32))
+    with pytest.raises(ValueError, match="classes"):                                              # cls must be (n_cls, 2)
+        ts.night_lookup(x0, v0, t0, gm, [dict(night, cls=np.zeros((2, 3), np.float32))])
+
+
+def test_nan_map_is_refused():
+    """A NaN in a Z map would make every orbit crossing it invalid (T = NaN): refused with a clear error."""
+    ccds, ra, de, season = _case(1, 3, 1300)
+    ccds[0]["Z"][5, 5] = np.nan
+    with pytest.raises(ValueError, match="non-finite"):
+        ts.Stack(ccds, ra, de, season)
