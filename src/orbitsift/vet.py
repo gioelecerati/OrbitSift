@@ -13,7 +13,7 @@ Measured on NSC DR2 tiles: known TNOs pass, nearly all unmatched links fail. In 
   intra   detections whose night has another deep exposure covering them must be confirmed there
           (the NSC object has ndet >= 2, or another single-night object sits at the predicted
           position). Veto if none is confirmed and (>= 2 such nights, or one and rms >= 0.15").
-  static  another NSC object within static_radius arcsec, seen more than static_min_dt days (10) from the
+  static  another NSC object within static_radius arcsec, whose epochs may lie more than static_min_dt days (10) from the
           detection (TAP query per detection): a star or galaxy that the Gaia / Legacy Survey veto missed.
           Veto if >= 2. A slow object's own detections a few nights away do not count.
   kepler  no bound barycentric two-body orbit fits the detections within kepler_rms_max arcsec rms.
@@ -144,16 +144,17 @@ def cr_test(d, fwhm_obj, ex, cr_fwhm_ratio=0.8, row=None, margins=CR_MARGINS):
 
 
 def static_test(link, static_radius=1.0, static_min_dt=10.0):
-    """Per detection: another NSC object within static_radius ", with an epoch more than static_min_dt days from the
-    detection (|mean MJD - t| or half its MJD span above it)? None if the TAP service fails. Objects only seen within
-    static_min_dt days can be the mover itself on nearby nights (a slow TNO near its stationary point)."""
+    """Per detection: another NSC object within static_radius " that may have an epoch more than static_min_dt days
+    from the detection (|mean MJD - t| + half its MJD span above it: NSC gives the mean and the span only, so this is
+    the farthest its epochs can be)? None if the TAP service fails. An object surely seen only within static_min_dt
+    days can be the mover itself on nearby nights (a slow TNO near its stationary point) and is not counted."""
     out = []
     try:
         for (ra, dec, mjd, _), oid in zip(link["det"], link["ids"]):
             c = np.cos(np.radians(dec))
             objs = catalog.objects_near(ra, dec, static_radius)
             out.append(any(o["id"] != oid and np.hypot((float(o["ra"]) - ra) * c, float(o["dec"]) - dec) * 3600 < static_radius
-                           and max(float(o["deltamjd"]) / 2, abs(float(o["mjd"]) - mjd)) > static_min_dt for o in objs))
+                           and abs(float(o["mjd"]) - mjd) + float(o["deltamjd"]) / 2 > static_min_dt for o in objs))
     except Exception:
         return None
     return out

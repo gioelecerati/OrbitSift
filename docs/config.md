@@ -54,7 +54,7 @@ cr_fwhm_ratio = 0.8     # cosmic ray: FWHM below r x exposure FWHM, r = min(this
 cr_min_flagged = 2      # cr detections are dropped only if at least this many (1 and vet.CR_MARGINS = () : old flat rule)
 trail_min = 5           # trail: aligned objects in the same exposure
 static_radius = 1.0     # arcsec
-static_min_dt = 10.0    # days: the static match must have an epoch this far from the detection (not the mover itself)
+static_min_dt = 10.0    # days: a static match counts if |mean MJD - t| + span/2 exceeds this (else it may be the mover itself)
 kepler_rms_max = 0.2    # arcsec
 ident_backend = "jpl"   # known-object lookup with --ident: "jpl" (sb_ident) or "skybot" (IMCCE, seconds per field)
 ident_two_pass = true   # jpl: sb_ident's second pass (numerical integration of objects beyond 5.5 AU; exact, slower)

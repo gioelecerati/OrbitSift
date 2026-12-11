@@ -243,7 +243,8 @@ def test_mid_times_of_a_two_exposure_object():
 
 def test_static_veto_needs_ten_days(monkeypatch):
     """vet's static test: a slow mover whose own detections 1-4 nights away are other NSC objects within 1" is not
-    flagged (|dt| <= static_min_dt = 10 d); a source seen there over two years is."""
+    flagged (all their epochs within static_min_dt = 10 d); a source seen there over two years is, and so is one whose
+    epochs may reach 17 d away (mean t+8 d, span 18 d)."""
     from orbitsift import catalog, vet
     det = [(10.0, 5.0, 57000.0 + k, 23.0) for k in (0, 1, 3, 4)]
     link = dict(det=det, ids=["a", "b", "c", "d"])
@@ -255,3 +256,5 @@ def test_static_veto_needs_ten_days(monkeypatch):
     monkeypatch.setattr(catalog, "objects_near", lambda ra, dec, r: star)
     assert vet.static_test(link) == [True] * 4
     assert vet.static_test(link, static_min_dt=1000.0) == [False] * 4
+    monkeypatch.setattr(catalog, "objects_near", lambda ra, dec, r: own + [dict(id="s", ra=10.0, dec=5.0, mjd=57008.0, deltamjd=18.0)])
+    assert vet.static_test(link) == [True] * 4

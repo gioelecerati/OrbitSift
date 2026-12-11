@@ -135,7 +135,7 @@ pieces and variable stars. The vetoes, in order:
 | trail | >= `trail_min` other single-night objects of the same exposure within 5' on a line through the detection (perpendicular distance < 1.5") | 5 |
 | (cr + trail) | vetoed if fewer than 4 nights remain without such detections | |
 | intra-night | a detection whose night has another deep exposure covering it must be confirmed there (NSC object with >= 2 measurements, or another single-night object at the predicted position within 2"); vetoed if none is confirmed and there are >= 2 such nights (or 1 and rms >= 0.15") | |
-| static | per detection, another NSC object within `static_radius` arcsec with an epoch more than `static_min_dt` days from the detection (TAP query; a slow object's own detections on nearby nights do not count); vetoed if >= 2 detections have one | 1.0", 10 d |
+| static | per detection, another NSC object within `static_radius` arcsec whose epochs may lie more than `static_min_dt` days from the detection (\|mean MJD - t\| + span/2; TAP query; a slow object's own detections on nearby nights do not count); vetoed if >= 2 detections have one | 1.0", 10 d |
 | Kepler | the best bound barycentric two-body orbit (see below), started from the link distance, must fit all detections within `kepler_rms_max` | 0.2" |
 
 The linking model is simplified (uniform shrink for the Sun's pull, small radial velocity); the Kepler

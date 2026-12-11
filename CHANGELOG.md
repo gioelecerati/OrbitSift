@@ -12,8 +12,14 @@ Bug fixes, and the track-stack module.
   (`orbit.cfht_site`); T14 has its own parallax constants from the MPC list.
 - The static-source veto of `vet` no longer removes slow real objects. A slow TNO's own detections a few nights away
   are separate NSC objects within `static_radius`, and they counted as a static source (this vetoed 2016 QV89 and
-  2015 FG345 in a survey). A match must now have an epoch more than `static_min_dt` days from the detection (new
-  `[vet]` setting, default 10). Stars and galaxies seen over months or years are still vetoed.
+  2015 FG345 in a survey). A match now counts only if its epochs may lie more than `static_min_dt` days from the
+  detection, |mean MJD - t| + span / 2 > `static_min_dt` (new `[vet]` setting, default 10). Stars and galaxies seen
+  over months or years are still vetoed. The cost in purity, measured on the real NSC DR2 objects of the benchmark
+  cell 018-08: of the 16,022 single-night detections there, 581 were flagged before and 509 are now (80 flags lost,
+  none gained; the lost ones are mostly single-night objects at the same place 1-10 days away, which may be a static
+  source or the mover itself). At the link level, 9,963 of 10,000 synthetic 4-night links made of flagged
+  detections are still vetoed (before: all). A static source seen only within 10 days of the detections (one
+  observing run) is no longer counted.
 - `orbit.kepler` gives correct positions for hyperbolic orbits at long time steps. From a small starting distance
   and |dt| of hundreds of days, the first guess was far off and the solver stopped with positions up to 1e44 AU
   (0.5% of random cases starting at perihelion with e 1.01-5, q 0.5-50 AU, |dt| <= 2000 d). Unbound states now start from the
