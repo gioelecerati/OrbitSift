@@ -1,6 +1,6 @@
 # OrbitSift
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24568670.svg)](https://doi.org/10.5281/zenodo.24568670)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24568669.svg)](https://doi.org/10.5281/zenodo.24568669)
 [![arXiv](https://img.shields.io/badge/arXiv-2612.01499-b31b1b.svg)](https://arxiv.org/abs/2612.01499)
 
 https://github.com/user-attachments/assets/2a331002-414f-4be6-ad8a-e8838077b22a

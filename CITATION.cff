@@ -8,7 +8,7 @@ authors:
     orcid: "https://orcid.org/0009-0002-5933-3806"
 version: 0.1.1
 date-released: "2026-12-11"
-doi: "10.5281/zenodo.24568670"
+doi: "10.5281/zenodo.24568669"
 license: BSD-3-Clause
 repository-code: "https://github.com/gioelecerati/OrbitSift"
 keywords:
@@ -19,8 +19,11 @@ keywords:
   - MCP
 identifiers:
   - type: doi
+    value: "10.5281/zenodo.24568669"
+    description: "Archive of every release (Zenodo concept DOI)"
+  - type: doi
     value: "10.5281/zenodo.24568670"
-    description: "Archive of the release and of its fixture bundles (Zenodo)"
+    description: "Archive of release 0.1.0 and of its fixture bundles (Zenodo)"
 preferred-citation:
   type: article
   authors:
