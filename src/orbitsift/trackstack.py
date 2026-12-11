@@ -20,6 +20,14 @@ import numpy as np
 from ._native import lib
 
 
+def _need(name):
+    """The Rust kernel ``name``, or ImportError: trackstack has no numpy fallback."""
+    if lib is None or not hasattr(lib, name):
+        raise ImportError(f"trackstack needs the orbitsift_native extension with {name} (orbitsift-native >= 0.1.1, "
+                          "built from source: pip install ./native)")
+    return getattr(lib, name)
+
+
 def season_of(mjd):
     """Observing season (year, the season starting 60 days before 1 January) of each MJD."""
     return np.floor((np.asarray(mjd) - 51544.5 + 60) / 365.25).astype(int) + 2000
@@ -30,8 +38,7 @@ class Stack:
     ra, de: (n_exp, n_orbits) deg. season: per exposure (any integers). fam: per orbit, 0..nfam-1."""
 
     def __init__(self, ccds, ra, de, season, fam=None, nfam=1, threads=8):
-        if lib is None or not hasattr(lib, "stack_scan"):
-            raise ImportError("trackstack needs the orbitsift_native extension (pip install ./native)")
+        _need("stack_scan")
         self.nexp, self.n = np.shape(ra)
         self.Z = [np.ascontiguousarray(c["Z"], np.float32) for c in ccds]
         self.S = [np.ascontiguousarray(c["s"], np.float32) for c in ccds]
@@ -172,7 +179,7 @@ def night_lookup(x0, v0, t0, gm, nights, pooled=False, want_pos=False):
     tiles=(k, 6) int64 rows (i, j, first class, x0, y0, n_classes), cls, nu, be[, pool, mu, sd]).
     Returns (nu or Z, beta), each (n_night, n) float32, and the positions (n_night, n, 4) if ``want_pos``."""
     rows = np.array([[n["jd"], *n["obs"], *n["vobs"], *n["frame"], *n["offset"]] for n in nights], float)
-    return lib.night_lookup(np.ascontiguousarray(x0, float), np.ascontiguousarray(v0, float), float(t0), float(gm), rows,
+    return _need("night_lookup")(np.ascontiguousarray(x0, float), np.ascontiguousarray(v0, float), float(t0), float(gm), rows,
                             [np.ascontiguousarray(n["tiles"], np.int64) for n in nights], [np.ascontiguousarray(n["cls"], np.float32) for n in nights],
                             [n["nu"] for n in nights], [n["be"] for n in nights],
                             [n["pool"] for n in nights] if pooled else None, [(float(n["mu"]), float(n["sd"])) for n in nights] if pooled else None, want_pos)
@@ -181,4 +188,4 @@ def night_lookup(x0, v0, t0, gm, nights, pooled=False, want_pos=False):
 def nms(x, y, kp, rad):
     """Greedy distinct peaks among candidates sorted by score: a candidate is a duplicate of a kept one
     when it lies within ``rad`` of it at every night. x, y: (n_night, n). Returns the kept indices."""
-    return np.array(lib.track_nms(np.ascontiguousarray(x, float), np.ascontiguousarray(y, float), int(kp), float(rad)), int)
+    return np.array(_need("track_nms")(np.ascontiguousarray(x, float), np.ascontiguousarray(y, float), int(kp), float(rad)), int)

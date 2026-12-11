@@ -3,6 +3,7 @@ import csv
 import gzip
 
 import numpy as np
+import pytest
 
 from orbitsift import catalog, link, orbit
 
@@ -148,3 +149,14 @@ def test_kdtree_ball_rule():
         d2 = d[:, 0] * d[:, 0] + d[:, 1] * d[:, 1]
         clear = np.abs(d2 - tol * tol) > 1e-9 * tol * tol
         assert set(got) & set(np.flatnonzero(clear)) == set(np.flatnonzero(clear & (d2 <= tol * tol)))
+
+
+def test_trackstack_without_native_kernels_clear_error(monkeypatch):
+    """No numpy fallback: without the extension (or with one built before trackstack) every entry point says so."""
+    from orbitsift import trackstack
+    monkeypatch.setattr(trackstack, "lib", None)
+    for f in (lambda: trackstack.nms(np.zeros((1, 2)), np.zeros((1, 2)), 1, 1.0),
+              lambda: trackstack.night_lookup(np.zeros((1, 3)), np.zeros((1, 3)), 0.0, 1.0, []),
+              lambda: trackstack.Stack([], np.zeros((1, 1)), np.zeros((1, 1)), [0])):
+        with pytest.raises(ImportError, match="orbitsift_native"):
+            f()
