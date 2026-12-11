@@ -16,6 +16,7 @@ const PAR_MIN: usize = 1 << 14; // elements below which threads cost more than t
 
 extern "C" {
     fn pow(x: f64, y: f64) -> f64; // numpy's x ** 3 is libm pow (x ** 2 is x * x)
+    fn asinh(x: f64) -> f64; // np.arcsinh is libm asinh (Rust's f64::asinh is not)
 }
 
 #[inline]
@@ -65,6 +66,27 @@ fn newton(s: &St, c: f64, a3: f64) -> (f64, f64, f64, f64) {
     (c - step, cz, sz, step.abs())
 }
 
+/// orbit._hyp_chi: first guess of chi for al < 0 from the hyperbolic Kepler equation e sinh H - H = M.
+fn hyp_chi(s: &St, dt: f64, sq: f64) -> f64 {
+    let nal = -s.al;
+    let w = nal.sqrt();
+    let (a, b) = (s.a2, s.a1 * w); // e cosh H0, e sinh H0
+    let e = ((a - b) * (a + b)).sqrt();
+    let h0 = unsafe { asinh(b / e) };
+    let m = (b - h0) + (sq * (nal * w)) * dt;
+    let mut h = unsafe { asinh(m / e) };
+    if h.is_finite() {
+        for _ in 0..100 {
+            let d = ((e * h.sinh() - h) - m) / (e * h.cosh() - 1.0);
+            h -= d;
+            if d.abs() < 1e-12 {
+                break;
+            }
+        }
+    }
+    (h - h0) / w
+}
+
 /// orbit.kepler: positions (k*m*3) of k states at dt (k*m). rows: each state stops on its own.
 fn kepler(st: &[St], dt: &[f64], m: usize, gm: f64, rows: bool) -> Vec<f64> {
     let sq = gm.sqrt();
@@ -73,7 +95,12 @@ fn kepler(st: &[St], dt: &[f64], m: usize, gm: f64, rows: bool) -> Vec<f64> {
     let mut chi: Vec<f64> = (0..n)
         .map(|i| {
             let s = &st[i / m];
-            if s.al > 0.0 { sq * s.al.abs() * dt[i] } else { sq * dt[i] / s.r0 }
+            if s.al > 0.0 {
+                sq * s.al.abs() * dt[i]
+            } else {
+                let h = if s.al < 0.0 { hyp_chi(s, dt[i], sq) } else { f64::NAN };
+                if h.is_finite() { h } else { sq * dt[i] / s.r0 }
+            }
         })
         .collect();
     let mut cc = vec![0.0; n];

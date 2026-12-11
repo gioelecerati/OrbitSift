@@ -122,6 +122,30 @@ def _stumpff(z, zs):
             np.where(z > 1e-8, (zs - np.sin(zs)) / zs ** 3, np.where(z < -1e-8, (np.sinh(zs) - zs) / zs ** 3, 1 / 6)))
 
 
+def _hyp_chi(a1, a2, al, dt, sq):
+    """First guess of the universal anomaly for hyperbolic states (al < 0), element by element: the hyperbolic Kepler
+    equation e sinh H - H = M solved by Newton from asinh(M / e) (one overshoot, then monotonic), chi = (H - H0) /
+    sqrt(-al). sqrt(GM) dt / r0 overshoots by orders of magnitude from small r0 at long dt, and Newton then needs
+    hundreds of steps down cosh (or overflows). nan where it fails."""
+    with np.errstate(all="ignore"):
+        nal = -al
+        w = np.sqrt(nal)
+        a, b = a2, a1 * w                                   # e cosh H0, e sinh H0
+        e = np.sqrt((a - b) * (a + b))
+        h0 = np.arcsinh(b / e)
+        m = b - h0 + sq * (nal * w) * dt
+        h = np.arcsinh(m / e)
+        act = np.flatnonzero(np.isfinite(h))
+        for _ in range(100):
+            x, ea, ma = h[act], e[act], m[act]
+            d = (ea * np.sinh(x) - x - ma) / (ea * np.cosh(x) - 1)
+            h[act] = x - d
+            act = act[~(np.abs(d) < 1e-12)]
+            if not len(act):
+                break
+        return (h - h0) / w
+
+
 def kepler(x0, v0, dt, gm=GM_BARY, rows=False):
     """Two-body propagation (universal variables, any eccentricity). x0, v0: (k, 3) states; dt: (m,) or
     (k, m) days -> positions (k, m, 3). Newton stops when every step is < 1e-11; rows=True: each state
@@ -138,6 +162,10 @@ def kepler(x0, v0, dt, gm=GM_BARY, rows=False):
     sq = np.sqrt(gm)
     chi = np.where(al > 0, sq * np.abs(al) * dt, sq * dt / r0) * np.ones_like(r0)
     a1, a2, a3 = r0 * vr0 / sq, 1 - al * r0, sq * dt * np.ones_like(r0)       # loop invariants
+    hyp = np.broadcast_to(al < 0, chi.shape)
+    if hyp.any():                                                             # elliptic states: unchanged
+        h = _hyp_chi(*(np.broadcast_to(v, chi.shape)[hyp] for v in (a1, a2, al, dt * np.ones_like(r0))), sq)
+        chi[hyp] = np.where(np.isfinite(h), h, chi[hyp])
     C, S = np.empty_like(chi), np.empty_like(chi)
     act = slice(None)                                                         # rows still iterating
     with np.errstate(over="ignore", invalid="ignore"):

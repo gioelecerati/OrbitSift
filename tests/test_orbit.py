@@ -159,3 +159,32 @@ def test_link_distance_refit_free():
     node = arc.fit_node(r_link, 0.0)
     assert np.sqrt(node.chi2 / (2 * len(arc))) * 0.05 > 0.2
     assert orbit.kepler_test(arc, 0.2, r_guess=r_link)["passed"]
+
+
+def test_kepler_hyperbolic_long_dt():
+    """3000 hyperbolic orbits (e 1.01-5, q 0.5-50 AU, start within 2000 d of perihelion, dt +-2000 d) agree with the
+    hyperbolic Kepler equation solved in the perihelion frame to < 1e-9 AU (the old first guess, sqrt(GM) dt / r0, gave
+    up to 1e44 AU from small r0 at long dt), alone and in one batch."""
+    gm, n = orbit.GM_BARY, 3000
+    rng = np.random.default_rng(11)
+    e, q = rng.uniform(1.01, 5, n), rng.uniform(0.5, 50, n)
+    tau, dt = rng.uniform(-2000, 2000, n) * rng.uniform(0, 1, n) ** 3, rng.uniform(-2000, 2000, n)
+
+    def hyp(t):
+        a = q / (e - 1)
+        m = np.sqrt(gm / a ** 3) * t
+        F = np.arcsinh(m / e)
+        for _ in range(100):
+            F = F - (e * np.sinh(F) - F - m) / (e * np.cosh(F) - 1)
+        Fd, b = np.sqrt(gm / a ** 3) / (e * np.cosh(F) - 1), a * np.sqrt(e * e - 1)
+        return (np.stack([a * (e - np.cosh(F)), b * np.sinh(F), 0 * F], -1),
+                np.stack([-a * np.sinh(F) * Fd, b * np.cosh(F) * Fd, 0 * F], -1))
+
+    R = np.linalg.qr(rng.normal(size=(n, 3, 3)))[0]
+    rot = lambda y: np.einsum("kij,kj->ki", R, y)
+    (x0, v0), ref = hyp(tau), rot(hyp(tau + dt)[0])
+    x0, v0 = rot(x0), rot(v0)
+    one = np.array([orbit.kepler(x0[k], v0[k], [dt[k]])[0, 0] for k in range(n)])
+    assert np.nanmax(np.linalg.norm(one - ref, axis=1)) < 1e-9 and np.isfinite(one).all()
+    batch = orbit.kepler(x0, v0, dt[:, None])[:, 0]
+    assert np.nanmax(np.linalg.norm(batch - ref, axis=1)) < 1e-9 and np.isfinite(batch).all()
