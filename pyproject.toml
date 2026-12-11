@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "orbitsift"
-version = "0.1.0"
+version = "0.1.1"
 description = "Find slow moving objects (TNOs, Neptune Trojans, distant planets) in the NOIRLab Source Catalog DR2 and archival DECam images"
 readme = "README.md"
 license = "BSD-3-Clause"

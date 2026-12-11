@@ -6,8 +6,8 @@ authors:
   - family-names: Cerati
     given-names: Gioele
     orcid: "https://orcid.org/0009-0002-5933-3806"
-version: 0.1.0
-date-released: "2026-12-01"
+version: 0.1.1
+date-released: "2026-12-11"
 doi: "10.5281/zenodo.24568670"
 license: BSD-3-Clause
 repository-code: "https://github.com/gioelecerati/OrbitSift"

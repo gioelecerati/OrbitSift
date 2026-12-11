@@ -1,6 +1,27 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (2026-12-11)
+
+Bug fixes, and the track-stack module.
+
+### Fixed
+
+- CFHT MegaCam observations dated 2022-10-04 or later are written with MPC station T14 instead of 568. The MPC rejects
+  568 after that date, and one such row made it reject the whole ADES file. Earlier observations keep 568. `export-ades`
+  writes one block per station, and the exposure tables and the CADC connector use the same date rule
+  (`orbit.cfht_site`); T14 has its own parallax constants from the MPC list.
+- The static-source veto of `vet` no longer removes slow real objects. A slow TNO's own detections a few nights away
+  are separate NSC objects within `static_radius`, and they counted as a static source (this vetoed 2016 QV89 and
+  2015 FG345 in a survey). A match must now have an epoch more than `static_min_dt` days from the detection (new
+  `[vet]` setting, default 10). Stars and galaxies seen over months or years are still vetoed.
+- `orbit.kepler` gives correct positions for hyperbolic orbits at long time steps. From a small starting distance
+  and |dt| of hundreds of days, the first guess was far off and the solver stopped with positions up to 1e44 AU
+  (0.5% of random cases starting at perihelion with e 1.01-5, q 0.5-50 AU, |dt| <= 2000 d). Unbound states now start from the
+  hyperbolic Kepler equation; 3000 random cases agree with a REBOUND integration within 1.2e-11 AU. This affects
+  `fit --unbound`, `sample(..., bound=False)` and anything else that propagates unbound states. Bound orbits give
+  the same bits as before. The Rust kernel (orbitsift-native 0.1.1) has the same fix.
+- The `trackstack` functions raise an ImportError that names the missing kernel when orbitsift-native is not
+  installed, instead of an AttributeError.
 
 ### Added
 
@@ -14,7 +35,8 @@
   plus an N-body correction measured on a few reference states (867 instead of 102,017 N-body states, max 5e-7"
   from the full N-body grid). `night_lookup` and `nms`: propagation (RK4), tangent-plane projection and lookup on
   night shift-and-stack tiles with velocity classes, and the greedy distinct-peak selection of a hierarchical orbit
-  search, same results as the numpy search they replace. Test: `tests/test_trackstack.py`.
+  search, same results as the numpy search they replace. Test: `tests/test_trackstack.py`. It needs orbitsift-native
+  0.1.1, built from source (`pip install ./native`); there is no numpy fallback.
 
 ## 0.1.0 (2026-12-01)
 
