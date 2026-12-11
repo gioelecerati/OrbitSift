@@ -239,3 +239,19 @@ def test_mid_times_of_a_two_exposure_object():
               name=np.array(["a", "b"]))
     t = vet.mid_times([[0, 0, 57000.1, 22], [0, 0, 57000.105, 22]], ex)
     assert t[0][1] == "r" and abs((t[1][0] - 57000.105) * 86400 - 150) < 1e-3
+
+
+def test_static_veto_needs_ten_days(monkeypatch):
+    """vet's static test: a slow mover whose own detections 1-4 nights away are other NSC objects within 1" is not
+    flagged (|dt| <= static_min_dt = 10 d); a source seen there over two years is."""
+    from orbitsift import catalog, vet
+    det = [(10.0, 5.0, 57000.0 + k, 23.0) for k in (0, 1, 3, 4)]
+    link = dict(det=det, ids=["a", "b", "c", "d"])
+    own = [dict(id=i, ra=10.0, dec=5.0 + 0.4 / 3600, mjd=57000.0 + k, deltamjd=0.03) for i, k in zip("abcd", (0, 1, 3, 4))]
+    own.append(dict(id="ab", ra=10.0, dec=5.0, mjd=57000.5, deltamjd=1.0))      # two of its nights merged in one object
+    monkeypatch.setattr(catalog, "objects_near", lambda ra, dec, r: own)
+    assert vet.static_test(link) == [False] * 4
+    star = own + [dict(id="s", ra=10.0, dec=5.0 + 0.3 / 3600, mjd=57400.0, deltamjd=700.0)]
+    monkeypatch.setattr(catalog, "objects_near", lambda ra, dec, r: star)
+    assert vet.static_test(link) == [True] * 4
+    assert vet.static_test(link, static_min_dt=1000.0) == [False] * 4

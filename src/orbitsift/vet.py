@@ -13,8 +13,9 @@ Measured on NSC DR2 tiles: known TNOs pass, nearly all unmatched links fail. In 
   intra   detections whose night has another deep exposure covering them must be confirmed there
           (the NSC object has ndet >= 2, or another single-night object sits at the predicted
           position). Veto if none is confirmed and (>= 2 such nights, or one and rms >= 0.15").
-  static  another NSC object within static_radius arcsec, seen on another night (TAP query per
-          detection): a star or galaxy that the Gaia / Legacy Survey veto missed. Veto if >= 2.
+  static  another NSC object within static_radius arcsec, seen more than static_min_dt days (10) from the
+          detection (TAP query per detection): a star or galaxy that the Gaia / Legacy Survey veto missed.
+          Veto if >= 2. A slow object's own detections a few nights away do not count.
   kepler  no bound barycentric two-body orbit fits the detections within kepler_rms_max arcsec rms.
 
 A link is vetoed by miss, intra, static, kepler, or if fewer than 4 nights remain after dropping trail
@@ -142,16 +143,17 @@ def cr_test(d, fwhm_obj, ex, cr_fwhm_ratio=0.8, row=None, margins=CR_MARGINS):
     return bool(fwhm_obj < r * e)
 
 
-def static_test(link, static_radius=1.0):
-    """Per detection: another NSC object within static_radius ", seen on another night? None if the
-    TAP service fails."""
+def static_test(link, static_radius=1.0, static_min_dt=10.0):
+    """Per detection: another NSC object within static_radius ", with an epoch more than static_min_dt days from the
+    detection (|mean MJD - t| or half its MJD span above it)? None if the TAP service fails. Objects only seen within
+    static_min_dt days can be the mover itself on nearby nights (a slow TNO near its stationary point)."""
     out = []
     try:
         for (ra, dec, mjd, _), oid in zip(link["det"], link["ids"]):
             c = np.cos(np.radians(dec))
             objs = catalog.objects_near(ra, dec, static_radius)
             out.append(any(o["id"] != oid and np.hypot((float(o["ra"]) - ra) * c, float(o["dec"]) - dec) * 3600 < static_radius
-                           and (float(o["deltamjd"]) > 0.6 or abs(float(o["mjd"]) - mjd) > 0.6) for o in objs))
+                           and max(float(o["deltamjd"]) / 2, abs(float(o["mjd"]) - mjd)) > static_min_dt for o in objs))
     except Exception:
         return None
     return out
@@ -219,7 +221,7 @@ def apply_vetters(doc, vetters):
 
 
 def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0.7, cr_fwhm_ratio=0.8,
-        cr_margins=CR_MARGINS, cr_min_flagged=2, trail_min=5, static_radius=1.0, kepler_rms_max=0.2, workers=2, ident_backend="jpl", vetters=None, ident_two_pass=True):
+        cr_margins=CR_MARGINS, cr_min_flagged=2, trail_min=5, static_radius=1.0, static_min_dt=10.0, kepler_rms_max=0.2, workers=2, ident_backend="jpl", vetters=None, ident_two_pass=True):
     """Apply all vetoes to the links of a ``link`` output document (in place) and return it.
 
     Each link gets a ``vet`` dict with the test results, the veto flags and ``survives``; with
@@ -274,7 +276,7 @@ def vet(doc, site="W84", static=True, kepler=True, ident=False, min_found_frac=0
     todo = [l for l in doc["links"] if l["vet"]["pass_local"]]
     if static:
         with ThreadPoolExecutor(workers) as P:
-            for l, st in zip(todo, P.map(lambda l: static_test(l, static_radius), todo)):
+            for l, st in zip(todo, P.map(lambda l: static_test(l, static_radius, static_min_dt), todo)):
                 l["vet"]["static"] = st
                 l["vet"]["veto_static"] = None if st is None else sum(st) >= 2
         todo = [l for l in todo if l["vet"]["veto_static"] is False]
