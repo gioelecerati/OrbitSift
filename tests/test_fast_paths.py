@@ -160,3 +160,27 @@ def test_trackstack_without_native_kernels_clear_error(monkeypatch):
               lambda: trackstack.Stack([], np.zeros((1, 1)), np.zeros((1, 1)), [0])):
         with pytest.raises(ImportError, match="orbitsift_native"):
             f()
+
+
+def test_old_native_extension_is_not_used(monkeypatch):
+    """An orbitsift-native older than 0.1.1 (no stack_scan, or an older version number) is not used: it still has the
+    hyperbolic Kepler bug. One warning, numpy instead."""
+    import importlib
+    import importlib.metadata
+    import sys
+    import types
+    from orbitsift import _native
+    old = types.ModuleType("orbitsift_native")
+    old.kepler = lambda *a: None
+    monkeypatch.setitem(sys.modules, "orbitsift_native", old)
+    monkeypatch.delenv("ORBITSIFT_NATIVE", raising=False)
+    try:
+        for ver in ("0.1.1", "0.1.0"):              # 0.1.1 without stack_scan; 0.1.0 with it
+            monkeypatch.setattr(importlib.metadata, "version", lambda name, v=ver: v)
+            with pytest.warns(RuntimeWarning, match="rebuild"):
+                importlib.reload(_native)
+            assert _native.lib is None
+            old.stack_scan = None
+    finally:
+        monkeypatch.undo()
+        importlib.reload(_native)

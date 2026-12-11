@@ -25,7 +25,8 @@ Bug fixes, and the track-stack module.
   (0.5% of random cases starting at perihelion with e 1.01-5, q 0.5-50 AU, |dt| <= 2000 d). Unbound states now start from the
   hyperbolic Kepler equation; 3000 random cases agree with a REBOUND integration within 1.2e-11 AU. This affects
   `fit --unbound`, `sample(..., bound=False)` and anything else that propagates unbound states. Bound orbits give
-  the same bits as before. The Rust kernel (orbitsift-native 0.1.1) has the same fix.
+  the same bits as before. The Rust kernel (orbitsift-native 0.1.1) has the same fix. An installed orbitsift-native
+  older than 0.1.1 is no longer used (a warning, then numpy): rebuild it with `pip install ./native` after upgrading.
 - The `trackstack` functions raise an ImportError that names the missing kernel when orbitsift-native is not
   installed, instead of an AttributeError.
 
