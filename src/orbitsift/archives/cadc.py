@@ -5,12 +5,11 @@ import urllib.parse
 
 import numpy as np
 
-from .. import expindex, net
+from .. import expindex, net, orbit
 from . import PAD, box, cache, stale, write_cut
 
 INSTRUMENTS = ("CFHT/MegaCam",)
 BASE = "https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/data/pub/CFHT/"
-SITE = "568"
 PIX = 0.187
 
 
@@ -21,7 +20,7 @@ def exposures(rows, V=None):
         f = r["Filter"]
         if r["Telescope/Instrument"] in INSTRUMENTS and f[:1].lower() in "ugriz" and "CAHK" not in f.upper() and float(r["Exptime"]) >= 30:
             out.setdefault(r["Image"], dict(archive="cadc", id=r["Image"], mjd=float(r["MJD"]), exptime=float(r["Exptime"]),
-                                            filt=f.split(".")[0].lower(), inst="MegaCam", site=SITE))
+                                            filt=f.split(".")[0].lower(), inst="MegaCam", site=orbit.cfht_site(float(r["MJD"]))))
     return list(out.values())
 
 
@@ -66,7 +65,8 @@ def fetch(exp, pos, outdir):
     hh = dict(H[1]) if len(H) > 1 else {}
     hh.update({k: v for k, v in H[0].items() if k})
     mid = expindex.mid_time(hh, "MegaCam")[0]       # shutter mid-time (MJD-OBS is the start of the observation)
-    ra, dec = pos(mid, SITE)
+    site = orbit.cfht_site(mid)                     # 568 before 2022-10-04, T14 from then
+    ra, dec = pos(mid, site)
     paths = []
     for n, h in enumerate(H[1:], 1):
         if "CRVAL1" not in h:
@@ -86,12 +86,12 @@ def fetch(exp, pos, outdir):
                 with fits.open(ccd_by_id(exp["id"], n)) as f:
                     e = next(x for x in f if x.data is not None)
                     write_cut(path, e.data[b[1]:b[3], b[0]:b[2]].astype(np.float32), e.header, mid, hh["EXPTIME"], exp["filt"],
-                              SITE, "MegaCam", f"{exp['id']}[{n}]", b[0], b[1], saturate=float(h.get("SATURATE", 65000)))
+                              site, "MegaCam", f"{exp['id']}[{n}]", b[0], b[1], saturate=float(h.get("SATURATE", 65000)))
             else:
                 cut = urllib.parse.quote(f"[{n}][{b[0] + 1}:{b[2]},{b[1] + 1}:{b[3]}]")
                 with fits.open(io.BytesIO(net.fetch(f"{BASE}{exp['id']}.fits.fz?cutout={cut}", timeout=600))) as f:
                     e = next(x for x in f if x.data is not None)          # the server shifts CRPIX to the cut
-                    write_cut(path, e.data.astype(np.float32), e.header, mid, hh["EXPTIME"], exp["filt"], SITE, "MegaCam",
+                    write_cut(path, e.data.astype(np.float32), e.header, mid, hh["EXPTIME"], exp["filt"], site, "MegaCam",
                               f"{exp['id']}[{n}]", saturate=float(h.get("SATURATE", 65000)))
         paths.append(path)
     return paths

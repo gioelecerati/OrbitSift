@@ -107,7 +107,8 @@ AST_CAT = {"nsc": "Gaia2", "forced": "Gaia3", "extend": "Gaia3"}
 
 # extend points: the cutout's instrument (INSTRUME written by the archive connector) -> (MPC station, aperture [m],
 # telescope). The station is the archive's SITE except Subaru (T09, the connector's parallax uses 568) and 90Prime
-# (V00, as for NSC rows; the connector uses 695): metres apart, no effect on a distant object's parallax.
+# (V00, as for NSC rows; the connector uses 695): metres apart, no effect on a distant object's parallax. MegaCam's
+# station depends on the date (orbit.cfht_site: 568 before 2022-10-04, T14 from then): use ``station``.
 # An instrument missing here is not exported.
 ARCHIVAL = {"DECam": ("W84", 4.0, "DECam (CTIO Blanco 4m)"), "Mosaic2": ("807", 4.0, "Mosaic2 (CTIO Blanco 4m)"),
             "Mosaic3": ("695", 4.0, "Mosaic3 (Kitt Peak Mayall 4m)"), "Mosaic1.1": ("695", 4.0, "Mosaic1.1 (Kitt Peak Mayall 4m)"),
@@ -117,6 +118,12 @@ ARCHIVAL = {"DECam": ("W84", 4.0, "DECam (CTIO Blanco 4m)"), "Mosaic2": ("807", 
             "WFI": ("809", 2.2, "WFI (MPG/ESO 2.2m, La Silla)"), "EMMI": ("809", 3.58, "EMMI (NTT 3.58m, La Silla)"),
             "GPC1": ("F51", 1.8, "GPC1 (Pan-STARRS1 1.8m, Haleakala)"), "SDSS": ("645", 2.5, "SDSS 2.5m (Apache Point)"),
             "INT/WFC": ("950", 2.5, "WFC (INT 2.5m, La Palma)")}
+
+
+def station(inst, mjd_utc):
+    """MPC station of an ARCHIVAL instrument at a UTC MJD."""
+    from .orbit import cfht_site
+    return cfht_site(mjd_utc) if inst == "MegaCam" else ARCHIVAL[inst][0]
 
 
 def lint(path, expect_astcat=None):

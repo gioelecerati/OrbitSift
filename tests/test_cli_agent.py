@@ -182,3 +182,21 @@ def test_forced_reports_a_calibration_outage_as_failed(env, capsys, monkeypatch)
     code, doc = run(capsys, "forced", str(psv))
     r = doc["result"]
     assert r["ccds"] == 2 and r["measured"] == 0 and r["failed"] == 1 and r["complete"] is False
+
+
+def test_export_cfht_station_by_date(env, capsys):
+    """CFHT MegaCam rows: MPC station 568 before 2022-10-04 00:00 UTC, T14 from then (the MPC rejects 568 after it); one
+    block per station."""
+    from orbitsift import expindex
+    p = dict(origin="x", archive="cadc", inst="MegaCam", site="568", filt="r", mid=59855.40, exptime=120.0, ra=18.6, dec=-7.5,
+             sig=0.04, snr=10.0, mag=22.1, night=59854, static="passed")
+    pts = [p, dict(p, origin="y", mid=59855.45), dict(p, origin="z", mid=59857.40, night=59856),
+           dict(p, origin="w", mid=59857.45, night=59856)]
+    doc = dict(trk="OS0002", points=pts, second_pass=[], rejected=[], listed=[], summary=dict(verdict="consistent"))
+    (env / "c.json").write_text(json.dumps(doc))
+    code, out = run(capsys, "export-ades", "c.json", "-o", "c.psv", "--submitter", "J. Smith", "--observers", "A. Observer")
+    assert code == 0 and out["result"]["blocks"] == 2
+    assert [o["stn"] for o in ades.read(env / "c.psv")["OS0002"]] == ["568", "568", "T14", "T14"]
+    text = (env / "c.psv").read_text()
+    assert "! mpcCode 568" in text and "! mpcCode T14" in text
+    assert [expindex._row("e", "MegaCam", m, 120.0, "r", 1.0, 2.0)["site"] for m in (59855.99, 59856.0)] == ["568", "T14"]

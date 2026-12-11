@@ -37,7 +37,8 @@ SITES = {"W84": (289.19358, 0.865572, -0.499793),   # Cerro Tololo, DECam
          "807": (289.1941, 0.86560, -0.49980),      # Cerro Tololo
          "695": (248.40533, 0.849504, 0.526425),    # Kitt Peak (Mayall, Mosaic3)
          "V00": (248.39981, 0.849456, 0.526492),    # Kitt Peak-Bok (90Prime)
-         "568": (204.5278, 0.94171, 0.33725),       # Maunakea (CFHT MegaCam)
+         "568": (204.5278, 0.94171, 0.33725),       # Maunakea (CFHT MegaCam before 2022-10-04)
+         "T14": (204.53109, 0.941717, 0.337240),    # Canada-France-Hawaii Telescope, Maunakea (from 2022-10-04)
          "T09": (204.52396, 0.941711, 0.337239),    # Subaru Telescope, Maunakea (HSC)
          "309": (289.59569, 0.909943, -0.414336),   # Cerro Paranal (VST OmegaCAM)
          "F51": (203.74409, 0.936241, 0.351543),    # Pan-STARRS 1, Haleakala
@@ -45,6 +46,12 @@ SITES = {"W84": (289.19358, 0.865572, -0.499793),   # Cerro Tololo, DECam
          "X05": (289.25058, 0.864981, -0.500958),   # Cerro Pachon (Rubin Observatory, Simonyi Survey Telescope)
          "500": (0.0, 0.0, 0.0)}                    # geocentre
 _obs_cache = {}
+CFHT_T14_MJD = 59856.0                               # 2022-10-04 00:00 UTC: the MPC rejects 568 from then; CFHT is T14
+
+
+def cfht_site(mjd_utc):
+    """MPC station of a CFHT observation at a UTC MJD: 568 before 2022-10-04, T14 from then."""
+    return "568" if mjd_utc < CFHT_T14_MJD else "T14"
 
 
 def site_constants(code):

@@ -20,7 +20,7 @@ from . import orbit
 
 COLUMNS = ("exposure", "inst", "site", "mjd_mid", "exptime", "band", "ra", "dec", "depth", "depth_src", "public", "date", "pa")
 FLOATS = ("mjd_mid", "exptime", "ra", "dec", "depth", "pa")
-SITE = {"DECam": "W84", "MegaCam": "568", "HSC": "T09"}
+SITE = {"DECam": "W84", "MegaCam": "568", "HSC": "T09"}      # MegaCam: orbit.cfht_site(mjd) (568 or T14), see _row
 INST = {"CTIO-4m/DECam": "DECam", "CFHT/MegaCam": "MegaCam", "Subaru/HSC": "HSC"}
 PREFIX = {"c4d": "DECam", "k4m": "Mosaic3", "ksb": "90prime"}            # NSC DR2 exposure names
 # 5-sigma point-source depth when the archive gives none [E]: MegaCam 24.1 + 1.25 log10(t / 120) + band term
@@ -70,7 +70,7 @@ def _row(exposure, inst, mid, exptime, b, ra, dec, depth=np.nan, public="1", dat
     src = "table"
     if not np.isfinite(depth):
         depth, src = model_depth(inst, b, exptime), "model"
-    return dict(exposure=str(exposure), inst=inst, site=SITE.get(inst, ""), mjd_mid=mid, exptime=exptime, band=b, ra=ra,
+    return dict(exposure=str(exposure), inst=inst, site=orbit.cfht_site(mid) if inst == "MegaCam" else SITE.get(inst, ""), mjd_mid=mid, exptime=exptime, band=b, ra=ra,
                 dec=dec, depth=depth, depth_src=src if np.isfinite(depth) else "", public=str(public), date=date, pa=pa)
 
 

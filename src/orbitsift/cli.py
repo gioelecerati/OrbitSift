@@ -1217,9 +1217,9 @@ def cmd_export(a, cfg):
             if p.get("static") == "untested":
                 pre.append(dict(code="static_untested", trk=trk, message=f"{trk}: {p['origin']}: no other night covers its "
                                 "position, so the static-source test did not run; look at the image"))
-            stn = ades.ARCHIVAL[p["inst"]][0]
+            stn = ades.station(p["inst"], p["mid"])
             err = max(0.10, float(np.hypot(p["sig"], 0.05)))
-            by_inst.setdefault(p["inst"], []).append((p, ades.row(trk, p["mid"], p["ra"], p["dec"], err, err, p["mag"],
+            by_inst.setdefault((p["inst"], stn), []).append((p, ades.row(trk, p["mid"], p["ra"], p["dec"], err, err, p["mag"],
                                                            p["mag"] and float(np.hypot(1.0857 / p["snr"], 0.10)), "G", stn, cat)))
         if not by_inst:
             raise NoResult("no_points_to_export", f"no extend points to export ({len(skipped)} skipped)")
@@ -1227,8 +1227,8 @@ def cmd_export(a, cfg):
         if verdict != "consistent":
             pre.append(dict(code="not_consistent", trk=trk, message=f"{trk}: the extend verdict is {verdict!r}, not 'consistent'"))
         tracks[trk] = dict(extend=sum(len(v) for v in by_inst.values()), skipped=skipped)
-        for inst, prs in by_inst.items():                  # one block per instrument (station and aperture)
-            stn, ap, name = ades.ARCHIVAL[inst]
+        for (inst, stn), prs in by_inst.items():           # one block per instrument and station (aperture)
+            _, ap, name = ades.ARCHIVAL[inst]
             comment = c["comment"] or [f"Archival {name} images ({', '.join(sorted({p['archive'] for p, _ in prs}))} archive).",
                                        "Positions from PSF fits on the stack-detected track (orbitsift extend), tied to Gaia DR3 "
                                        "stars; magnitudes Gaia G; obsTime = mid-exposure UTC."]
