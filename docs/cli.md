@@ -106,7 +106,7 @@ both dominated by systematics at that level.
 The command's human text goes to stderr and stdout holds exactly one JSON document:
 
 ```json
-{"schema": "orbitsift/1", "command": "run", "orbitsift": "0.1.0", "ok": true, "exit_code": 0,
+{"schema": "orbitsift/1", "command": "run", "orbitsift": "0.1.1", "ok": true, "exit_code": 0,
  "output": "q/018-08_vet.json", "skipped": false, "result": {"verdict": "candidates", ...}, "error": null}
 ```
 

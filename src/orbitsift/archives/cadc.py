@@ -20,7 +20,7 @@ def exposures(rows, V=None):
         f = r["Filter"]
         if r["Telescope/Instrument"] in INSTRUMENTS and f[:1].lower() in "ugriz" and "CAHK" not in f.upper() and float(r["Exptime"]) >= 30:
             out.setdefault(r["Image"], dict(archive="cadc", id=r["Image"], mjd=float(r["MJD"]), exptime=float(r["Exptime"]),
-                                            filt=f.split(".")[0].lower(), inst="MegaCam", site=orbit.cfht_site(float(r["MJD"]))))
+                                            filt=f.split(".")[0].lower(), inst="MegaCam", site=orbit.cfht_site(float(r["MJD"]) + float(r["Exptime"]) / 172800)))
     return list(out.values())
 
 
