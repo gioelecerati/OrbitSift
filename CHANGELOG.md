@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `extend.Frame` calibrated every exposure on Gaia G (no colour term) whatever its filter, and the JSON points carried the
+  exposure's filter next to that G magnitude: read as g/r/i/z they are off by about -0.8 (g), 0 (r) and +0.5 (i, z), up to
+  1.7 in sparse fields. The frame now also has `zp_band` in its own band from the same stars (Gaia DR3 G/BP/RP -> PS1 ->
+  DECam colour terms, `images.gaia_band`; `band_of` keeps 'VR' whole), `zp_G` and `band`; `point()` adds `mag_band`
+  and `band` (`mag` stays Gaia G for the cross-band checks), and `export-ades` writes extend rows in the exposure's band
+  (Gaia G only when the band has no transformation or fewer than 3 coloured stars). Gaia queries of the frame fetch BP and RP.
+
 ## 0.1.1 (2026-12-11)
 
 Bug fixes, and the track-stack module.
