@@ -3,7 +3,10 @@
 import json
 import os
 import shutil
+import sys
+from pathlib import Path
 
+import numpy as np
 import pytest
 from astropy.time import Time
 from astropy.utils.data import is_url_in_cache
@@ -110,3 +113,31 @@ def test_rebound_libration_agrees_with_internal():
     for a, b in zip(A, B):
         assert a["cls"] == b["cls"] == "L4"
         assert abs(a["centre"] - b["centre"]) < 0.2 and abs(a["amp"] - b["amp"]) < 0.2
+
+
+def test_findorb_ranging_without_covar(monkeypatch, tmp_path):
+    """A short arc solved by statistical ranging (no covar.json) gives an orbit with the internal covariance; fo's
+    placeholder for a failed fit, which uses no row, gives None. Recorded output, no fo needed."""
+    d = json.loads((Path(__file__).parent / "fixtures" / "findorb_ranging.json").read_text())
+
+    def fake(total):
+        exe = tmp_path / "fo"
+        exe.write_text(f"#!{sys.executable}\nimport sys, pathlib\nout = pathlib.Path(sys.argv[3])\n"
+                       f"(out / 'total.json').write_text({json.dumps(total)!r})\n(out / 'elements.txt').write_text({d['elements']!r})\n")
+        exe.chmod(0o755)
+        monkeypatch.setenv("ORBITSIFT_FINDORB", str(exe))
+        return external.findorb_fit(d["obs"])
+
+    o, info = fake(d["total"])
+    f = info["findorb"]
+    assert f["covariance"] == "internal" and f["n_used"] == len(d["obs"]) and f["seed"][0] == o.t0
+    assert abs(o.r - np.linalg.norm(d["true_state"][:3])) < 1 and np.abs(o.residuals).max() < 0.3
+    mjd = [q["mjd"] for q in d["obs"]]
+    ra, dec = (np.ravel(v) for v in orbit.predict(o.state[None], o.t0, mjd))       # the state is in the frame it claims
+    assert np.abs(dec - [q["dec"] for q in d["obs"]]).max() * 3600 < 0.3
+    assert np.abs(ra - [q["ra"] for q in d["obs"]]).max() * 3600 < 0.3
+    lam = np.linalg.eigvalsh(o.cov)
+    assert np.isfinite(o.cov).all() and lam.min() > -1e-9 * lam.max() and len(o.to_dict()["cov"]) == 6
+    for r in d["total"]["objects"]["fit"]["observations"]["residuals"]:
+        r["incl"] = 0
+    assert fake(d["total"]) is None

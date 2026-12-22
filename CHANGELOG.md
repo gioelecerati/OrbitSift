@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.2 (2026-12-22)
+
+### Fixed
+
+- `--backend findorb` no longer loses short arcs. On arcs of days Find_Orb uses statistical ranging and writes no
+  covar.json, and `external.findorb_fit` then returned "no orbit" for a good solution, without a word. It now reads the
+  state from elements.txt and takes the linearised covariance of the internal fit at that orbit
+  (`findorb.covariance`: "internal", otherwise "findorb"). This also affected `known-check` and `confirm` with Find_Orb.
+  On 30 synthetic trans-Neptunian arcs of 4-15 days (10 observations, 0.08" noise) an orbit came back for 1 before and
+  for 21 now; on the other 9 Find_Orb itself finds none. Longer arcs are unchanged. If you searched short arcs with
+  this backend, run them again.
+- When Find_Orb fails it still writes placeholder elements that use no observation. These are recognised and still give
+  no orbit.
+
+orbitsift-native is unchanged (0.1.1).
+
 ## 0.1.1 (2026-12-11)
 
 Bug fixes, and the track-stack module.

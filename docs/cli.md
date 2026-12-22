@@ -69,7 +69,7 @@ the predictions stay internal. `precover` always uses the internal fitter.
 directory with the user's Find_Orb settings (`~/.find_orb/environ.dat`; nothing is passed on fo's
 command line, because fo saves such settings into environ.dat). Weights: each row's rmsRA/rmsDec, else
 `[orbit] sigma`. The orbit JSON gains `backend: "findorb"` and `findorb` = `version`, `ephemeris`,
-`perturbers`, `n_used`, `n_rejected`, `rejected` (row numbers), `rms_used_arcsec`, `weighted_rms`,
+`perturbers`, `n_used`, `n_rejected`, `rejected` (row numbers), `covariance` (`findorb`, or `internal` on short arcs where Find_Orb writes none), `rms_used_arcsec`, `weighted_rms`,
 `elements_helio` (Find_Orb's own heliocentric elements and sigmas at the internal epoch, `epoch_jd_tt`).
 `x0`/`v0`/`cov`/`t0_jd_tdb` are at Find_Orb's epoch (TT, within 2 ms of TDB); `rms_arcsec` and
 `residuals_arcsec` cover every row, rejected ones included, like the internal fit. `rebound` (extra
@@ -106,7 +106,7 @@ both dominated by systematics at that level.
 The command's human text goes to stderr and stdout holds exactly one JSON document:
 
 ```json
-{"schema": "orbitsift/1", "command": "run", "orbitsift": "0.1.1", "ok": true, "exit_code": 0,
+{"schema": "orbitsift/1", "command": "run", "orbitsift": "0.1.2", "ok": true, "exit_code": 0,
  "output": "q/018-08_vet.json", "skipped": false, "result": {"verdict": "candidates", ...}, "error": null}
 ```
 

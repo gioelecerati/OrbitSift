@@ -30,6 +30,26 @@ def findorb_exe():
     return p
 
 
+def _state_vector(txt):
+    """The state [AU, AU/d] of an elements.txt (at the epoch of its elements), in the frame of covar.json; None without one."""
+    m = re.search(r"^# State vector \(heliocentric equatorial J2000\):\s*\n#(.*) AU\s*\n#(.*) mAU/day", txt, re.M)
+    x = [[float(q) for q in re.findall(r"[-+]?\d+\.\d+", g)] for g in m.groups()] if m else []
+    if [len(q) for q in x] != [3, 3]:
+        return None
+    return np.r_[orbit.ECL @ np.array(x[0]), orbit.ECL @ np.array(x[1]) / 1e3]
+
+
+def _internal_cov(obs, used, sig, s, t0, site):
+    """Linearised covariance (as the internal fit's) of the barycentric state ``s`` at ``t0``, from the rows Find_Orb kept."""
+    k = [o for o, u in zip(obs, used) if u]
+    col = [[o[c] for o in k] for c in ("mjd", "ra", "dec")] + [sig[used].mean(1), [o.get("stn") or site for o in k]]
+    o0 = orbit.Arc(*col).o0
+    l = s[:3] - o0
+    ref = t0, o0, float(np.degrees(np.arctan2(l[1], l[0])) % 360), float(np.degrees(np.arcsin(l[2] / np.linalg.norm(l))))
+    arc = orbit.Arc(*col, ref=ref)
+    return orbit._orbit(arc, arc.to_p6(s[:3], s[3:])).cov
+
+
 def findorb_fit(obs, sigma=0.15, site="W84", epoch=None, timeout=600, seed=None):
     """Fit observations (dicts as ``ades.read``: mjd, ra, dec, rmsRA, rmsDec, stn, astCat) with Find_Orb.
 
@@ -38,8 +58,10 @@ def findorb_fit(obs, sigma=0.15, site="W84", epoch=None, timeout=600, seed=None)
     refused. (Settings are not passed on fo's command line: fo writes them back into environ.dat.)
     ``epoch`` (JD) is where its own elements are shown. -> (orbit.Orbit at Find_Orb's fit epoch, with the
     residuals of every row, rejected ones included, as the internal fit; info dict), or None if fo finds no
-    orbit. ``seed``: Find_Orb's own start (info["findorb"]["seed"] of an earlier fit: epoch and its covar.json state
-    vector), passed as fo -v."""
+    orbit. On short arcs (days) Find_Orb uses statistical ranging and writes no covar.json: the state then comes from its
+    elements.txt and the covariance is the linearised one of the internal fit at that orbit (info["findorb"]
+    ["covariance"] "internal", else "findorb"). ``seed``: Find_Orb's own start (info["findorb"]["seed"] of an earlier
+    fit: epoch and its state vector as in covar.json), passed as fo -v."""
     fo = findorb_exe()
     obs = sorted(obs, key=lambda o: o["mjd"])
     with tempfile.TemporaryDirectory(prefix="orbitsift-fo-") as d:
@@ -53,7 +75,8 @@ def findorb_fit(obs, sigma=0.15, site="W84", epoch=None, timeout=600, seed=None)
         if p.returncode:
             raise RuntimeError(f"fo exited with {p.returncode}: {(p.stdout + p.stderr)[-500:]}")
         try:
-            cv = json.loads(Path(d, "covar.json").read_text())
+            cv = Path(d, "covar.json")
+            cv = json.loads(cv.read_text()) if cv.is_file() else None
             tot = next(iter(json.loads(Path(d, "total.json").read_text())["objects"].values()))
             txt = Path(d, "elements.txt").read_text()
         except FileNotFoundError:
@@ -65,17 +88,25 @@ def findorb_fit(obs, sigma=0.15, site="W84", epoch=None, timeout=600, seed=None)
     R = sorted(tot["observations"]["residuals"], key=lambda r: r["JD"])
     if len(R) != len(obs):
         raise RuntimeError(f"fo returned {len(R)} residuals for {len(obs)} observations")
+    ranging = cv is None
+    if ranging:
+        cv = dict(epoch=tot["elements"]["epoch"], state_vect=_state_vector(txt))
+        if cv["state_vect"] is None:
+            raise RuntimeError("fo wrote neither covar.json nor a heliocentric state vector in elements.txt")
     t0 = float(cv["epoch"])                 # TT; TDB differs by < 2 ms
     s = orbit.convert(np.array(cv["state_vect"]), t0, orbit.EQUATORIAL, orbit.BARYCENTRIC, orbit.ECLIPTIC, orbit.HELIOCENTRIC)
     E = np.kron(np.eye(2), orbit.ECL.T)     # ecliptic -> equatorial axes, positions and velocities
     res = -np.array([[r["dRA"], r["dDec"]] for r in R])          # computed - observed, as Arc.residuals
     sig = np.array([[r["sigma_1"], r["sigma_2"]] for r in R])
     used = np.array([bool(r["incl"]) for r in R])
+    if ranging and used.sum() < 3:          # no orbit: fo still writes a placeholder (a 2.2, e 0) that uses no row
+        return None
     el = tot["elements"]
-    o = orbit.Orbit(s[:3], s[3:], t0, E @ np.array(cv["covar"]) @ E.T, float(((res[used] / sig[used]) ** 2).sum()), len(obs),
+    cov = _internal_cov(obs, used, sig, s, t0, site) if ranging else E @ np.array(cv["covar"]) @ E.T
+    o = orbit.Orbit(s[:3], s[3:], t0, cov, float(((res[used] / sig[used]) ** 2).sum()), len(obs),
                     float(np.sqrt(np.mean(res ** 2))), float(np.ptp([q["mjd"] for q in obs])), res)
     info = dict(backend="findorb", findorb=dict(
-        version=tot["Find_Orb_version_iso"][:10], ephemeris=pert[2].strip(), perturbers=pert[1], n_used=int(used.sum()),
+        version=tot["Find_Orb_version_iso"][:10], covariance="internal" if ranging else "findorb", ephemeris=pert[2].strip(), perturbers=pert[1], n_used=int(used.sum()),
         n_rejected=int((~used).sum()), rejected=np.flatnonzero(~used).tolist(), seed=[float(cv["epoch"])] + list(cv["state_vect"]), rms_used_arcsec=el.get("rms_residual"),
         weighted_rms=el.get("weighted_rms_residual"), elements_helio=dict(
             epoch_jd_tt=el["epoch"], **{k: el.get(f) for k, f in NAMES.items()}, sigma={k: el.get(f + " sigma") for k, f in NAMES.items()})))
