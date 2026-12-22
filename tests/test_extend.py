@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from orbitsift import archives, extend, net, orbit
+from orbitsift import archives, extend, images, net, orbit
 
 FIX = Path(__file__).resolve().parents[1] / "benchmarks" / "fixtures" / "validation"
 
@@ -66,7 +66,8 @@ def _synthetic(tmp_path, monkeypatch, g_obj=22.0):
     gra, gde = w.all_pix2world(sx + 0.3, sy - 0.2, 0)      # header WCS off by a fraction of a pixel: the Gaia tie fixes it
     add(310.0, 290.0, g_obj)
     ra0, dec0 = (float(v) for v in w.all_pix2world(310.3, 289.8, 0))   # its true (Gaia-frame) position
-    monkeypatch.setattr(extend, "_gaia", lambda *a: (gra, gde, sg))
+    # BP - RP = 1.0 for every star: the r-band zero point is zp + (r - G) of such a star
+    monkeypatch.setattr(extend, "_gaia", lambda *a, colours=False: (gra, gde, sg) + ((sg + 0.6, sg - 0.4) if colours else ()))
     ls = [dict(ra=str(a), dec=str(d), mag_r=str(g), mag_g="") for a, d, g in zip(gra, gde, sg)]   # the static sky: the stars
     monkeypatch.setattr(extend, "_ls10", lambda *a: ls)
     p = archives.write_cut(tmp_path / "syn.fits.fz", img, w.to_header(), 57000.5, 60, "r", "W84", "test", "synthetic", saturate=60000)
@@ -77,12 +78,15 @@ def test_frame_measures_a_synthetic_source(tmp_path, monkeypatch):
     p, ra0, dec0 = _synthetic(tmp_path, monkeypatch)
     fr = extend.Frame(p, ra0, dec0)
     assert fr.nstar >= 30 and abs(fr.zp - 30) < 0.05 and fr.wcs_rms < 0.05
+    r_G = float(images.gaia_band([18.0], [18.6], [17.6], "r", "DECam" in fr.inst)[0]) - 18.0       # band zero point on the same stars (12 Dec 2026)
+    assert fr.band == "r" and fr.zp_G == fr.zp and abs(fr.zp_band - (fr.zp + r_G)) < 0.01 and fr.nstar_band >= 30
     ra = ra0 + np.r_[0, np.linspace(-5, 5, 99)] / 3600
     f, c, ferr = fr.stack_fluxes(ra, np.full(100, dec0))
     assert abs(f[0] / 10 ** (-0.4 * (22 - 23)) - 1) < 0.1   # G = 22 in units of G = 23
     assert np.nanmax(np.abs(c)) < 6 * ferr                  # nothing at the control tracks
     q = extend.point(fr, ra0 + 0.5 / 3600, dec0, 2.0)        # start 0.5" off: the fit finds the source
     assert q["snr"] > 20 and q["offset"] < 0.6 and 0.8 < q["shape"] < 1.2 and abs(q["mag"] - 22) < 0.1
+    assert q["band"] == "r" and abs(q["mag_band"] - q["mag"] - (fr.zp_band - fr.zp)) < 1e-9
     assert abs((q["ra"] - ra0) * np.cos(np.radians(dec0)) * 3600) < 0.05 and abs((q["dec"] - dec0) * 3600) < 0.05
 
 

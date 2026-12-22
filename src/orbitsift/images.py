@@ -11,6 +11,7 @@ import io
 import json
 import math
 import os
+import re
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -248,11 +249,12 @@ def _gaia_grid(ra, dec, radius, gmax):
     return "\n".join([",".join(cols)] + [",".join(r[k] for k in cols) for r in keep]) + "\n"
 
 
-def gaia_rows(ra, dec, radius, gmax=20.5):
-    """Gaia DR3 rows (ra, dec, pmra, pmdec, phot_g_mean_mag; G < gmax) within radius deg, from the per-tile cache of
-    ``catalog.near`` (Data Lab TAP; no request names (ra, dec))."""
+def gaia_rows(ra, dec, radius, gmax=20.5, colours=False):
+    """Gaia DR3 rows (ra, dec, pmra, pmdec, phot_g_mean_mag; with ``colours`` also phot_bp_mean_mag, phot_rp_mean_mag;
+    G < gmax) within radius deg, from the per-tile cache of ``catalog.near`` (Data Lab TAP; no request names (ra, dec))."""
     from .catalog import near
-    rows = near(f"gaia3t{gmax:g}", "SELECT ra, dec, pmra, pmdec, phot_g_mean_mag FROM gaia_dr3.gaia_source", ra, dec, radius,
+    cols = GAIA_COLS + (", phot_bp_mean_mag, phot_rp_mean_mag" if colours else "")
+    rows = near(f"gaia3t{'c' if colours else ''}{gmax:g}", f"SELECT {cols} FROM gaia_dr3.gaia_source", ra, dec, radius,
                 f" AND phot_g_mean_mag < {gmax:g}")
     if not rows:
         return rows
@@ -390,6 +392,37 @@ def star_calibration(h1, d, wcs, mid, ra, dec):
 PS1_TO_DECAM = {"g": [0.00062, 0.03604, 0.01028, -0.00613], "r": [0.00495, -0.08435, 0.03222, -0.01140],
                 "i": [0.00904, -0.04171, 0.00566, -0.00829], "z": [0.02583, -0.07690, 0.02824, -0.00898]}
 PS1_MAST = "https://catalogs.mast.stsci.edu/api/v0.1/panstarrs/dr2/mean.csv"
+
+
+def band_of(filt):
+    """FILTER header -> photometric band with a Gaia transformation: DECam 'g DECam SDSS c0001 ...' -> 'g', 'VR DECam ...' -> 'VR',
+    'Y DECam ...' -> 'Y'; MegaCam 'r.MP9602', Pan-STARRS 'r.00000', VST 'r_SDSS' -> 'r'. Anything else (u, gri, w, narrow bands) -> None."""
+    t = str(filt or "").split()[0] if str(filt or "").split() else ""
+    if t in ("VR", "Y"):
+        return t
+    t = re.split(r"[._]", t)[0]
+    return t if t in ("g", "r", "i", "z", "y") else None
+
+
+def gaia_band(G, bp, rp, band, decam=True):
+    """Magnitude in ``band`` of stars with Gaia DR3 G, BP, RP (NaN outside 0.5 < BP-RP < 2.0). Gaia -> SDSS (Riello et al. 2021,
+    table 5.7), SDSS -> PS1 (Tonry et al. 2012); for DECam then PS1 -> DECam with the legacypipe colour terms (PS1_TO_DECAM, in
+    PS1 g-i). DECam Y: PS1 y (no published term; <= 0.05). VR: Gaia G (the VR - G zero-point offset of DECam is ~0.01).
+    Expected systematic <= 0.05 mag against PS1 DR2 field stars (16 of 17 DECam exposures within 0.05, 12 Dec 2026)."""
+    G = np.asarray(G, float)
+    if band == "VR":
+        return G.copy()
+    x = np.asarray(bp, float) - np.asarray(rp, float)
+    sg = G - (0.2199 - 0.6365 * x - 0.1548 * x ** 2 + 0.0064 * x ** 3)
+    sr = G - (-0.09837 + 0.08592 * x + 0.1907 * x ** 2 - 0.1701 * x ** 3 + 0.02263 * x ** 4)
+    si = G - (-0.293 + 0.6404 * x - 0.09609 * x ** 2 - 0.002104 * x ** 3)
+    sz = G - (-0.4619 + 0.8992 * x - 0.08271 * x ** 2 + 0.005029 * x ** 3)
+    c = sg - sr
+    p = dict(g=sg - 0.011 - 0.125 * c - 0.015 * c * c, r=sr + 0.001 - 0.006 * c - 0.002 * c * c, i=si + 0.004 - 0.014 * c + 0.001 * c * c,
+             z=sz - 0.013 + 0.040 * c - 0.001 * c * c, y=sz + 0.031 - 0.106 * c + 0.011 * c * c)
+    b = "y" if band == "Y" else band
+    m = p[b] + (sum(k * (p["g"] - p["i"]) ** n for n, k in enumerate(PS1_TO_DECAM[b])) if decam and b in PS1_TO_DECAM else 0.0)
+    return np.where((x > 0.5) & (x < 2.0), m, np.nan)
 
 
 def ps1_offset(phot, band, magzero, apc, ra, dec, radius=0.075):

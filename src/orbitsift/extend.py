@@ -69,19 +69,21 @@ def _ls10(ra, dec, h):
                           f"ra BETWEEN {ra - hr:.5f} AND {ra + hr:.5f} AND dec BETWEEN {dec - h:.5f} AND {dec + h:.5f}")
 
 
-def _gaia(ra, dec, r, mid):
-    """Gaia DR3 stars (G < 20.5) within r deg, at epoch ``mid`` -> ra, dec, G. From Data Lab TAP (the service of the
-    catalogue and LS DR10 queries; cached), not ESA's, whose answers take minutes when it is busy."""
+def _gaia(ra, dec, r, mid, colours=False):
+    """Gaia DR3 stars (G < 20.5) within r deg, at epoch ``mid`` -> ra, dec, G (and BP, RP with ``colours``). From Data Lab
+    TAP (the service of the catalogue and LS DR10 queries; cached), not ESA's, whose answers take minutes when it is busy."""
     if net.exact():
-        rows = catalog.cached(f"gaia3_{ra:.4f}_{dec:.4f}_{r:g}", "SELECT ra, dec, pmra, pmdec, phot_g_mean_mag FROM gaia_dr3.gaia_source "
-                              f"WHERE 't' = Q3C_RADIAL_QUERY(ra, dec, {ra:.6f}, {dec:.6f}, {r:g}) AND phot_g_mean_mag < 20.5")
+        bprp = ", phot_bp_mean_mag, phot_rp_mean_mag" if colours else ""
+        rows = catalog.cached(f"gaia3{'c' if colours else ''}_{ra:.4f}_{dec:.4f}_{r:g}", f"SELECT ra, dec, pmra, pmdec, phot_g_mean_mag{bprp} "
+                              f"FROM gaia_dr3.gaia_source WHERE 't' = Q3C_RADIAL_QUERY(ra, dec, {ra:.6f}, {dec:.6f}, {r:g}) AND phot_g_mean_mag < 20.5")
     else:
-        rows = images.gaia_rows(ra, dec, r)
-    g = lambda k: np.array([float(x[k]) if x[k] else np.nan for x in rows])
+        rows = images.gaia_rows(ra, dec, r, colours=colours)
+    g = lambda k: np.array([float(x[k]) if x.get(k) else np.nan for x in rows])
     yr = (mid - 57388.5) / 365.25                                         # Gaia DR3 epoch 2016.0
     gde = g("dec")
-    return (g("ra") + np.nan_to_num(g("pmra")) * yr / 3.6e6 / np.cos(np.radians(gde)), gde + np.nan_to_num(g("pmdec")) * yr / 3.6e6,
-            g("phot_g_mean_mag"))
+    out = (g("ra") + np.nan_to_num(g("pmra")) * yr / 3.6e6 / np.cos(np.radians(gde)), gde + np.nan_to_num(g("pmdec")) * yr / 3.6e6,
+           g("phot_g_mean_mag"))
+    return out + (g("phot_bp_mean_mag"), g("phot_rp_mean_mag")) if colours else out
 
 
 def _mask_radius(s):
@@ -95,7 +97,9 @@ def _mask_radius(s):
 
 class Frame:
     """A cutout with its calibration: background, noise, Gaia-tied affine WCS correction, PSF width, zero point in
-    Gaia G (``zp``: G = zp - 2.5 log10(flux)), and the static mask."""
+    Gaia G (``zp`` = ``zp_G``: G = zp - 2.5 log10(flux)), zero point in the exposure's own band (``zp_band`` for ``band``,
+    same stars, Gaia G/BP/RP -> band with images.gaia_band; None when the filter has no transformation or fewer than 3
+    stars have 0.5 < BP-RP < 2.0), and the static mask. Fluxes and the stack stay in G units."""
 
     def __init__(self, path, ra0, dec0):
         h0, h, d, w = _load(str(path))
@@ -127,7 +131,7 @@ class Frame:
 
     def _calibrate(self, ra0, dec0):
         r, bad, w, sig = self.r, self.bad, self.w, self.sig
-        gra, gde, g = _gaia(*self.box, self.mid)
+        gra, gde, g, gbp, grp = _gaia(*self.box, self.mid, colours=True)
         gx, gy = w.all_world2pix(gra, gde, 0, quiet=True)
         # coarse offset of the header WCS (raw or old headers can be off by tens of arcsec): brightest 150 peaks
         # against Gaia G < 20, 3 px histogram within +-300 px
@@ -160,8 +164,8 @@ class Frame:
                 if not (0.5 < p[3] < 6 and p[0] / (2 * np.pi * p[3] ** 2) > nsig * sig and abs(p[1] + o_[0] - px[q]) < 4
                         and abs(p[2] + o_[1] - py[q]) < 4):
                     continue
-                out.append((gra[q], gde[q], g[q], p[1] + o_[0], p[2] + o_[1], p[3], p[0]))
-            return np.array(out).reshape(-1, 7)
+                out.append((gra[q], gde[q], g[q], p[1] + o_[0], p[2] + o_[1], p[3], p[0], gbp[q], grp[q]))
+            return np.array(out).reshape(-1, 9)
 
         def measure(k, ox, oy, nsig):
             S = stars(gx + ox, gy + oy, k, nsig)
@@ -186,7 +190,13 @@ class Frame:
         self.psf_s = float(np.median(S[:, 5]))
         S = S[np.abs(S[:, 5] - self.psf_s) < 0.25 * self.psf_s]
         self.star_xy = S[:, 3:5]                 # the calibration stars (pixels): confirm.profile compares a row with them
-        self.zp = float(np.median(S[:, 2] + 2.5 * np.log10(S[:, 6])))
+        self.zp = self.zp_G = float(np.median(S[:, 2] + 2.5 * np.log10(S[:, 6])))
+        self.band, self.zp_band, self.nstar_band = images.band_of(self.filt), None, 0
+        if self.band:
+            zb = images.gaia_band(S[:, 2], S[:, 7], S[:, 8], self.band, "DECam" in str(self.inst)) + 2.5 * np.log10(S[:, 6])
+            zb = zb[np.isfinite(zb)]
+            if len(zb) >= 3:
+                self.zp_band, self.nstar_band = float(np.median(zb)), len(zb)
         ma, md = w.all_pix2world(S[:, 3], S[:, 4], 0)
         dxi = ((S[:, 0] - ma + 180) % 360 - 180) * np.cos(np.radians(S[:, 1])) * 3600
         deta = (S[:, 1] - md) * 3600
@@ -261,7 +271,8 @@ class Frame:
 
     def calib(self):
         return dict(path=self.path, origin=self.origin, inst=self.inst, site=self.site, filt=self.filt, mid=self.mid, exptime=self.exptime,
-                    pixscale=self.ps, psf_fwhm=2.355 * self.psf_s * self.ps, zp=self.zp, nstar=self.nstar, wcs_rms=self.wcs_rms)
+                    pixscale=self.ps, psf_fwhm=2.355 * self.psf_s * self.ps, zp=self.zp, zp_G=self.zp_G, band=self.band,
+                    zp_band=self.zp_band, nstar_band=self.nstar_band, nstar=self.nstar, wcs_rms=self.wcs_rms)
 
     def drop_maps(self):
         self.r = self.bad = None
@@ -291,7 +302,8 @@ def _ls_mag(s):
 
 def point(fr, ra, dec, radius):
     """PSF fit near a predicted position on a frame: matched-filter peak within ``radius`` ["], Gaussian fit with the
-    frame's PSF width (flux, position) and with a free width (shape = free / frame width). -> dict or None."""
+    frame's PSF width (flux, position) and with a free width (shape = free / frame width). -> dict or None; ``mag`` is on
+    the Gaia G scale (the internal checks compare it across bands), ``mag_band`` in the exposure's ``band`` (None without zp_band)."""
     s, ps = fr.psf_s, fr.ps
     x, y = fr.sky2pix(ra, dec)
     im, o, sg = _stamp(fr, x[0], y[0], int(radius / ps + 4 * s) + 14, radius / ps + 3 * s, radius / ps + 3 * s)
@@ -308,8 +320,9 @@ def point(fr, ra, dec, radius):
     a, dd = (float(v[0]) for v in fr.pix2sky(p[1] + o[0], p[2] + o[1]))
     sfit = float(np.hypot(e[1], e[2]) / np.sqrt(2) * ps)
     mag = float(fr.zp - 2.5 * np.log10(p[0])) if p[0] > 0 else None
+    mag_band = mag + fr.zp_band - fr.zp if mag is not None and fr.zp_band is not None else None
     return dict(ra=a, dec=dd, sig=float(np.hypot(sfit, fr.wcs_rms)), sig_fit=sfit, snr=float(p[0] / e[0]) if e[0] > 0 else 0.0,
-                mag=mag, shape=float(abs(pf[3]) / s), offset=float(images._sep(a, dd, ra, dec) * 3600), masked=LS10 and _ls_masked(fr, a, dd, mag))
+                mag=mag, mag_band=mag_band, band=fr.band, shape=float(abs(pf[3]) / s), offset=float(images._sep(a, dd, ra, dec) * 3600), masked=LS10 and _ls_masked(fr, a, dd, mag))
 
 
 def _stamp(fr, x, y, h, r_in, r_core):

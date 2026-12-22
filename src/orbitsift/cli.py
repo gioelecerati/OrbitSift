@@ -654,7 +654,7 @@ def cmd_extend(a, cfg):
               f"{Time(L[-1]['mjd'], format='mjd').iso[:10]}, ids in the output) -> {L[0]['listed']}")
     print(f"verdict {verdict}")
     keep = ("origin", "archive", "inst", "site", "filt", "mid", "exptime", "ra", "dec", "sig", "snr", "mag", "shape", "offset", "night",
-            "iteration", "zp", "psf_fwhm", "wcs_rms", "nstar", "static", "static_snr")
+            "iteration", "zp", "psf_fwhm", "wcs_rms", "nstar", "static", "static_snr", "mag_band", "band", "zp_G", "zp_band")
     out = lambda L: [{k: p.get(k) for k in keep + ("reject",)} for p in L]
     summary = dict(verdict=verdict, trk=trk, arc_days=[arc.days, R["arc"].days], new_nights=len(nights), n_points=len(pts),
                    checks=checks, confirm_rules=CONFIRM, rules=extend.RULES, iterations=R["iterations"], frames_measured=R["frames"],
@@ -1219,8 +1219,9 @@ def cmd_export(a, cfg):
                                 "position, so the static-source test did not run; look at the image"))
             stn = ades.station(p["inst"], p["mid"])
             err = max(0.10, float(np.hypot(p["sig"], 0.05)))
-            by_inst.setdefault((p["inst"], stn), []).append((p, ades.row(trk, p["mid"], p["ra"], p["dec"], err, err, p["mag"],
-                                                           p["mag"] and float(np.hypot(1.0857 / p["snr"], 0.10)), "G", stn, cat)))
+            m, b = (p["mag_band"], p["band"]) if p.get("mag_band") is not None else (p["mag"], "G")   # band of the exposure, else Gaia G
+            by_inst.setdefault((p["inst"], stn), []).append((p, ades.row(trk, p["mid"], p["ra"], p["dec"], err, err, m,
+                                                           m and float(np.hypot(1.0857 / p["snr"], 0.10)), b, stn, cat)))
         if not by_inst:
             raise NoResult("no_points_to_export", f"no extend points to export ({len(skipped)} skipped)")
         verdict = (doc.get("summary") or {}).get("verdict", "")
@@ -1231,7 +1232,8 @@ def cmd_export(a, cfg):
             _, ap, name = ades.ARCHIVAL[inst]
             comment = c["comment"] or [f"Archival {name} images ({', '.join(sorted({p['archive'] for p, _ in prs}))} archive).",
                                        "Positions from PSF fits on the stack-detected track (orbitsift extend), tied to Gaia DR3 "
-                                       "stars; magnitudes Gaia G; obsTime = mid-exposure UTC."]
+                                       "stars; magnitudes in the exposure's band from Gaia DR3 G/BP/RP (Gaia G where the band has no "
+                                       "transformation); obsTime = mid-exposure UTC."]
             blocks.append((ades.header(submitter, observers, measurers, stn, comment=comment, **dict(tel, aperture=ap)),
                            [r for _, r in prs]))
     else:
