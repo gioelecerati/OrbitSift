@@ -101,13 +101,13 @@ def search(arc, samples, mags, site="W84", min_p=0.02, radius=5.0, link_radius=4
     ix = ix[(0.7 <= O["fwhm"][ix]) & (O["fwhm"][ix] <= 3.0) & (O["flags"][ix] < 4) & ~O["static"][ix]]   # = catalog.clean
     keep = {k: v[ix] for k, v in O.items()}
     om, ora, ode = keep["mjd"], keep["ra"] % 360, keep["dec"]
-    exm = ex["mjd"][cov["ix"]]
-    so = np.argsort(om, kind="stable")
-    oms = om[so]
+    own = catalog.row_exposure(keep, ex)                         # one exposure per row, else one detection counts 2-4 times
+    so = np.argsort(own, kind="stable")
+    owns = own[so]
     cands = []
     for k in sel:
-        w = so[np.searchsorted(oms, exm[k] - 0.004):np.searchsorted(oms, exm[k] + 0.004, "right")]
-        j = np.sort(w[np.abs(om[w] - exm[k]) < 0.003])          # objects whose (start) time is this exposure's
+        e = cov["ix"][k]
+        j = so[np.searchsorted(owns, e):np.searchsorted(owns, e, "right")]
         if not len(j):
             continue
         U = unit(cov["RA"][:, k], cov["DE"][:, k])
@@ -115,13 +115,14 @@ def search(arc, samples, mags, site="W84", min_p=0.02, radius=5.0, link_radius=4
         dd, ii = tr.query(unit(ora[j], ode[j]))
         sp, _ = tr.query(U[ii], k=2)
         lim = np.maximum(radius, 2 * np.degrees(sp[:, 1]) * 3600 + 2)
-        band = str(ex["filt"][cov["ix"][k]])
+        band = str(ex["filt"][e])
         mcol = keep[catalog.MAG_COLUMNS.get(band, "rmag")]
         for jj, d1, i1, l1 in zip(j, np.degrees(dd) * 3600, ii, lim):
             m = float(mcol[jj])
             if d1 > l1 or not abs(m - mag_in(mags, band)) < 1.0:
                 continue
-            cands.append(dict(id=str(keep["id"][jj]), k=int(k), exposure=str(ex["name"][cov["ix"][k]]), mid=float(cov["mid"][k]),
+            cands.append(dict(id=str(keep["id"][jj]), k=int(k), exposure=str(ex["name"][e]),
+                              mid=float(om[jj] + ex["exptime"][e] / 2 / 86400),    # the row's own time, not the exposure's
                               ra=float(ora[jj]), dec=float(ode[jj]), mag=m, band=band, dist=float(d1), sample=int(i1),
                               p=float(p[k])))
     log(f"single-night objects in the searched tiles: {len(om)}, inside the cloud: {len(cands)}")

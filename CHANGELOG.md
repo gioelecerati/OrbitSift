@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.3 (2026-12-30)
+
+### Fixed
+
+- `precover` gave an NSC DR2 object to every exposure within 0.003 d (259 s) of its time and stored that exposure's
+  mid time. In sequences of short exposures one detection was counted several times, at times wrong by up to 4 minutes.
+  Each object now belongs to one exposure (`catalog.row_exposure`) and keeps its own time. `lov.nsc` already took one
+  exposure; it now also keeps the mean time of objects measured more than once, and prefers an exposure in a band the
+  object has. Precoveries made with earlier versions: compare the times with the NSC object's mjd + exptime / 2.
+
+### Documentation
+
+- README: the numbers of the survey as of 30 December 2026. README and AGENTS.md: how to credit OrbitSift.
+
+orbitsift-native is unchanged (0.1.1).
+
 ## 0.1.2 (2026-12-22)
 
 ### Fixed

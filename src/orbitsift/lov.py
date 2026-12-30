@@ -225,25 +225,22 @@ def abs_mag(arc, orb, mags):
 # ---------------------------------------------------------------- detections
 def nsc(box, mjd0, mjd1, sigma=0.15):
     """Built-in source: NSC DR2 single-night objects of a tile box (``catalog.orphan_arrays``, cached; the precovery
-    cuts), each matched to its DECam exposure (|mjd - exposure start| < 0.003 d) for the mid-exposure time, band and
-    magnitude in that band."""
+    cuts), each matched to its DECam exposure (``catalog.row_exposure``) for the exposure time, band and magnitude in
+    that band; the time is the row's own (a mean for objects measured more than once)."""
     O = catalog.orphan_arrays(box)
     ok = (0.7 <= O["fwhm"]) & (O["fwhm"] <= 3.0) & (O["flags"] < 4) & ~O["static"] & (O["mjd"] >= mjd0 - 1) & (O["mjd"] <= mjd1 + 1)
     ex = catalog.exposures(box)
     if not ok.any() or not len(ex["mjd"]):
         return dict({k: np.zeros(0) for k in ("mjd", "ra", "dec", "sig", "mag")}, band=np.zeros(0, str), exposure=np.zeros(0, str))
-    o = np.argsort(ex["mjd"])
-    em = ex["mjd"][o]
-    j = np.clip(np.searchsorted(em, O["mjd"]), 1, len(em) - 1)
-    j = np.where(np.abs(O["mjd"] - em[j - 1]) < np.abs(O["mjd"] - em[j]), j - 1, j)
-    ok &= np.abs(O["mjd"] - em[j]) < 0.003
-    e = o[j[ok]]
+    own = catalog.row_exposure(O, ex)
+    ok &= own >= 0
+    e = own[ok]
     band = ex["filt"][e]
     mag = np.full(len(e), np.nan)
     for b, col in catalog.MAG_COLUMNS.items():
         m = band == b
         mag[m] = O[col][ok][m]
-    mid = ex["mjd"][e] + ex["exptime"][e] / 2 / 86400
+    mid = O["mjd"][ok] + ex["exptime"][e] / 2 / 86400
     keep = (mid >= mjd0) & (mid <= mjd1)
     return dict(mjd=mid[keep], ra=O["ra"][ok][keep] % 360, dec=O["dec"][ok][keep], sig=np.full(keep.sum(), sigma), mag=mag[keep],
                 band=band[keep], exposure=ex["name"][e][keep])

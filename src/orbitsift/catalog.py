@@ -169,6 +169,26 @@ def _exposure_box(box, margin):
     return (0.0, 360.0, b[2], b[3]) if b[1] - b[0] >= 360 else b
 
 
+def row_exposure(O, ex, win=0.003):
+    """The one exposure (index into ``ex``, -1: none within ``win`` d) of each NSC object row. An object's mjd is the
+    start of its exposure, or the mean of the starts when it was measured more than once: the nearest exposure in
+    time, those in whose band the row has a magnitude first. The row's mid time is O["mjd"] + exptime / 2."""
+    t, n = np.asarray(O["mjd"], float), len(ex["mjd"])
+    best, cost = np.full(len(t), -1), np.full(len(t), np.inf)
+    o = np.argsort(ex["mjd"], kind="stable")
+    s = ex["mjd"][o]
+    lo, hi = np.searchsorted(s, t - win), np.searchsorted(s, t + win, "right")
+    mags = np.array([np.asarray(O[c], float) for c in MAG_COLUMNS.values()])
+    row = np.array([list(MAG_COLUMNS).index(b) if b in MAG_COLUMNS else -1 for b in ex["filt"].tolist()], int)
+    for m in range(int((hi - lo).max()) if n and len(t) else 0):
+        i = np.flatnonzero(lo + m < hi)
+        e = o[lo[i] + m]
+        c = np.abs(ex["mjd"][e] - t[i]) + np.where((row[e] >= 0) & np.isfinite(mags[row[e], i]), 0.0, 1.0)
+        b = c < cost[i]
+        best[i[b]], cost[i[b]] = e[b], c[b]
+    return best
+
+
 def exposures_name(box, margin=1.6):
     """Cache name of ``exposures(box, margin)``."""
     return f"exposures_{_tag(_exposure_box(box, margin))}"
