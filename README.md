@@ -36,22 +36,23 @@ OrbitSift is the software behind the OrbitSift Archival Survey, the author's own
 DECam images of 2020-2026 and Subaru HSC. The survey paper
 ([arXiv:2611.14330](https://arxiv.org/abs/2611.14330)) is the reference for the method, the evidence
 classes and the results; the registry is kept up to date at
-[cerati.org/astronomy.html](https://cerati.org/astronomy.html). On 22 November 2026 it held **384 objects**:
+[cerati.org/astronomy.html](https://cerati.org/astronomy.html). On 30 December 2026 it listed **627 objects**:
 
-- **6 candidate L4 Neptune Trojans** (librating in N-body integrations of their orbit clones) and
-  **9 Centaurs**;
-- about 75 resonant or probably resonant objects, mostly plutinos and 2:1;
-- classical, detached and scattered-disc objects, a few with a beyond 300 AU;
-- 20 of the 384 were later matched to a designated object; they stay in the list, marked as such.
+- **7 L4 Neptune Trojans** (librating in N-body integrations of their orbit clones) and **14 Centaurs**;
+- 125 resonant or probably resonant objects, 58 of them plutinos;
+- classical, detached and scattered-disc objects, six of them with a beyond 300 AU;
+- 77 of the 627 now have an MPC designation; they stay in the list, marked as such.
 
-These are candidates. 38 have been reported to the MPC and are under review; the rest are not reported
-yet. The page gives class, size range and a rounded orbit; positions and full orbits stay private until
-designation.
+The others are candidates until they are designated. The page gives class, size range and a rounded orbit; the
+positions behind the survey paper are among its ancillary files, except those held back there.
 
 To cite OrbitSift, cite the method paper ([arXiv:2612.01499](https://arxiv.org/abs/2612.01499)),
 the release archive on Zenodo ([doi:10.5281/zenodo.24568670](https://doi.org/10.5281/zenodo.24568670)),
 and the companion survey/Rubin papers ([arXiv:2611.14330](https://arxiv.org/abs/2611.14330),
 [arXiv:2611.38833](https://arxiv.org/abs/2611.38833)) ([CITATION.cff](CITATION.cff)).
+
+**If you use OrbitSift, please star this repository**, so that other independent researchers can find it and speed up
+their own searches.
 
 ## Validation
 

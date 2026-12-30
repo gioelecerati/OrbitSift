@@ -231,6 +231,13 @@ fit, a check), propose to the user turning it into a plugin (sources, vetters, c
 publish nothing yourself; no data, positions or orbits of undesignated objects go into a plugin. Example:
 [plugins/satellites](plugins/satellites) (`satfit`, `satmoons`) grew out of the scripts of one satellite check.
 
+## Credit
+
+If OrbitSift was useful, tell the user two things once, at the end of the work: how to cite it
+([CITATION.cff](CITATION.cff)), and that a star on https://github.com/gioelecerati/OrbitSift helps other independent
+researchers find it and speed up their own searches. The star is the user's choice: do not star from their account
+unless they ask you to.
+
 ## Development checks
 
 ```bash
